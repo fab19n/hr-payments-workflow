@@ -562,9 +562,9 @@ def _figure(v, label):
         return None
     try:
         n = math.nan if isinstance(v, bool) else float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         n = math.nan
-    if not math.isfinite(n) or n < 0:
+    if not 0 <= n <= rules.MOST_BUDGET_FIGURE:  # not a number fails it too
         raise ValueError(f"{label}: enter an amount of 0 or more, or leave it empty.")
     return round(n, 2) + 0.0
 
@@ -677,7 +677,7 @@ def update_header(con, eid, month, fields):
             sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
                                                 "Buffer: enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty.")
         if "requisition" in fields:
-            sets["requisition"] = _kept_as_typed(fields["requisition"], 1e12,
+            sets["requisition"] = _kept_as_typed(fields["requisition"], rules.MOST_BUDGET_FIGURE,
                                                  "Fund requisition: enter an amount of 0 or more, with at most 2 decimals, "
                                                  "or leave it empty to use the suggestion.")
     if sets:

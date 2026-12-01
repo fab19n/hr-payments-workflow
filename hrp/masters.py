@@ -1268,7 +1268,8 @@ def payee_check(con, ent, vals, old=None):
     for k, label in (("gross", "Gross"), ("allowance", "Allowance / Insurances")):  # shown on the budget only
         if k in out:
             a = None if out[k] == "" else out[k]
-            if a is not None and (isinstance(a, bool) or not isinstance(a, (int, float)) or not math.isfinite(a) or a < 0):
+            # The range is compared first and alone: it holds for a whole number of any size, which isfinite can't take.
+            if a is not None and (isinstance(a, bool) or not isinstance(a, (int, float)) or not 0 <= a <= rules.MOST_BUDGET_FIGURE):
                 raise Refused(f"{label}: give an amount of 0 or more, or leave it empty.")
             out[k] = None if a is None else round(a, 2) + 0.0
     if (out.get("direction", old["direction"] if old else "out") or "out") == "in":  # money in is never on the budget

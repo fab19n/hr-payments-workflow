@@ -217,6 +217,18 @@ r = save_payee(P_UTL, notes="A test note")
 check("a save that doesn't send them keeps them", r.status_code == 200 and kept(P_UTL) == (10.46, 0.0), kept(P_UTL))
 save_payee(P_UTL, gross=None, allowance="")
 check("...and empty is none", kept(P_UTL) == (None, None), kept(P_UTL))
+# too large to be an amount: a whole number of 400 figures can't even be held as a decimal one
+TOO_BIG = (10 ** 400, 1e308, 1e12 + 1)
+got = [(field, save_payee(P_UTL, **{field: v})) for field in ("gross", "allowance") for v in TOO_BIG]
+check("a figure too large to be an amount is refused with the plain message, never a server error, and nothing kept",
+      [(r.status_code, (r.get_json(silent=True) or {}).get("error", "").split(":")[0]) for _, r in got]
+      == [(400, "Gross")] * 3 + [(400, "Allowance / Insurances")] * 3 and kept(P_UTL) == (None, None),
+      ([r.status_code for _, r in got], kept(P_UTL)))
+r = call("post", "/api/payees", json={"entity_id": QXS, "name": "Too large - test", "category": "utility", "gross": 10 ** 400})
+check("...for a new recurring payment too, which isn't added", r.status_code == 400 and not q("SELECT 1 FROM payees WHERE name = 'Too large - test'"), r.data[:300])
+r = save_payee(P_UTL, gross=1e12)
+check("...the largest taken is a million million, as for a typed fund requisition", r.status_code == 200 and kept(P_UTL) == (1e12, None), (r.data[:200], kept(P_UTL)))
+save_payee(P_UTL, gross=None)
 P_IN = payee(QXS, "Rent in Delta - test", "receipt", 300, direction="in", gross=500, allowance=20)["id"]
 check("money in has no gross or allowance: neither is kept", kept(P_IN) == (None, None), kept(P_IN))
 listed = {p["id"]: p for p in j("get", f"/api/payees?entity={QXS}&month={M}")}
@@ -294,6 +306,14 @@ patch(lid, section="")
 check("...and set it back to follow the payment type", one(lid).get("section") is None, one(lid))
 r = patch(lid, section="middle")
 check("a section that doesn't exist is refused with a plain message", r.status_code == 400 and r.get_json()["error"].startswith("Section:"), r.data[:300])
+before_big = figs(one(lid))
+got = [patch(lid, **{field: v}) for field in ("gross", "allowance") for v in (10 ** 400, "1" + "0" * 400, 1e308, 1e12 + 1)]
+check("a line's gross or allowance too large to be an amount is refused the same way, the line left as it was",
+      [(r.status_code, (r.get_json(silent=True) or {}).get("error", "").split(":")[0]) for r in got]
+      == [(400, "Gross")] * 4 + [(400, "Allowance / Insurances")] * 4 and figs(one(lid)) == before_big, ([r.status_code for r in got], figs(one(lid))))
+r = patch(lid, allowance=1e12)
+check("...and a million million is taken", r.status_code == 200 and one(lid).get("allowance") == 1e12, r.data[:300])
+patch(lid, allowance=before_big[1])
 
 # link_new: the recurring ones linked when the month is opened
 j("post", "/api/months/open", json={"entity_id": QXT, "month": NEXT})
@@ -384,7 +404,7 @@ r = header(requisition=700)
 check("a typed figure is the one used, the suggestion kept beside it", r.status_code == 200 and req() == {"buffer_pct": 5.0, "typed": 700.0, "suggested": 650.11, "used": 700.0}, req())
 header(requisition="612.34")
 check("...kept exactly as typed", req().get("typed") == 612.34 and q("SELECT requisition FROM budgets WHERE entity_id = ? AND month = ?", (QXT, M))[0]["requisition"] == 612.34)
-for bad in (612.345, -1, "a lot", True, float("1e13")):
+for bad in (612.345, -1, "a lot", True, float("1e13"), 10 ** 400):
     r = header(requisition=bad)
     if not (r.status_code == 400 and r.get_json()["error"].startswith("Fund requisition:") and req().get("typed") == 612.34):
         break

@@ -50,6 +50,7 @@ CATEGORIES = {
 # otherwise (update 42). Every other money-out type, and any type a company adds, goes in the bottom part.
 BUDGET_SECTIONS = {"top": "Salary and claim payments", "bottom": "Statutory and utility payments"}
 BUDGET_TOP = ("director", "salary", "consultant", "claim", "claim_overseas")
+MOST_BUDGET_FIGURE = 1e12  # the largest gross, allowance/insurances or typed fund requisition taken
 
 # Documents a payment must have before it counts as complete. "pv" is only demanded for
 # entities that keep their books in SQL Account (see entities.uses_sql).
