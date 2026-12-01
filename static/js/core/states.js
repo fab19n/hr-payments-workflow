@@ -75,14 +75,17 @@ function refusedNote(reason, { title = "Nothing was saved", field = null } = {})
   return `<div class="refused" role="alert">${icon("alert")}<div class="refused-text"><b>${esc(title)}</b><div class="refused-why">${esc(reason)}</div></div>${go}</div>`;
 }
 // Marks the field a refusal is about: red edge, aria-invalid, and its message under it (a 15px alert glyph). Clears the mark when
-// message is empty. Returns the field.
+// message is empty. The message is added to what describes the field already (a hint of its own), and clearing takes only the
+// message away. Returns the field.
 function markField(id, message) {
   const el = document.getElementById(id);
   if (!el) return null;
   const eid = id + "-err", old = document.getElementById(eid);
   if (old) old.remove();
-  if (!message) { el.removeAttribute?.("aria-invalid"); el.removeAttribute?.("aria-describedby"); return el; }
-  el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", eid);
+  const own = (el.getAttribute?.("aria-describedby") || "").split(/\s+/).filter(x => x && x !== eid);
+  const describe = ids => ids.length ? el.setAttribute?.("aria-describedby", ids.join(" ")) : el.removeAttribute?.("aria-describedby");
+  if (!message) { el.removeAttribute?.("aria-invalid"); describe(own); return el; }
+  el.setAttribute("aria-invalid", "true"); describe([eid, ...own]);
   const m = document.createElement("span");
   m.id = eid; m.className = "field-err"; m.innerHTML = `${icon("alert")}${esc(message)}`;
   const at = el.parentNode && el.closest?.("label") ? el.closest("label") : el;

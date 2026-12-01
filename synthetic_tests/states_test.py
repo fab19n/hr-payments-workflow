@@ -337,6 +337,19 @@ const key = (k, extra = {}) => dispatch(document.activeElement, { type: "keydown
   ok("markField marks the field invalid and gives it its message", fld.getAttribute("aria-invalid") === "true" && fld.getAttribute("aria-describedby") === "f-admin-err" && !!main.querySelector("#f-admin-err") && main.querySelector("#f-admin-err").textContent.includes("Someone must keep"));
   run(`markField("f-admin", "")`);
   ok("and clears the mark", !fld.hasAttribute("aria-invalid") && !main.querySelector("#f-admin-err"));
+  // a field with a description of its own (a hint): a mark adds its message to it, and clearing takes only the message away
+  main.innerHTML = `<div><input id="f-fig" aria-describedby="f-fig-hint"><span id="f-fig-hint">Empty uses the suggestion</span></div>`;
+  const hinted = run(`markField("f-fig", "")`), by = () => hinted.getAttribute("aria-describedby");
+  ok("markField with nothing to clear leaves a field's own description", by() === "f-fig-hint", by());
+  run(`markField("f-fig", "Enter an amount.")`);
+  ok("a mark keeps the field's own description, its message first", by() === "f-fig-err f-fig-hint", by());
+  run(`markField("f-fig", "Enter an amount of 0 or more.")`);
+  ok("...marked again, its message is named once", by() === "f-fig-err f-fig-hint" && main.querySelector("#f-fig-err").textContent.includes("0 or more"), by());
+  run(`markField("f-fig", "")`); run(`markField("f-fig", "")`);
+  ok("...and cleared, the field's own description is what is left", by() === "f-fig-hint" && !hinted.hasAttribute("aria-invalid") && !main.querySelector("#f-fig-err"), by());
+  main.innerHTML = `<div><input id="f-admin"></div>`;
+  run(`markField("f-admin", "x")`); run(`markField("f-admin", "")`);
+  ok("a field with none is left with none", !main.querySelector("#f-admin").hasAttribute("aria-describedby"));
   const goB = new Node("a"); goB.setAttribute("data-go-field", "f-admin"); goB.setAttribute("href", "#f-admin"); main.appendChild(goB);
   dispatch(goB, { type: "click" }); await tick();
   ok("Go to the field puts the focus in it", document.activeElement && document.activeElement.id === "f-admin");

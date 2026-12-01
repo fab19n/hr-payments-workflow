@@ -212,7 +212,9 @@ async function budgetDraw(page, main) {
     change(() => api(`/api/budget/lines/${tr.dataset.line}`, { method: "PATCH", json: { [t.dataset.f]: v } }));
   });
   box.addEventListener("focusout", e => {
-    if (redrawing || !e.target.id || BUD.carried !== e.target.id) return;
+    // The window left (another window or tab) sends this too, with the box still the one in focus: the box wasn't left, so
+    // a figure that may be half typed isn't saved. It stays carried until the box itself is left.
+    if (redrawing || !e.target.id || BUD.carried !== e.target.id || document.activeElement === e.target) return;
     BUD.carried = null;
     return saveReq(e.target.id);
   });

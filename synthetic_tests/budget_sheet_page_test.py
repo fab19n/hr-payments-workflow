@@ -231,6 +231,19 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     const drawn = { value: el("bud-reqfig").value, focus: focused.includes("bud-reqfig"), carried: run("BUD.carried"), sent: NET.sent.slice() };
     document.activeElement = null; clear(); await fire("bud", "focusout", Object.assign(el("bud-reqfig"), { value: "4,500", closest() { return null; } }));
     const left = state_(); clear(); await fire("bud", "focusout", el("bud-reqfig")); return { drawn, left, again: state_() }; });
+  // the window left in the middle of a carried figure (another window or tab): the browser sends focusout with the box still
+  // the one in focus. Nothing is saved until the box itself is left
+  await tryit("windowleft", async () => { await show(FX.PQA); clear();
+    let go; NET.gate = new Promise(r => go = r);
+    el("bud-pct").value = "6.5"; const saving = fire("bud", "change", Object.assign(el("bud-pct"), { closest() { return null; } }));
+    await sleep(60);
+    document.activeElement = { id: "bud-reqfig", value: "1", defaultValue: "4,500.00", dataset: {} };
+    NET.gate = null; go(); await saving; await idle();
+    const box_ = Object.assign(el("bud-reqfig"), { closest() { return null; } });
+    box_.value = "12"; document.activeElement = box_; clear(); await fire("bud", "input", box_); await fire("bud", "focusout", box_);
+    const away = state_(), carried = run("BUD.carried");
+    box_.value = "12,500"; await fire("bud", "input", box_); document.activeElement = null; clear(); await fire("bud", "focusout", box_);
+    return { away, carried, left: state_() }; });
   await tryit("untouched", async () => { await show(FX.PQA); clear();
     document.activeElement = { id: "bud-reqfig", value: "4,500.00", defaultValue: "4,500.00", dataset: {} };
     el("bud-reqfig").value = "as the server has it"; await box("bud-pct", "8");
@@ -545,6 +558,12 @@ check("a figure being typed while the buffer saves keeps its text and the focus 
 check("...and leaving the box saves it, once",
       sent("carry", "left") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": 4500})]
       and sent("carry", "again") == [], (sent("carry", "left"), sent("carry", "again")))
+check("the window left while a carried figure is half typed, the box still in focus: nothing is saved",
+      sent("windowleft", "away") == [] and get("windowleft", "carried") == "bud-reqfig" and isinstance(get("windowleft", "away", default=None), dict),
+      (sent("windowleft", "away"), get("windowleft", "carried")))
+check("...and leaving the box then saves the whole figure, once",
+      sent("windowleft", "left") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": 12500})],
+      sent("windowleft", "left"))
 kept = get("untouched", "kept", default={})
 check("a box only focused, not typed in, shows what the server has", kept.get("value") == "as the server has it" and kept.get("carried") is None, kept)
 check("...and the box whose figure is being saved isn't given its old text back",
