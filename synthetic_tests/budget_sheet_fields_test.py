@@ -482,12 +482,13 @@ moved_file = copy.deepcopy(file)
 for x in moved_file["payment_types"]:
     if x["key"] == "salary":
         x["budget_section"] = "bottom"
-    if x["key"] == "rental":
+    if x["key"] == "claim":
         x["budget_section"] = None
 held = imported(moved_file, "moved")
 t = {x["key"]: x for x in held["types"]}
 check("...a part the file gives replaces the new install's, and an empty one leaves it",
-      held["status"] == 200 and t["salary"]["budget_section"] == "bottom" and t["rental"]["budget_section"] == "bottom", (held["status"], held["answer"]))
+      held["status"] == 200 and t["salary"]["budget_section"] == "bottom" and t["claim"]["budget_section"] == "top",
+      (held["status"], held["answer"], {k: v["budget_section"] for k, v in t.items()}))
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
