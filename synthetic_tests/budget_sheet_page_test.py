@@ -276,7 +276,6 @@ probe = tmp / "probe.js"
 probe.write_text(PROBE, encoding="utf-8")
 node = shutil.which("node")
 o = None
-SEEN = {}  # the records as the server had them right after each of the probe's changes
 if not node:
     print("SKIPPED the page checks: Node.js isn't installed")
     raise SystemExit(0)
