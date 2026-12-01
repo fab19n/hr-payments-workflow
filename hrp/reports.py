@@ -406,7 +406,8 @@ def recurring_workbook(con, entity):
                         for x in con.execute("SELECT * FROM advances WHERE payee_id = ? ORDER BY start_month, id", (p["id"],)))
         rows.append((p["name"], "Money in" if (p["direction"] or "out") == "in" else "Money out", R.categories.get(p["category"], p["category"]),
                      p["desc_template"], "The following month" if p["month_offset"] else "The payroll month", p["due_day"],
-                     p["amount"], a["currency"] if a else "MYR", "Yes, estimate" if p["amount_varies"] else "No, fixed",
+                     p["amount"], *stored.figures(p), a["currency"] if a else "MYR",
+                     "Yes, estimate" if p["amount_varies"] else "No, fixed",
                      a["label"] if a else "", auditread.mask("payees", "bank_details", p["bank_details"], False) or "", p["reference"] or "", p["match_words"] or "",
                      (pt["name"] + (f" ({pt['sql_code']})" if pt["sql_code"] else "")) if pt else "",
                      _day(p["start_date"]), _day(p["end_date"]), "Active" if p["active"] else "Stopped", p["notes"] or "", adv))
@@ -415,10 +416,12 @@ def recurring_workbook(con, entity):
     ws.title = "Recurring payments"
     _put(ws, 1, 1, f"{entity['name']} - Recurring payments", bold=True)
     _put(ws, 2, 1, "Bank details are masked to the last 4 characters, as in the audit trail's export.")
-    _table(ws, 3, ["Payee", "Money", "Type", "Description each month", "Paid in", "Day of month", "Usual amount", "Currency",
-                   "Amount changes monthly", "Pay from / paid into", "Bank details", "Account / ref no.", "Words on the bank statement",
-                   "Supplier or customer", "Start date", "Last day", "Status", "Notes", "Salary advances"], rows,
-           [28, 11, 22, 30, 18, 8, 14, 9, 14, 22, 26, 18, 24, 24, 12, 12, 10, 30, 36], {7: MONEY, 15: DAY, 16: DAY})
+    _table(ws, 3, ["Payee", "Money", "Type", "Description each month", "Paid in", "Day of month", "Usual amount", "Gross",
+                   "Allowance / Insurances", "Currency", "Amount changes monthly", "Pay from / paid into", "Bank details",
+                   "Account / ref no.", "Words on the bank statement", "Supplier or customer", "Start date", "Last day", "Status",
+                   "Notes", "Salary advances"], rows,
+           [28, 11, 22, 30, 18, 8, 14, 14, 14, 9, 14, 22, 26, 18, 24, 24, 12, 12, 10, 30, 36],
+           {7: MONEY, 8: MONEY, 9: MONEY, 17: DAY, 18: DAY})
     return wb
 
 

@@ -1,0 +1,443 @@
+"""What the budget's approval sheet needs kept (update 42), on made-up records only: gross and allowance/insurances on
+recurring payments and budget lines, a line's own budget section, a payment type's part of the budget, and how they carry
+over. It builds records at update 41 first (two made-up companies, a stored budget, a payment type the company added),
+then runs the updates after it, and checks:
+  - the update leaves every record as it was, the new boxes empty, and gives each money-out payment type its part of the
+    budget (salary, director allowance, consultant fees and both claim types at the top; every other, an added one too, at
+    the bottom);
+  - Setup's payment type form has the part of the budget (money out only), a new type going at the bottom;
+  - a recurring payment keeps gross and allowance (0 or more, empty = none; money in has none);
+  - a line made from a payment takes its recurring payment's; next month's copy takes them from the line's recurring
+    payment when it has either, else from the line before, with the line's own section; a line linked later takes them
+    when it has neither; saving them on a recurring payment fills the lines that have neither in the current payroll
+    month's budget and later ones only, never over a figure, never a filed month, and never again after a person cleared
+    them unless they change;
+  - they never change a total, a balance, the funds to request or a status;
+  - the audit trail keeps every new column, with plain labels and the sections in words;
+  - the setup file carries them (and a file without them leaves them empty and the payment types' parts as they are), and
+    the recurring payments' Excel has the two columns.
+
+Run: .venv\\Scripts\\python -m synthetic_tests.budget_sheet_fields_test
+"""
+import copy
+import io
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CHILD = len(sys.argv) > 2 and sys.argv[1] == "--import"
+tmp = Path(tempfile.mkdtemp(prefix="hrp-budget-fields-test-"))
+os.environ["HRP_DATA_DIR"] = str(tmp)
+
+from openpyxl import load_workbook  # noqa: E402
+
+from hrp import auditread, config, db  # noqa: E402
+from hrp.app import app  # noqa: E402
+
+assert config.DATA_DIR == tmp, "the test must never open the real records folder"
+config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings file
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("ok   " if ok else "FAIL ") + name)
+    if not ok:
+        failures.append(name)
+        if detail != "":
+            print("     " + str(detail)[:700])
+
+
+def q(sql, args=()):
+    r = sqlite3.connect(config.DB_PATH)
+    r.row_factory = sqlite3.Row
+    try:
+        return [dict(x) for x in r.execute(sql, args)]
+    finally:
+        r.close()
+
+
+def write(why, *statements):
+    """Changes made straight to the records, in the audit trail as a person's."""
+    con = db.connect()
+    con.arm("user", "test: " + why)
+    for sql, args in statements:
+        con.execute(sql, args)
+    con.commit()
+    con.disarm()
+    con.close()
+
+
+c = app.test_client()
+BASE, H = f"http://127.0.0.1:{config.SETTINGS['port']}", {"X-HRP": "1"}
+
+
+def call(method, path, **kw):
+    return getattr(c, method)(BASE + path, headers=H, **kw)
+
+
+def j(method, path, expect=200, **kw):
+    r = call(method, path, **kw)
+    assert r.status_code == expect, (method, path, r.status_code, r.data[:500])
+    return r.get_json()
+
+
+def error(method, path, status=400, **kw):
+    """The message of a refusal, or what was answered instead."""
+    r = call(method, path, **kw)
+    body = r.get_json(silent=True) or {}
+    return body.get("error", "") if r.status_code == status else f"answered {r.status_code}: {body}"
+
+
+if CHILD:  # a new install of its own: imports a setup file, then says what it holds
+    db.init()
+    data = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+    r = call("post", "/api/setup/import", json={"setup": data, "reason": "test: import"})
+    held = {"status": r.status_code, "answer": r.get_json(),
+            "types": q("SELECT * FROM payment_types ORDER BY key"), "payees": q("SELECT * FROM payees ORDER BY name")}
+    Path(sys.argv[3]).write_text(json.dumps(held), encoding="utf-8")
+    raise SystemExit(0)
+
+# ---------- records at update 41, as the app had them before ----------
+(tmp / "seed.json").write_text(json.dumps({"entities": [
+    {"code": "QXS", "name": "Quillhaven Synthetic Sdn Bhd", "accounts": [
+        {"label": "Current one", "bank": "Sample Bank", "number": "000-901"},
+        {"label": "Dollar one", "bank": "Sample Bank", "number": "000-902", "currency": "USD"}]},
+    {"code": "QXT", "name": "Quillhaven Trial Sdn Bhd", "accounts": [{"label": "Current two", "bank": "Sample Bank", "number": "000-903"}]},
+]}), encoding="utf-8")
+full = db.MIGRATIONS[:]
+db.MIGRATIONS[:] = full[:41]
+db.init()
+check("the records start at update 41, without the new columns", q("PRAGMA user_version")[0]["user_version"] == 41
+      and "gross" not in {x["name"] for x in q("PRAGMA table_info(payees)")})
+meta = j("get", "/api/meta")
+IDS = {e["code"]: e["id"] for e in meta["entities"]}
+QXS, QXT = IDS["QXS"], IDS["QXT"]
+ACCT = {(e["code"], a["currency"]): a["id"] for e in meta["entities"] for a in e["accounts"]}
+M = db.current_cycle()
+BEFORE, NEXT, LATER = db.shift_month(M, -1), db.shift_month(M, 1), db.shift_month(M, 2)
+old_type = j("post", "/api/setup/payment_types", json={"fields": {"key": "water_bill", "label": "Water bill (test)", "direction": "out"}})
+old_in = j("post", "/api/setup/payment_types", json={"fields": {"key": "deposit_in", "label": "Deposit received (test)", "direction": "in"}})
+
+
+def payee(eid, name, cat, amount, **more):
+    return j("post", "/api/payees", json={"entity_id": eid, "name": name, "desc_template": name + " - {M}", "category": cat,
+                                          "amount": amount, "due_day": 10, "month_offset": 0,
+                                          "account_id": ACCT[("QXS" if eid == QXS else "QXT", "MYR")], **more})
+
+
+P_SAL = payee(QXS, "Pay Alpha - test", "salary", 4000)["id"]
+P_CON = payee(QXS, "Advice Beta - test", "consultant", 900)["id"]
+P_UTL = payee(QXS, "Power Gamma - test", "utility", 150)["id"]
+for m in (BEFORE, M):
+    j("post", "/api/months/open", json={"entity_id": QXS, "month": m})
+# gross sent to records below update 42 is left alone (nowhere to keep it)
+r = call("post", "/api/payees", json={"id": P_SAL, "entity_id": QXS, "name": "Pay Alpha - test", "category": "salary", "gross": 5})
+check("below update 42 a save with gross still works, as before", r.status_code == 200, r.data[:300])
+j("post", "/api/budget/setup", json={"entity_id": QXS, "month": BEFORE})
+j("post", "/api/budget/header", json={"entity_id": QXS, "month": BEFORE, "balance": 700, "as_at": f"{BEFORE}-05"})
+before_lines = q("SELECT * FROM budget_lines ORDER BY id")
+before_payees = q("SELECT * FROM payees ORDER BY id")
+before_budgets = q("SELECT * FROM budgets ORDER BY entity_id, month")
+
+db.MIGRATIONS[:] = full
+db.init()
+check("every update has run", q("PRAGMA user_version")[0]["user_version"] == len(full) >= 42)
+
+
+def same_but_new(before, after, new):
+    return len(before) == len(after) and all({k: v for k, v in a.items() if k not in new} == b and all(a[k] is None for k in new)
+                                             for b, a in zip(before, after))
+
+
+check("update 42 leaves the recurring payments as they were, with gross and allowance empty",
+      same_but_new(before_payees, q("SELECT * FROM payees ORDER BY id"), ("gross", "allowance")))
+check("...the budget lines too, with gross, allowance and section empty",
+      same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section")))
+check("...and the budgets, with no buffer and no fund requisition",
+      same_but_new(before_budgets, q("SELECT * FROM budgets ORDER BY entity_id, month"), ("buffer_pct", "requisition")))
+parts = {t["key"]: t["budget_section"] for t in q("SELECT key, budget_section FROM payment_types")}
+check("...the salary, director allowance, consultant fee and both claim types go in the top part",
+      {k for k, v in parts.items() if v == "top"} == {"salary", "director", "consultant", "claim", "claim_overseas"}, parts)
+check("...statutory, utility, rental, transfer, other and the type the company added go at the bottom",
+      {k for k, v in parts.items() if v == "bottom"} == {"statutory", "utility", "rental", "transfer", "other", "water_bill"}, parts)
+check("...and money in has no part of the budget", parts["receipt"] is None and parts["deposit_in"] is None, parts)
+
+# ---------- Setup's payment type form ----------
+kinds = j("get", "/api/setup/types")["kinds"]["payment_types"]
+field = next((f for f in kinds["fields"] if f["key"] == "budget_section"), None)
+check("Setup's payment type form offers the part of the budget in plain words",
+      field and field["options"] == [["top", "Salary and claim payments"], ["bottom", "Statutory and utility payments"]]
+      and "budget" in field["hint"], field)
+check("...in a group of its own on the form", any("budget_section" in keys for _, keys in kinds["field_groups"]), kinds["field_groups"])
+types_now = lambda: {x["key"]: x for x in j("get", "/api/setup/payment_types")["rows"]}
+j("post", "/api/setup/payment_types", json={"fields": {"key": "site_cost", "label": "Site cost (test)", "direction": "out"}})
+check("a type the company adds goes at the bottom until changed", types_now()["site_cost"].get("budget_section") == "bottom", types_now()["site_cost"])
+j("patch", f"/api/setup/payment_types/{types_now()['site_cost']['id']}", json={"fields": {"budget_section": "top"}})
+check("...and can be moved to the top", types_now()["site_cost"].get("budget_section") == "top")
+j("patch", f"/api/setup/payment_types/{types_now()['site_cost']['id']}", json={"fields": {"budget_section": ""}})
+check("...emptied, it is the bottom part again", types_now()["site_cost"].get("budget_section") == "bottom")
+j("post", "/api/setup/payment_types", json={"fields": {"key": "grant_in", "label": "Grant received (test)", "direction": "in"}})
+check("a money-in type is added with no part of the budget", types_now()["grant_in"].get("budget_section") is None, types_now()["grant_in"])
+e = error("patch", f"/api/setup/payment_types/{types_now()['grant_in']['id']}", json={"fields": {"budget_section": "top"}})
+check("...and giving it one is refused: only money out goes on the budget", "money out" in e, e)
+e = error("patch", f"/api/setup/payment_types/{types_now()['rental']['id']}", json={"fields": {"budget_section": "middle"}})
+check("a part of the budget that doesn't exist is refused", "Part of the budget" in e, e)
+
+# ---------- recurring payments keep gross and allowance ----------
+
+
+def save_payee(pid, **fields):
+    row = q("SELECT * FROM payees WHERE id = ?", (pid,))[0]
+    return call("post", "/api/payees", json={"id": pid, "entity_id": row["entity_id"], "name": row["name"], "category": row["category"], **fields})
+
+
+def kept(pid):
+    r = q("SELECT * FROM payees WHERE id = ?", (pid,))[0]
+    return (r.get("gross"), r.get("allowance"))
+
+
+r = save_payee(P_UTL, gross=-1)
+check("a gross below 0 is refused with a plain message", r.status_code == 400 and "Gross: give an amount of 0 or more" in r.get_json()["error"], r.data[:300])
+r = save_payee(P_UTL, allowance="ten")
+check("...and an allowance that isn't a number", r.status_code == 400 and r.get_json()["error"].startswith("Allowance / Insurances:"), r.data[:300])
+r = save_payee(P_UTL, gross=True)
+check("...and yes or no is not an amount", r.status_code == 400, r.data[:300])
+r = save_payee(P_UTL, gross=10.456, allowance=0)
+check("gross and allowance are kept to the cent, 0 included", r.status_code == 200 and kept(P_UTL) == (10.46, 0.0), (r.data[:200], kept(P_UTL)))
+r = save_payee(P_UTL, notes="A test note")
+check("a save that doesn't send them keeps them", r.status_code == 200 and kept(P_UTL) == (10.46, 0.0), kept(P_UTL))
+save_payee(P_UTL, gross=None, allowance="")
+check("...and empty is none", kept(P_UTL) == (None, None), kept(P_UTL))
+P_IN = payee(QXS, "Rent in Delta - test", "receipt", 300, direction="in", gross=500, allowance=20)["id"]
+check("money in has no gross or allowance: neither is kept", kept(P_IN) == (None, None), kept(P_IN))
+listed = {p["id"]: p for p in j("get", f"/api/payees?entity={QXS}&month={M}")}
+check("the recurring payments' list gives them", "gross" in listed[P_SAL] and "allowance" in listed[P_SAL], listed[P_SAL])
+
+# ---------- carrying over ----------
+view = lambda m, eid=QXS: j("get", f"/api/budget?entity={eid}&month={m}")
+
+
+def line_of(m, payee_id, eid=QXS):
+    rows = q("SELECT * FROM budget_lines WHERE entity_id = ? AND month = ? AND payee_id = ? ORDER BY id", (eid, m, payee_id))
+    return rows[0] if rows else {}
+
+
+def figs(row):
+    return (row.get("gross"), row.get("allowance"))
+
+
+# a recurring payment's figures saved before the month before's lines have any: only the current month on is filled
+save_payee(P_SAL, gross=4600, allowance=310)
+check("saving gross and allowance on a recurring payment leaves an earlier month's budget alone",
+      figs(line_of(BEFORE, P_SAL)) == (None, None), line_of(BEFORE, P_SAL))
+write("figures kept on the earlier month's consultant and utility lines",
+      ("UPDATE budget_lines SET gross = 77, allowance = 7 WHERE month = ? AND payee_id IN (?, ?)", (BEFORE, P_CON, P_UTL)))
+write("an earlier month's utility line with a section of its own", ("UPDATE budget_lines SET section = 'top' WHERE month = ? AND payee_id = ?", (BEFORE, P_UTL)))
+write("a buffer and a typed requisition on the earlier month", ("UPDATE budgets SET buffer_pct = 5, requisition = 12000 WHERE month = ?", (BEFORE,)))
+j("post", "/api/budget/setup", json={"entity_id": QXS, "month": M})
+check("next month's copy takes the figures of the line's recurring payment when it has either",
+      figs(line_of(M, P_SAL)) == (4600, 310), line_of(M, P_SAL))
+check("...else the line before's", figs(line_of(M, P_CON)) == (77, 7) and figs(line_of(M, P_UTL)) == (77, 7), (line_of(M, P_CON), line_of(M, P_UTL)))
+check("...and the line's own section", line_of(M, P_UTL).get("section") == "top" and line_of(M, P_SAL).get("section") is None, line_of(M, P_UTL))
+hdr = q("SELECT * FROM budgets WHERE entity_id = ? AND month = ?", (QXS, M))[0]
+check("...the buffer percentage is copied, the fund requisition is not", (hdr.get("buffer_pct"), hdr.get("requisition")) == (5, None), hdr)
+
+# a month budgeted from its payments (no month before): each line takes its recurring payment's
+P_T = payee(QXT, "Pay Epsilon - test", "salary", 3000, gross=3500, allowance=125)["id"]
+P_T2 = payee(QXT, "Lease Zeta - test", "rental", 800)["id"]
+j("post", "/api/months/open", json={"entity_id": QXT, "month": M})
+j("post", "/api/budget/setup", json={"entity_id": QXT, "month": M})
+check("a budget made from the month's payments: each line takes its recurring payment's gross and allowance",
+      figs(line_of(M, P_T, QXT)) == (3500, 125) and figs(line_of(M, P_T2, QXT)) == (None, None), (line_of(M, P_T, QXT), line_of(M, P_T2, QXT)))
+pay_t = q("SELECT id FROM payments WHERE payee_id = ? AND month = ?", (P_T, M))[0]["id"]
+j("delete", f"/api/budget/lines/{line_of(M, P_T, QXT)['id']}")
+lid = j("post", "/api/budget/lines", json={"entity_id": QXT, "month": M, "payment_id": pay_t})["result"]
+check("...a line added from a payment takes them too", figs(q("SELECT * FROM budget_lines WHERE id = ?", (lid,))[0]) == (3500, 125))
+
+# linked later: by hand and by itself (link_new)
+patch = lambda lid, **f: call("patch", f"/api/budget/lines/{lid}", json=f)
+one = lambda lid: q("SELECT * FROM budget_lines WHERE id = ?", (lid,))[0]
+patch(lid, payment_id=None)
+check("a line taken off its payment keeps its figures", figs(one(lid)) == (3500, 125) and one(lid)["payment_id"] is None, one(lid))
+patch(lid, gross="", allowance=None)
+check("a person can clear them on a line", figs(one(lid)) == (None, None), one(lid))
+patch(lid, payment_id=pay_t)
+check("a line linked by hand with neither takes its recurring payment's", figs(one(lid)) == (3500, 125), one(lid))
+patch(lid, gross=None, allowance=None)
+patch(lid, payment_id=pay_t)
+check("...linking it to the payment it is on already fills nothing again", figs(one(lid)) == (None, None), one(lid))
+patch(lid, payment_id=None)
+patch(lid, allowance=9)
+patch(lid, payment_id=pay_t)
+check("...a line with either figure of its own keeps its own", figs(one(lid)) == (None, 9), one(lid))
+patch(lid, payment_id=None)
+patch(lid, allowance=None)
+patch(lid, payment_id=pay_t, gross=1)
+check("...what the same change types wins over the recurring payment's", figs(one(lid)) == (1, None), one(lid))
+r = patch(lid, gross="2,5")
+check("a line's gross that isn't a number is refused with a plain message", r.status_code == 400 and r.get_json()["error"].startswith("Gross:"), r.data[:300])
+r = patch(lid, allowance=-0.01)
+check("...and an allowance below 0", r.status_code == 400 and r.get_json()["error"].startswith("Allowance / Insurances:"), r.data[:300])
+r = patch(lid, gross=12.345, section="top")
+check("a person can change them on a line, kept to the cent, and choose its section",
+      r.status_code == 200 and one(lid).get("gross") == 12.35 and one(lid).get("section") == "top", (r.data[:200], one(lid)))
+patch(lid, section="")
+check("...and set it back to follow the payment type", one(lid).get("section") is None, one(lid))
+r = patch(lid, section="middle")
+check("a section that doesn't exist is refused with a plain message", r.status_code == 400 and r.get_json()["error"].startswith("Section:"), r.data[:300])
+
+# link_new: the recurring ones linked when the month is opened
+j("post", "/api/months/open", json={"entity_id": QXT, "month": NEXT})
+write("the next month's payments taken out, as if added after the budget was set up",
+      ("DELETE FROM payments WHERE entity_id = ? AND month = ?", (QXT, NEXT)))
+j("post", "/api/budget/setup", json={"entity_id": QXT, "month": NEXT})
+nl = line_of(NEXT, P_T2, QXT)
+write("the copied rental line without figures, the recurring payment given them straight in the records",
+      ("UPDATE budget_lines SET gross = NULL, allowance = NULL WHERE id = ?", (nl.get("id"),)),
+      ("UPDATE payees SET gross = 640, allowance = 4 WHERE id = ?", (P_T2,)))
+j("post", f"/api/payees/{P_T2}/add-to-month", json={"month": NEXT})
+nl = one(nl["id"]) if nl else {}
+check("a line linked by the app to a payment added since takes its recurring payment's when it has neither",
+      nl.get("payment_id") and figs(nl) == (640, 4), nl)
+
+# saving on the recurring payment fills the current payroll month's budget and later ones only, never over a figure
+j("post", "/api/budget/setup", json={"entity_id": QXS, "month": NEXT})
+j("post", "/api/budget/setup", json={"entity_id": QXS, "month": LATER})
+write("the consultant's lines of every month emptied, the later one with a figure of its own",
+      ("UPDATE budget_lines SET gross = NULL, allowance = NULL WHERE payee_id = ?", (P_CON,)),
+      ("UPDATE budget_lines SET gross = 1 WHERE payee_id = ? AND month = ?", (P_CON, LATER)))
+r = save_payee(P_CON, gross=1000, allowance=50)
+got = {m: figs(line_of(m, P_CON)) for m in (BEFORE, M, NEXT, LATER)}
+check("saving them on a recurring payment fills its lines that have neither, in the current payroll month's budget and later",
+      got[M] == (1000, 50) and got[NEXT] == (1000, 50), got)
+check("...never an earlier month, and never over a line's own figure", got[BEFORE] == (None, None) and got[LATER] == (1, None), got)
+check("...and the save says which budgets it filled",
+      any(f"{db.month_label(M)} budget: gross and allowance filled in" in x for x in (r.get_json() or {}).get("changes", [])), r.get_json())
+patch(line_of(M, P_CON)["id"], gross=None, allowance=None)
+save_payee(P_CON, notes="Another test note", gross=1000, allowance=50)
+check("...a line a person cleared stays cleared when the recurring payment is saved with the same figures",
+      figs(line_of(M, P_CON)) == (None, None), line_of(M, P_CON))
+save_payee(P_CON, gross=1100)
+check("...and takes the new ones when they change", figs(line_of(M, P_CON)) == (1100, 50), line_of(M, P_CON))
+j("post", "/api/months/close", json={"entity_id": QXS, "month": M, "closed": True})
+patch(line_of(M, P_CON)["id"], gross=None, allowance=None)
+patch(line_of(NEXT, P_CON)["id"], gross=None, allowance=None)
+save_payee(P_CON, gross=1200)
+check("...a month marked as filed is left as it is, a later open one is filled",
+      figs(line_of(M, P_CON)) == (None, None) and figs(line_of(NEXT, P_CON)) == (1200, 50), (line_of(M, P_CON), line_of(NEXT, P_CON)))
+j("post", "/api/months/close", json={"entity_id": QXS, "month": M, "closed": False})
+
+# ---------- information only ----------
+DROPPED = ("gross", "allowance")
+
+
+def figures_of(d):
+    """The budget's answer without the information-only figures themselves."""
+    if isinstance(d, dict):
+        return {k: figures_of(v) for k, v in d.items() if k not in DROPPED}
+    return [figures_of(v) for v in d] if isinstance(d, list) else d
+
+
+j("post", "/api/budget/header", json={"entity_id": QXS, "month": M, "balance": 1000, "as_at": f"{M}-02"})
+plain = view(M)
+write("huge gross and allowance on every line and recurring payment",
+      ("UPDATE budget_lines SET gross = 999999, allowance = 888888 WHERE entity_id = ?", (QXS,)),
+      ("UPDATE payees SET gross = 777777, allowance = 666666 WHERE entity_id = ?", (QXS,)))
+check("gross and allowance change no total, balance, funds figure or status",
+      figures_of(view(M)) == figures_of(plain) and view(M)["funds_to_request"] == plain["funds_to_request"] > 0)
+
+# ---------- the audit trail ----------
+patch(line_of(NEXT, P_CON)["id"], gross=15, allowance=2, section="top")
+hist = j("get", f"/api/audit/record/budget_lines/{line_of(NEXT, P_CON)['id']}")
+changed = {f["label"]: f["after"] for f in hist["changes"][0]["fields"]}
+check("the audit trail keeps a line's gross, allowance and section, labelled in words, the section in words",
+      changed == {"Gross": 15.0, "Allowance / Insurances": 2.0, "Budget section": "Salary and claim payments"}, changed)
+types_hist = j("get", f"/api/audit/record/payment_types/{types_now()['site_cost']['id']}")
+moved = [f for ch in types_hist["changes"] for f in ch["fields"] if f["name"] == "budget_section" and ch["op"] == "update"]
+check("...a payment type's part of the budget too",
+      moved and moved[0]["label"] == "Part of the budget" and {moved[0]["before"], moved[0]["after"]} ==
+      {"Salary and claim payments", "Statutory and utility payments"}, moved)
+NEW_COLUMNS = {"payees": ("gross", "allowance"), "budget_lines": ("gross", "allowance", "section"),
+               "budgets": ("buffer_pct", "requisition"), "payment_types": ("budget_section",)}
+triggers = {t["name"]: t["sql"] for t in q("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")}
+check("...every new column is captured by the trail's triggers and has a label of its own",
+      all(f"'{col}'" in triggers[f"audit_{t}_u"] and col in auditread.FIELD_LABELS for t, cols in NEW_COLUMNS.items() for col in cols),
+      [(t, col) for t, cols in NEW_COLUMNS.items() for col in cols if col not in auditread.FIELD_LABELS])
+check("...and the trail checks out", j("post", "/api/audit/check", json={})["ok"])
+
+# ---------- the recurring payments' Excel ----------
+write("one recurring payment's gross and allowance made distinct", ("UPDATE payees SET gross = 4600, allowance = 310 WHERE id = ?", (P_SAL,)))
+ws = load_workbook(io.BytesIO(call("get", f"/api/export/recurring.xlsx?entity_id={QXS}").data)).worksheets[0]
+rows = list(ws.iter_rows(values_only=True))
+head = list(rows[2])
+by_name = {x[0]: dict(zip(head, x)) for x in rows[3:] if x and x[0]}
+row = by_name.get("Pay Alpha - test", {})
+col = lambda name: head.index(name) + 1 if name in head else 0
+check("the recurring payments' Excel has Gross and Allowance / Insurances, as money, beside the other fields",
+      row.get("Gross") == 4600 and row.get("Allowance / Insurances") == 310 and row.get("Usual amount") == 4000
+      and col("Gross") and ws.cell(row=4, column=col("Gross")).number_format == "#,##0.00"
+      and ws.cell(row=4, column=col("Allowance / Insurances")).number_format == "#,##0.00", (head, row))
+check("...the dates still in date format",
+      ws.cell(row=4, column=col("Start date")).number_format == "yyyy-mm-dd" and ws.cell(row=4, column=col("Last day")).number_format == "yyyy-mm-dd")
+
+# ---------- the setup file ----------
+write("the type the company added moved to the top", ("UPDATE payment_types SET budget_section = 'top' WHERE key = 'water_bill'", ()))
+file = json.loads(call("get", "/api/setup/export?what=full&payees=1").data)
+byk = {t["key"]: t for t in file["payment_types"]}
+alpha = next(p for p in file["payees"] if p["name"] == "Pay Alpha - test")
+check("the setup file carries each payment type's part of the budget",
+      byk["water_bill"].get("budget_section") == "top" and byk["rental"].get("budget_section") == "bottom" and byk["salary"].get("budget_section") == "top", byk["water_bill"])
+check("...and the recurring payments' gross and allowance", (alpha.get("gross"), alpha.get("allowance")) == (4600, 310), alpha)
+
+
+def imported(data, name):
+    src, out = tmp / f"{name}.json", tmp / f"{name}-held.json"
+    src.write_text(json.dumps(data), encoding="utf-8")
+    res = subprocess.run([sys.executable, "-m", "synthetic_tests.budget_sheet_fields_test", "--import", str(src), str(out)],
+                         capture_output=True, text=True, timeout=240, cwd=str(Path(__file__).resolve().parent.parent))
+    assert res.returncode == 0, res.stderr[-2000:]
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+held = imported(file, "full")
+t = {x["key"]: x for x in held["types"]}
+p = {x["name"]: x for x in held["payees"]}
+check("imported into new records, both come back", held["status"] == 200 and t["water_bill"]["budget_section"] == "top"
+      and t["salary"]["budget_section"] == "top" and (p["Pay Alpha - test"]["gross"], p["Pay Alpha - test"]["allowance"]) == (4600, 310),
+      (held["status"], held["answer"]))
+older = copy.deepcopy(file)
+older["records_version"] = 41
+for x in older["payment_types"]:
+    x.pop("budget_section", None)
+for x in older["payees"]:
+    x.pop("gross", None), x.pop("allowance", None)
+held = imported(older, "older")
+t = {x["key"]: x for x in held["types"]}
+p = {x["name"]: x for x in held["payees"]}
+check("a setup file made before update 42 imports: no gross or allowance",
+      held["status"] == 200 and (p["Pay Alpha - test"]["gross"], p["Pay Alpha - test"]["allowance"]) == (None, None), (held["status"], held["answer"]))
+check("...the types the app has keep their parts, and the added ones go at the bottom",
+      t["salary"]["budget_section"] == "top" and t["utility"]["budget_section"] == "bottom" and t["claim"]["budget_section"] == "top"
+      and t["water_bill"]["budget_section"] == "bottom" and t["receipt"]["budget_section"] is None, {k: v["budget_section"] for k, v in t.items()})
+moved_file = copy.deepcopy(file)
+for x in moved_file["payment_types"]:
+    if x["key"] == "salary":
+        x["budget_section"] = "bottom"
+    if x["key"] == "rental":
+        x["budget_section"] = None
+held = imported(moved_file, "moved")
+t = {x["key"]: x for x in held["types"]}
+check("...a part the file gives replaces the new install's, and an empty one leaves it",
+      held["status"] == 200 and t["salary"]["budget_section"] == "bottom" and t["rental"]["budget_section"] == "bottom", (held["status"], held["answer"]))
+
+shutil.rmtree(tmp, ignore_errors=True)
+if failures:
+    print("\n%d failed: %s" % (len(failures), "; ".join(failures)))
+    raise SystemExit(1)
+print("\nbudget_sheet_fields_test: all passed")

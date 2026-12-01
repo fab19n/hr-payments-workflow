@@ -1005,7 +1005,8 @@ def payees():
 
 
 PAYEE_FIELDS = ("name", "category", "desc_template", "amount", "amount_varies", "month_offset", "due_day", "bank_details",
-                "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id")
+                "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id",
+                "gross", "allowance")
 
 
 @app.post("/api/payees")
@@ -1015,7 +1016,8 @@ def save_payee():
     taken here for older callers."""
     b = _body()
     c = con()
-    vals = {k: b.get(k) for k in PAYEE_FIELDS if k in b and (k != "party_id" or partybook.ready(c))}
+    vals = {k: b.get(k) for k in PAYEE_FIELDS if k in b and (k != "party_id" or partybook.ready(c))
+            and (k not in ("gross", "allowance") or stored.ready(c))}
     if not isinstance(vals.get("name"), str) or not vals["name"].strip():
         return err("Give the payee a name.")
     vals.setdefault("desc_template", vals["name"].strip() + " - {M}")
@@ -1063,6 +1065,7 @@ def save_payee():
     new = c.execute("SELECT * FROM payees WHERE id = ?", (pid,)).fetchone()
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
+    changes += stored.fill_from_payee(c, old, new)  # gross and allowance onto its budget lines that have neither
     c.commit()
     return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept})
 

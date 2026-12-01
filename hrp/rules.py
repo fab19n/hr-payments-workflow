@@ -46,6 +46,11 @@ CATEGORIES = {
     "other": "Other payment",
 }
 
+# The two parts of the budget, and the money-out payment types whose payments go in the top one until Setup says
+# otherwise (update 42). Every other money-out type, and any type a company adds, goes in the bottom part.
+BUDGET_SECTIONS = {"top": "Salary and claim payments", "bottom": "Statutory and utility payments"}
+BUDGET_TOP = ("director", "salary", "consultant", "claim", "claim_overseas")
+
 # Documents a payment must have before it counts as complete. "pv" is only demanded for
 # entities that keep their books in SQL Account (see entities.uses_sql).
 REQUIRED_DOCS = {

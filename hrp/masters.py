@@ -120,6 +120,9 @@ KINDS["payment_types"] = {
         _f("legal_due_offset", "Legal deadline in", "select", options=[[0, "The payroll month"], [1, "The month after"]],
            hint="For payments with a legal deadline, like statutory ones. Empty: none."),
         _f("legal_due_day", "Legal deadline day", "day"),
+        _f("budget_section", "Part of the budget", "select", options=[[k, v] for k, v in rules.BUDGET_SECTIONS.items()],
+           hint="Which part of the budget lists payments of this type. A budget line can be put in the other part. "
+                "Money out only; empty: Statutory and utility payments."),
         _f("notes", "Notes", "textarea", wide=True),
     ],
 }
@@ -306,7 +309,7 @@ NAV = {
                       "intro": "The kinds of payment you record. Each can be money out or money in, with a legal deadline if it has one.",
                       "use": "In use again: offered for new payments and recurring payments.",
                       "groups": [["The type", ["key", "direction", "label", "plural"]], ["Legal deadline", ["legal_due_offset", "legal_due_day"]],
-                                 ["Notes", ["notes"]]]},
+                                 ["Budget", ["budget_section"]], ["Notes", ["notes"]]]},
     "doc_types": {"glyph": "document",
                   "intro": "The kinds of document you file against a payment, in the order they go in the audit pack. The app's own types can't be deleted.",
                   "use": "In use again: offered for uploads and required documents.",
@@ -931,6 +934,7 @@ def create(con, kind, fields, entity_id=None, quiet=False):
         if con.execute(f"SELECT 1 FROM {s['table']} WHERE key = ?", (vals["key"],)).fetchone():
             raise Refused(f"There is already a {s['label'].lower()} with the key {vals['key']}.")
         _legal_pair(kind, vals)
+        _budget_part(con, kind, vals)
         vals["sort"] = con.execute(f"SELECT COALESCE(MAX(sort), 0) + 1 FROM {s['table']}").fetchone()[0]
     elif kind in WORD_KINDS:
         _word_check(con, kind, vals)
@@ -1000,6 +1004,21 @@ def _legal_pair(kind, vals, rec=None):
         raise Refused("Statutory payments keep their legal deadline (KWSP, PERKESO and PCB are due by a set day).")
 
 
+def _budget_part(con, kind, vals, rec=None):
+    """A payment type's part of the budget (update 42): a money-out type goes in the bottom part (Statutory and utility
+    payments) unless another is chosen; a money-in type has none, as money received is never on the budget."""
+    if kind != "payment_types" or "budget_section" not in {r[1] for r in con.execute("PRAGMA table_info(payment_types)")}:
+        return
+    way = vals.get("direction", rec.get("direction") if rec else "out")
+    if way == "in":
+        if vals.get("budget_section") is not None:
+            raise Refused("Part of the budget: only a type for money out goes on the budget.")
+        if rec and rec.get("budget_section") is not None:
+            vals["budget_section"] = None
+    elif vals.get("budget_section") is None and (not rec or "budget_section" in vals):  # a new type, or the choice emptied
+        vals["budget_section"] = "bottom"
+
+
 def _only_cash_book(con, entity_id, rid):
     con.execute("UPDATE accounts SET cash_book = 0 WHERE entity_id = ? AND id != ? AND cash_book = 1", (entity_id, rid))
 
@@ -1026,6 +1045,7 @@ def update(con, kind, rid, fields, quiet=False):
     if kind == "entities" and vals.get("invoice_account_id") is not None:
         _invoice_account(con, rid, vals["invoice_account_id"])
     _legal_pair(kind, vals, rec)
+    _budget_part(con, kind, vals, rec)
     if kind == "parties":
         _party_check(con, vals, rec)
     if kind == "gl_accounts":
@@ -1245,6 +1265,16 @@ def payee_check(con, ent, vals, old=None):
             raise Refused("Usual amount: give a number, or leave it empty if it changes every month.")
         if a < 0:
             raise Refused("Usual amount: give the amount without a minus sign; choose Money in or Money out for its direction.")
+    for k, label in (("gross", "Gross"), ("allowance", "Allowance / Insurances")):  # shown on the budget only
+        if k in out:
+            a = None if out[k] == "" else out[k]
+            if a is not None and (isinstance(a, bool) or not isinstance(a, (int, float)) or not math.isfinite(a) or a < 0):
+                raise Refused(f"{label}: give an amount of 0 or more, or leave it empty.")
+            out[k] = None if a is None else round(a, 2) + 0.0
+    if (out.get("direction", old["direction"] if old else "out") or "out") == "in":  # money in is never on the budget
+        for k in ("gross", "allowance"):
+            if k in out or (old and k in old.keys() and old[k] is not None):
+                out[k] = None
     for k in ("amount_varies", "active"):
         if k in out:
             if out[k] not in (0, 1, True, False):

@@ -33,7 +33,7 @@ class Rules:
 
     def __init__(self, types, docs, sets, from_tables):
         self.from_tables = from_tables
-        self.types = types                  # key -> {label, plural, direction, legal_due (offset, day) | None, system, active, sort}
+        self.types = types                  # key -> {label, plural, direction, legal_due (offset, day) | None, system, active, sort, budget_section}
         self.docs = docs                    # key -> {label, singular, plural, pack_order, from_sql, system, active, sort}
         self.sets = sets                    # [{payment_type, entity_id, from_month, to_month, docs}]
         self.categories = {k: v["label"] for k, v in types.items()}
@@ -57,6 +57,12 @@ class Rules:
     def legal_due(self, category):
         t = self.types.get(category)
         return t["legal_due"] if t else None
+
+    def budget_section(self, category):
+        """The part of the budget a payment of the type goes in (Setup › Payment types): 'top' (salary and claim payments)
+        or 'bottom' (statutory and utility payments). A type not set, and no type at all, is 'bottom'."""
+        t = self.types.get(category)
+        return "top" if t and t.get("budget_section") == "top" else "bottom"
 
     def plural(self, category):
         """What several payments of the type are called in a sentence; a type with none is a bill."""
@@ -107,11 +113,17 @@ class Rules:
         return [d for d in docs if uses_sql or d not in self.sql_only]
 
 
+def _first_section(key, direction):
+    """A payment type's budget section before update 42 gave the records one: the built-in defaults; none for money in."""
+    return None if direction == "in" else "top" if key in rules.BUDGET_TOP else "bottom"
+
+
 def _frozen():
     order = {d: i for i, d in enumerate(rules.DOC_ORDER)}
     types = {k: {"label": v, "plural": PLURALS.get(k), "direction": "in" if k == "receipt" else "out",
                  "legal_due": tuple(rules.LEGAL_DUE[k]) if k in rules.LEGAL_DUE else None, "system": int(k in SYSTEM_TYPES),
-                 "active": 1, "sort": i} for i, (k, v) in enumerate(rules.CATEGORIES.items())}
+                 "active": 1, "sort": i, "budget_section": _first_section(k, "in" if k == "receipt" else "out")}
+             for i, (k, v) in enumerate(rules.CATEGORIES.items())}
     docs = {k: {"label": v, "singular": rules.DOC_COUNTED.get(k, (None, None))[0], "plural": rules.DOC_COUNTED.get(k, (None, None))[1],
                 "pack_order": order.get(k), "from_sql": int(k in rules.SQL_ONLY), "system": 1, "active": 1, "sort": i}
             for i, (k, v) in enumerate(rules.DOC_TYPES.items())}
@@ -131,7 +143,8 @@ def from_tables(con):
         return [dict(zip(names, tuple(r))) for r in cur.fetchall()]
     types = {r["key"]: {"label": r["label"], "plural": r["plural"], "direction": r["direction"],
                         "legal_due": (r["legal_due_offset"], r["legal_due_day"]) if r["legal_due_day"] is not None else None,
-                        "system": r["system"], "active": r["active"], "sort": r["sort"]}
+                        "system": r["system"], "active": r["active"], "sort": r["sort"],
+                        "budget_section": r["budget_section"] if "budget_section" in r else _first_section(r["key"], r["direction"])}
              for r in rows("SELECT * FROM payment_types ORDER BY sort, id")}
     docs = {r["key"]: {k: r[k] for k in ("label", "singular", "plural", "pack_order", "from_sql", "system", "active", "sort")}
             for r in rows("SELECT * FROM doc_types ORDER BY sort, id")}
