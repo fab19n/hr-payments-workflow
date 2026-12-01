@@ -341,8 +341,11 @@ def _statutory_pays(con, e, pays, iso, ahead, open_months, R):
     long as it is not paid, in the months the list goes through (an overdue one in a month worked or older still open, as
     rules 3 and 4 had it). What is still to pay follows (as the Budget page has it as at today), and once past due why it
     still shows: past the legal deadline (penalty risk), not on the statement imported, or the legal deadline coming. The
-    row opens the payment. Returns (rows, the payment ids they stand for), which rules 3, 4 and 5 then leave out."""
-    rows, ids = [], set()
+    row opens the payment. A pay-type payment (a salary... given a legal deadline: _is_pay) shows no name and no amount:
+    those of a month with one due date and the same thing to say are one row, counted as rule 5 counts pay ("Pay salaries
+    for November (1 payment; legal deadline 7 Dec)"). Returns (rows, the payment ids they stand for), which rules 3, 4
+    and 5 then leave out."""
+    rows, ids, pay = [], set(), {}
     for x in pays:
         p = x["p"]
         if p["direction"] != "out" or p["paid_date"] or not db.legal_due(p, R):
@@ -351,18 +354,31 @@ def _statutory_pays(con, e, pays, iso, ahead, open_months, R):
         if (late and p["month"] not in open_months) or (not late and p["due_date"] > ahead):
             continue
         ids.add(p["id"])
-        left = budget.payment_left(con, p, iso)
         legal, f = db.legal_due(p, R), x["flag"] or {}
-        notes = (["no amount yet"] if left is None else ["estimate"] if p["amount_is_estimate"] else [])
+        why, unseen = None, False
         if f.get("code") == "past_legal":
-            notes.append(f"past the legal deadline of {db.short_day(legal)}: penalty risk")
+            why = f"past the legal deadline of {db.short_day(legal)}: penalty risk"
         elif late and f.get("code") == "not_on_statement":
-            notes.append(f"not on the {_mon(p['due_date'])} statement: link its bank line or enter the paid date")
+            why, unseen = f"not on the {_mon(p['due_date'])} statement", True
         elif legal != p["due_date"]:
-            notes.append(f"legal deadline {db.short_day(legal)}")
+            why = f"legal deadline {db.short_day(legal)}"
+        if _is_pay(R, p):
+            pay.setdefault((p["month"], p["due_date"], why, unseen), []).append(p)
+            continue
+        left = budget.payment_left(con, p, iso)
+        notes = (["no amount yet"] if left is None else ["estimate"] if p["amount_is_estimate"] else [])
+        if why:
+            notes.append(why + (": link its bank line or enter the paid date" if unseen else ""))
         text = (f"Pay {db._names([p], [p])} for {calendar.month_name[int(p['month'][5:7])]}"
                 + (f": {db.money(left, p['currency'])}" if left is not None else "") + (f" ({'; '.join(notes)})" if notes else ""))
         rows.append(_row(4 if late else 5, e, p["month"], text, p["due_date"], P1, _pay_go([p]), f"stat-{p['id']}", left, p["currency"]))
+    for (m, d, why, unseen), ps in pay.items():
+        n = len(ps)
+        if unseen:
+            why += f": link {'its bank line' if n == 1 else 'their bank lines'} or enter the paid date{_s(n)}"
+        text = (f"Pay {_kinds(ps, R)} for {calendar.month_name[int(m[5:7])]} ({n} payment{_s(n)}"
+                + (f"; {why}" if why else "") + ")")
+        rows.append(_row(4 if d < iso else 5, e, m, text, d, P1, _pay_go(ps), f"stat-{ps[0]['id']}"))
     return rows, ids
 
 

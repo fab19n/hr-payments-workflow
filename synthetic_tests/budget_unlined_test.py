@@ -18,6 +18,7 @@ budget. It checks:
 
 Run: .venv\\Scripts\\python -m synthetic_tests.budget_unlined_test
 """
+import calendar
 import io
 import json
 import os
@@ -510,6 +511,70 @@ write("not a ringgit salary but a dollar one", ("UPDATE payments SET paid_date =
       ("UPDATE budget_lines SET currency = 'USD' WHERE entity_id = ? AND category = 'salary'", (VWD,)))
 f = funds(VWD)
 check("...pay in another currency is in no ringgit figure: they are given", not f.get("pay_hidden") and f["still_to_pay"] == BILL, f)
+
+# a pay type given a legal deadline (Setup › Payment types takes one for any type): Next up still shows no pay
+SALARY_TYPE = q("SELECT id FROM payment_types WHERE key = 'salary'")[0]["id"]
+mon = lambda m: calendar.month_abbr[int(m[5:7])]
+
+
+def deadline(offset, on):
+    j("patch", f"/api/setup/payment_types/{SALARY_TYPE}", json={"fields": {"legal_due_offset": offset, "legal_due_day": on}})
+
+
+def paying(on, due=13, second=False):
+    """VWD emptied, then a salary (and with second, another person's) and a statutory payment due the same day. Returns
+    Next up's rows on the day given: the ones about salaries, and all of them; with the salaries' ids."""
+    write("VWD emptied", ("DELETE FROM budget_lines WHERE entity_id = ?", (VWD,)), ("DELETE FROM budgets WHERE entity_id = ?", (VWD,)),
+          ("DELETE FROM payments WHERE entity_id = ?", (VWD,)))
+    ids = [pay(VWD, "Pay Oriane - test", "salary", SAL, due)]
+    if second:
+        ids.append(pay(VWD, "Pay Lucan - test", "salary", 700, due))
+    pay(VWD, "Levy for D - test", "statutory", BILL, due)
+    found = next_up(VWD, on)
+    return [r for r in found if r["rule"] in (3, 4, 5) and "salar" in r["text"].lower()], found, ids
+
+
+def unnamed(mine, found):
+    text = json.dumps(found)
+    return bool(mine) and all(r["amount"] is None and r["currency"] is None for r in mine) \
+        and not any(x in text for x in ("Oriane", "Lucan", "5,123.45", "5123.45", "5,823.45", "700.00"))
+
+
+deadline("1", 7)
+named = f"Pay salaries for {calendar.month_name[int(M[5:7])]}"
+legal = f"7 {mon(NEXT)}"
+mine, found, ids = paying(day(10))
+check("Next up with a legal deadline on the salary type, before the salary is due: one row, counted, with no name or amount",
+      unnamed(mine, found) and [(r["rule"], r["text"]) for r in mine] == [(5, f"{named} (1 payment; legal deadline {legal})")]
+      and mine[0]["go"].get("payment_id") == ids[0], [(r["rule"], r["text"], r["amount"]) for r in mine])
+check("...while a statutory payment due the same day keeps its name and what is left to pay",
+      any(r["text"].startswith("Pay Levy for D - test for ") and r["amount"] == BILL for r in found), [r["text"] for r in found])
+mine, found, ids = paying(day(16))
+check("...past due, waiting for its statement, it is still listed, the same way",
+      unnamed(mine, found) and [(r["rule"], r["state"], r["text"]) for r in mine]
+      == [(4, "overdue", f"{named} (1 payment; legal deadline {legal})")], [(r["rule"], r["text"], r["amount"]) for r in mine])
+mine, found, ids = paying(day(16), second=True)
+check("...two salaries with one due date are one row, counted, opening both",
+      unnamed(mine, found) and [r["text"] for r in mine] == [f"{named} (2 payments; legal deadline {legal})"]
+      and sorted(mine[0]["go"].get("payment_ids", [])) == sorted(ids), [(r["text"], r["go"], r["amount"]) for r in mine])
+mine, found, ids = paying(f"{NEXT}-10")
+check("...past the legal deadline: the same, saying the penalty risk",
+      unnamed(mine, found) and [r["text"] for r in mine] == [f"{named} (1 payment; past the legal deadline of {legal}: penalty risk)"],
+      [(r["rule"], r["text"], r["amount"]) for r in mine])
+cash(VWD, M, (20, -1, None))
+for second, ask in ((False, "link its bank line or enter the paid date"), (True, "link their bank lines or enter the paid dates")):
+    mine, found, ids = paying(day(16), second=second)
+    check(f"...not on the statement imported: the same, asking to {ask}",
+          unnamed(mine, found) and [r["text"] for r in mine]
+          == [f"{named} ({1 + second} payment{'s' if second else ''}; not on the {mon(M)} statement: {ask})"],
+          [(r["rule"], r["text"], r["amount"]) for r in mine])
+write("VWD's statement taken out", ("DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM statements WHERE account_id = ?)",
+                                    (ACCT[("VWD", "MYR")],)), ("DELETE FROM statements WHERE account_id = ?", (ACCT[("VWD", "MYR")],)))
+deadline("0", 18)  # a deadline before the due date, itself near: rules 3 and 4's row, for a salary not yet in the one-row rule
+mine, found, ids = paying(day(16), due=28)
+check("...and rules 3 and 4's row for a deadline near, the salary not due for a while, names and totals nothing",
+      unnamed(mine, found) and [r["rule"] for r in mine] == [4], [(r["rule"], r["text"], r["amount"]) for r in mine])
+deadline(None, None)
 
 # ---------- a month with no stored budget ----------
 w = view(VWC, as_at=day(26))
