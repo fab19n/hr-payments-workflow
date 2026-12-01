@@ -15,7 +15,7 @@ from urllib.parse import quote
 import pyzipper
 from flask import Flask, abort, g, jsonify, make_response, request, send_file
 
-from . import (appsettings, audit, auditpack, auditread, books, booksexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
+from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budgetexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
                sqlimport, statements, statutory, bankrecpdf, formcode)
 from . import einvoicebook
@@ -3136,13 +3136,13 @@ def export_month():
 @audited_read("budget export")
 def export_budget():
     """The month's budget as an Excel file: the stored budget, or the list worked out from the payments while none is set
-    up (reports.budget_workbook)."""
+    up, laid out as the approval sheet (budgetexcel.budget_workbook)."""
     c = con()
     e = _entity_arg(c)
     month = month_from(request.args.get("month"))
     as_at = day_from(request.args["as_at"]) if request.args.get("as_at") else None
     try:
-        wb = reports.budget_workbook(c, e, month, as_at)
+        wb = budgetexcel.budget_workbook(c, e, month, as_at)
     except LookupError as ex:
         return err(str(ex), 404)
     return send_file(io.BytesIO(reports.workbook_bytes(wb)), mimetype=XLSX, as_attachment=True,

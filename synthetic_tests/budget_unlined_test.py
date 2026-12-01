@@ -35,6 +35,7 @@ from openpyxl import load_workbook  # noqa: E402
 from hrp import budget, config, db, nextup, overview as ov  # noqa: E402
 from hrp.app import app  # noqa: E402
 from synthetic_tests.appsource import app_bundle  # noqa: E402
+from synthetic_tests.sheetcalc import Sheet  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
 config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings file
@@ -222,10 +223,13 @@ check("funds to request are what is still to pay, payments with no line counted,
 # ---------- the Excel and the Overview agree ----------
 r = call("get", f"/api/export/budget.xlsx?entity_id={VWA}&month={M}&as_at={AT}")
 ws = load_workbook(io.BytesIO(r.data)).worksheets[0]
-cells = [list(x) for x in ws.iter_rows(values_only=True)]
-names = [str(x[1]) for x in cells[5:] if x[1]]
-check("the budget's Excel lists the payments with no line too, marked, and its funds to request agree",
-      "Pay Ilse - test (no budget line)" in names and "Metered bill - test (EST) (no budget line)" in names and cells[3][1] == v["funds_to_request"], (names, cells[3]))
+names = [str(ws[f"C{n}"].value) for n in range(14, ws.max_row + 1) if ws[f"C{n}"].value]
+held = [x["description"] for x in v["lines"] + v["unlined"]]
+calc = Sheet(ws)  # the sheet's formulas worked out
+check("the budget's Excel lists the payments with no line too, each row once, an estimate marked, and its total and funds to request agree",
+      all(sum(n == d or n.startswith((d + " - (Paid)", d + " (EST)")) for n in names) == 1 for d in held)
+      and "Pay Ilse - test" in names and "Metered bill - test (EST)" in names
+      and calc.value("F8") == v["funds_to_request"] and round(calc.value("F6"), 2) == v["totals"]["MYR"], (names, calc.value("F8")))
 TODAY = date.fromisoformat(AT)
 
 
