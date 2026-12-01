@@ -407,10 +407,12 @@ def rows_as_at(con, eid, month, as_at):
     return to_pay + paid, totals
 
 
-def pay_only(rows):
-    """True when what is still to pay in ringgit is pay alone (rows a person's pay is in: _row's pay_type), so a total of
-    it, or a figure worked out from that total, would show a person's pay. A typed line with no type counts as other."""
-    return {r["pay_type"] for r in rows if r["currency"] == "MYR" and (r["net"] or 0) > 0} == {True}
+def holds_pay(rows):
+    """True when any of what is still to pay in ringgit is a person's pay (_row's pay_type), so a total of it, or a figure
+    worked out from that total, would give a person's pay: by itself, or less the other bills, whose amounts the Overview
+    shows (Due and overdue, Next up). Two such rows may be one person's, and nothing kept says whose they are, so one
+    is enough. A typed line with no type counts as other."""
+    return any(r["pay_type"] and r["currency"] == "MYR" and (r["net"] or 0) > 0 for r in rows)
 
 
 def in_order(R, section, rows):

@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
@@ -241,14 +242,30 @@ check("...when the only payment overdue is a salary, the card counts it and show
       dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1} and str(NPAY) not in json.dumps(dn), dn)
 fn = card("funds", EXN, "2026-11")
 check("Funds to request: with pay alone left to pay, neither what is still to pay nor the balance is given",
-      fn.get("pay_only") is True and fn["still_to_pay"] is None and fn["balance"] is None
-      and fn["funds"] is None and fn["empty"] == "Funds to request: salaries only, open the Budget"
+      fn.get("pay_hidden") is True and fn["still_to_pay"] is None and fn["balance"] is None
+      and fn["funds"] is None and fn["empty"] == "Funds to request: salaries still to pay, open the Budget"
       and not ({str(NPAY), f"{NPAY:,.2f}"} & set(re.findall(r"[\d,.]+", json.dumps(fn)))), fn)
-check("...while a month with other bills to pay gives them", not card("funds", EXA).get("pay_only") and card("funds", EXA)["still_to_pay"] is not None)
+fa = card("funds", EXA)
+check("...nor with other bills to pay beside the pay: less the bills the Overview shows, the figure would be the pay",
+      fa.get("pay_hidden") is True and (fa["still_to_pay"], fa["balance"], fa["funds"]) == (None, None, None)
+      and not ({str(SALARY), f"{SALARY:,.2f}"} & set(re.findall(r"[\d,.]+", json.dumps(fa)))), fa)
+
+
+@contextmanager
+def salary_paid():
+    """EXA's salary paid before the budget's balance date, so the funds card has figures to give; then not paid again."""
+    write("the salary paid", ("UPDATE payments SET paid_date = '2026-11-19' WHERE id = ?", (salary,)))
+    try:
+        yield
+    finally:
+        write("the salary not paid, as before", ("UPDATE payments SET paid_date = NULL WHERE id = ?", (salary,)))
+
+
 
 # ---------- Funds to request ----------
-f = card("funds", EXA)
-bud = j("get", f"/api/budget?entity={EXA}&month={M}")
+with salary_paid():
+    f = card("funds", EXA)
+    bud = j("get", f"/api/budget?entity={EXA}&month={M}")
 check("Funds to request is the Budget's: still to pay less the balance on its balance date",
       f["funds"] == bud["funds_to_request"] and f["still_to_pay"] == round(bud["totals"]["MYR"], 2) and f["balance"] == 60000
       and f["funds"] == round(max(0, f["still_to_pay"] - 60000), 2) and f["as_at"] == "2026-11-20", (f, bud["funds_to_request"]))
@@ -388,6 +405,9 @@ with db.connect() as r:
         routes[f"/api/overview/rollover?{q}"] = ov.rollover(r, M, scope)
         routes[f"/api/overview/activity?{q}"] = {"items": ov.activity(r, scope)}
     pl_all = ov.card(r, "pl", M, None, TODAY)
+with salary_paid(), db.connect() as r:  # the page draws the funds card with its figures
+    for scope in (None, EXA, EXN, EXH):
+        routes[f"/api/overview/funds?month={M}" + (f"&entity_id={scope}" if scope else "")] = ov.card(r, "funds", M, scope, TODAY)
 fx = tmp / "fixture.json"
 fx.write_text(json.dumps({"exa": EXA, "exh": EXH, "exn": EXN, "month": M, "routes": routes, "pl_all": pl_all, "cards": CARDS}), encoding="utf-8")
 
@@ -461,7 +481,7 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
     cl_one_filed: calm("checklist", [co(1, "AAA", { done: 6, total: 6, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { done: 4, total: 6, filed_at: null })]),
     due_mixed: calm("due", [co(1, "AAA", { overdue: { n: 3, sums: { MYR: 739 }, pay_n: 0 }, soon: { n: 2, sums: { MYR: 1200 }, pay_n: 0 }, days: 7, link_month: "2026-10" }),
                             co(2, "BBB", { overdue: { n: 1, sums: { USD: 100 }, pay_n: 0 }, soon: { n: 1, sums: {}, pay_n: 1 }, days: 7, link_month: "2026-10" })]),
-    funds_pay: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(null, { empty: "Funds to request: salaries only, open the Budget", pay_only: true, still_to_pay: null, balance: null }))]),
+    funds_pay: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(null, { empty: "Funds to request: salaries still to pay, open the Budget", pay_hidden: true, still_to_pay: null, balance: null }))]),
     funds_known: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(2000))]),
     bank_mixed: calm("bank", [co(1, "AAA", bank({ MYR: { balance: 80000, in: 100, out: 50 } })), co(2, "BBB", bank({ USD: { balance: 17480, in: 0, out: 0 } }))]),
     bank_both: calm("bank", [co(1, "AAA", bank({ MYR: { balance: 80000, in: 100, out: 50 }, USD: { balance: 100, in: 0, out: 0 } })),
@@ -620,8 +640,8 @@ check("Needs attention is named once (its card's heading), not by a hidden headi
 css_now = (Path(__file__).resolve().parents[1] / "static" / "app.css").read_text(encoding="utf-8")
 ovtt = re.search(r"^\.ovtt \{([^}]*)\}", css_now, re.M).group(1)
 check("a card's title is never cut off: it wraps (no nowrap, no ellipsis)", "nowrap" not in ovtt and "ellipsis" not in ovtt, ovtt)
-check("Funds to request with a company whose left to pay is salaries only: no total, and why, never a figure for it",
-      head(t["funds_pay"]) == ("No total", "BBB: salaries only, open the Budget") and '<b class="muted">Salaries only</b>' in t["funds_pay"], head(t["funds_pay"]))
+check("Funds to request with a company that has salaries still to pay: no total, and why, never a figure for it",
+      head(t["funds_pay"]) == ("No total", "BBB: salaries still to pay, open the Budget") and '<b class="muted">Salaries to pay</b>' in t["funds_pay"], head(t["funds_pay"]))
 check("Profit or loss: a company whose month can't be worked out is not counted as 0; the total says it leaves it out",
       head(t["pl_unknown"]) == ("Profit RM 1,500", "this month, the companies together · leaves out BBB: the month can&#39;t be worked out"), head(t["pl_unknown"]))
 check("...and with both known, the companies together", head(t["pl_known"])[0] == "Profit RM 1,000", head(t["pl_known"]))

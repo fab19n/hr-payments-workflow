@@ -9,8 +9,10 @@ budget. It checks:
     rows in its order (budget.sheet), whose sections add up to what is still to pay in ringgit;
   - a line and a payment with no line that look like the same thing are warned of, nothing is linked by itself, Link to
     line counts them once, and Add to budget still works;
-  - the Overview and Next up agree with the Budget, and the Overview never gives a figure that is one person's pay: a
-    payment with no line, a salary line that lost its payment, a salary part paid, foreign currency, a month not set up;
+  - the Overview and Next up agree with the Budget, and the Overview never gives a figure that is one person's pay,
+    not even less the other bills it shows: the funds card gives none while any ringgit pay is still to pay (a payment
+    with no line, a line with or without its payment, a salary part paid, a month not set up), and gives its figures
+    once none is, another currency's pay never being in them;
   - the page (its script run in Node): the rows marked in the tables, the figures, Already paid, the warnings, Link to
     line, and both print views.
 
@@ -48,6 +50,9 @@ config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings
         {"label": "Main till", "bank": "Sample Bank", "number": "000-703"},
         {"label": "Dollar till", "bank": "Sample Bank", "number": "000-704", "currency": "USD"}]},
     {"code": "VWC", "name": "Varrowe Cedar Sdn Bhd", "accounts": [{"label": "Cedar account", "bank": "Sample Bank", "number": "000-705"}]},
+    {"code": "VWD", "name": "Varrowe Damson Sdn Bhd", "accounts": [
+        {"label": "Damson account", "bank": "Sample Bank", "number": "000-706"},
+        {"label": "Damson dollars", "bank": "Sample Bank", "number": "000-707", "currency": "USD"}]},
 ]}), encoding="utf-8")
 
 failures = []
@@ -99,7 +104,7 @@ meta = j("get", "/api/meta")
 IDS = {e["code"]: e["id"] for e in meta["entities"]}
 ACCT = {(e["code"], a["currency"]): a["id"] for e in meta["entities"] for a in e["accounts"]}
 CODE = {v: k for k, v in IDS.items()}
-VWA, VWB, VWC = IDS["VWA"], IDS["VWB"], IDS["VWC"]
+VWA, VWB, VWC, VWD = IDS["VWA"], IDS["VWB"], IDS["VWC"], IDS["VWD"]
 M = db.current_cycle()
 NEXT = db.shift_month(M, 1)
 day = lambda d: f"{M}-{d:02d}"
@@ -144,7 +149,7 @@ def cash(eid, month_, *lines_):
 
 
 # ---------- VWA: a budget with two lines, and payments that came after it was set up ----------
-for e in (VWA, VWB, VWC):
+for e in (VWA, VWB, VWC, VWD):
     j("post", "/api/months/open", json={"entity_id": e, "month": M})
 hall = pay(VWA, "Hall rent - test", "rental", 1500, 20, paid=6)
 phone = pay(VWA, "Phone line - test", "utility", 90, 18)
@@ -239,7 +244,13 @@ def funds(eid, month=M):
 
 
 f = funds(VWA)
-check("the Overview's funds card agrees with the Budget", (f["still_to_pay"], f["funds"], f["balance"]) == (expect, v["funds_to_request"], 1000), f)
+check("the Overview's funds card gives no figure while the salary is still to pay beside the bills",
+      f.get("pay_hidden") is True and (f["still_to_pay"], f["funds"], f["balance"]) == (None, None, None), f)
+write("the salary paid before the balance date, for the card to give its figures", ("UPDATE payments SET paid_date = ? WHERE id = ?", (day(9), salary)))
+f, without = funds(VWA), view(VWA)
+write("the salary not paid, as before", ("UPDATE payments SET paid_date = NULL WHERE id = ?", (salary,)))
+check("...and with no pay left to pay its figures are the Budget's", (f["still_to_pay"], f["funds"], f["balance"])
+      == (round(expect - 5000, 2), without["funds_to_request"], 1000) and without["totals"]["MYR"] == round(expect - 5000, 2), (f, without["totals"]))
 only_here = add_line(VWA, "Only on the budget - test", 7)  # so the budget's totals differ from the payments' own
 legacy = next(e for e in j("get", f"/api/overview?month={M}&as_at_{VWA}={AT}")["entities"] if e["entity"]["id"] == VWA)
 check("...and so do the Overview's per-company totals, the stored budget's own line counted",
@@ -381,10 +392,10 @@ PAYS = ("5000", "5,000", "4321.09", "4,321.09")
 
 
 def hidden(f, *amounts):
-    """True when the funds card says salaries only and gives no figure, the pay nowhere in it."""
+    """True when the funds card says salaries are still to pay and gives no figure, the pay nowhere in it."""
     text = json.dumps(f)
-    return (f.get("pay_only") is True and f["funds"] is None and f["still_to_pay"] is None and f["balance"] is None
-            and not any(str(a) in text for a in amounts))
+    return (f.get("pay_hidden") is True and f["funds"] is None and f["still_to_pay"] is None and f["balance"] is None
+            and f["empty"] == "Funds to request: salaries still to pay, open the Budget" and not any(str(a) in text for a in amounts))
 
 
 # VWB: a budget set up before anything else, so every payment has no line
@@ -396,9 +407,8 @@ check("Overview: with only a salary with no line left to pay, no figure is given
 bill_usd = pay(VWB, "Dollar bill - test", "utility", 77, 21, cur="USD")
 check("...another currency's bill doesn't show it", hidden(funds(VWB), 4321.09), funds(VWB))
 water_b = pay(VWB, "Water for B - test", "utility", 33, 22)
-f = funds(VWB)
-check("...a ringgit bill with no line beside it: the figures are given, counting both",
-      not f.get("pay_only") and f["still_to_pay"] == round(4321.09 + 33, 2) and f["funds"] == round(4321.09 + 33 - 100, 2), f)
+check("...a ringgit bill beside it: still no figure, as the card's less that bill would be the salary",
+      hidden(funds(VWB), 4321.09, 4354.09, 4254.09), funds(VWB))
 j("delete", f"/api/payments/{water_b}")
 lid = add_line(VWB, payment_id=sal)
 check("...a salary on a line alone: hidden", hidden(funds(VWB), 4321.09), funds(VWB))
@@ -407,9 +417,12 @@ j("delete", f"/api/payments/{sal}")
 check("...a salary line that lost its payment is still pay, not a hand-typed line", q("SELECT category, payment_id FROM budget_lines WHERE id = ?", (lid,))
       == [{"category": "salary", "payment_id": None}] and hidden(funds(VWB), 4321.09), funds(VWB))
 typed = add_line(VWB, "Sundry - test", 15)
+check("...a typed line beside it changes nothing: no figure", hidden(funds(VWB), 4321.09, 4336.09), funds(VWB))
+j("delete", f"/api/budget/lines/{lid}")
 f = funds(VWB)
-check("...a typed line with no payment type counts as other, as before", not f.get("pay_only") and f["still_to_pay"] == round(4321.09 + 15, 2), f)
-j("delete", f"/api/budget/lines/{typed}"), j("delete", f"/api/budget/lines/{lid}")
+check("...a typed line with no payment type counts as other, as before: alone, its figures are given",
+      not f.get("pay_hidden") and f["still_to_pay"] == 15, f)
+j("delete", f"/api/budget/lines/{typed}")
 part_sal = pay(VWB, "Pay Ruya - test", "salary", 5000, 12)
 cash(VWB, M, (8, -1200, part_sal))
 f = funds(VWB)
@@ -424,7 +437,7 @@ bill_b = pay(VWB, "Gas for B - test", "utility", 44, 27)
 j("delete", f"/api/budget/lines/{lid}")
 j("delete", f"/api/payments/{part_sal}")
 f = funds(VWB)
-check("...once no pay is left to pay (a salary already paid), the figures are given", not f.get("pay_only") and f["still_to_pay"] == 44, f)
+check("...once no pay is left to pay (a salary already paid), the figures are given", not f.get("pay_hidden") and f["still_to_pay"] == 44, f)
 j("delete", f"/api/payments/{bill_b}"), j("delete", f"/api/payments/{paid_sal}")
 part_sal = pay(VWB, "Pay Ruya - test", "salary", 5000, 12)
 cash(VWB, M, (9, -1200, part_sal))
@@ -435,7 +448,68 @@ check("Next up counts the salary with no line, with no amount and no name of its
 pay(VWC, "Pay Tamsin - test", "director", 5000, 25)
 check("a month not set up with pay alone left to pay: hidden", hidden(funds(VWC), 5000), funds(VWC))
 pay(VWC, "Cedar bill - test", "utility", 10, 24)
-check("...with a bill beside it, given", funds(VWC)["still_to_pay"] == 5010, funds(VWC))
+check("...with a bill beside it, hidden too", hidden(funds(VWC), 5000, 5010), funds(VWC))
+write("the director's pay paid before the date", ("UPDATE payments SET paid_date = ? WHERE entity_id = ? AND category = 'director'", (day(8), VWC)))
+f = funds(VWC)
+check("...and given once it is paid", not f.get("pay_hidden") and f["still_to_pay"] == 10, f)
+write("not paid again", ("UPDATE payments SET paid_date = NULL WHERE entity_id = ? AND category = 'director'", (VWC,)))
+
+# one person's pay beside a bill that Due and overdue shows, however the budget holds the two: the card gives no figure
+SAL, BILL = 5123.45, 111.11
+
+
+def beside_a_bill(setup, other=None):
+    """VWD emptied, then a salary and a water bill due in 3 days, held one way, with a balance of 100 (a month not set
+    up keeps none). Returns the funds card and what Due and overdue adds up for the days ahead."""
+    write("VWD emptied", ("DELETE FROM budget_lines WHERE entity_id = ?", (VWD,)), ("DELETE FROM budgets WHERE entity_id = ?", (VWD,)),
+          ("DELETE FROM payments WHERE entity_id = ?", (VWD,)))
+    bill = lambda: pay(VWD, "Water for D - test", "utility", BILL, 13)
+    salaried = lambda: pay(VWD, "Pay Oriane - test", "salary", SAL, 25)
+    stored = lambda: j("post", "/api/budget/setup", json={"entity_id": VWD, "month": M})
+    if setup == "the bill on a line, the salary with none":
+        bill(), stored(), salaried()
+    elif setup == "the salary on a line, the bill with none":
+        salaried(), stored(), bill()
+    elif setup == "both on lines":
+        salaried(), bill(), stored()
+    elif setup == "a salary line that lost its payment":
+        sal = salaried()
+        stored(), bill()
+        patch(lines_of(VWD)["Pay Oriane - test"]["id"], payment_id=None)
+        j("delete", f"/api/payments/{sal}")
+    elif setup == "neither on a line":
+        stored(), bill(), salaried()
+    else:  # a month not set up
+        salaried(), bill()
+    if other:
+        pay(VWD, *other)
+    if setup != "a month not set up":
+        j("post", "/api/budget/header", json={"entity_id": VWD, "month": M, "balance": 100, "as_at": AT})
+    with db.connect() as con:
+        due = ov.card(con, "due", M, VWD, TODAY)["companies"][0]
+    return funds(VWD), due["soon"]["sums"]
+
+
+for setup in ("the bill on a line, the salary with none", "the salary on a line, the bill with none", "both on lines",
+              "a salary line that lost its payment", "neither on a line", "a month not set up"):
+    f, shown = beside_a_bill(setup)
+    check(f"one salary beside a bill Due and overdue shows ({setup}): the funds card gives no figure to take the bill from",
+          shown == {"MYR": BILL} and hidden(f, SAL, "5,123.45", 5234.56, 5134.56), (f, shown))
+for what, row in (("two people's salaries", ("Pay Lucan - test", "salary", 700, 26)),
+                  ("one person's salary and allowance, as two payments", ("Allowance Oriane - test", "director", 2000, 26))):
+    f, _ = beside_a_bill("the bill on a line, the salary with none", row)
+    check(f"{what} beside a bill: no figure, as nothing says whose pay two payments are", hidden(f, SAL, row[2]), f)
+beside_a_bill("the salary on a line, the bill with none")
+write("the salary paid before the balance date", ("UPDATE payments SET paid_date = ? WHERE entity_id = ? AND category = 'salary'", (day(9), VWD)))
+f = funds(VWD)
+check("...the salary paid by the balance date: the figures are given", not f.get("pay_hidden")
+      and (f["still_to_pay"], f["funds"]) == (BILL, round(BILL - 100, 2)), f)
+write("paid only after the balance date", ("UPDATE payments SET paid_date = ? WHERE entity_id = ? AND category = 'salary'", (day(11), VWD)))
+check("...paid after it, it is still to pay from that balance: hidden", hidden(funds(VWD), SAL), funds(VWD))
+write("not a ringgit salary but a dollar one", ("UPDATE payments SET paid_date = NULL, currency = 'USD' WHERE entity_id = ? AND category = 'salary'", (VWD,)),
+      ("UPDATE budget_lines SET currency = 'USD' WHERE entity_id = ? AND category = 'salary'", (VWD,)))
+f = funds(VWD)
+check("...pay in another currency is in no ringgit figure: they are given", not f.get("pay_hidden") and f["still_to_pay"] == BILL, f)
 
 # ---------- a month with no stored budget ----------
 w = view(VWC, as_at=day(26))
