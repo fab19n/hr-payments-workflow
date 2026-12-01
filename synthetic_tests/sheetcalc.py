@@ -188,7 +188,7 @@ class Sheet:
         if name == "ISNUMBER":
             return _is_number(self.work(args[0]))
         value, places = (self.number(self.work(a)) for a in args)
-        return float(Decimal(f"{value:.15g}").quantize(Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_UP))
+        return float(Decimal(f"{value:.15g}").quantize(Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_UP)) + 0.0  # no -0
 
     def all_formulas(self):
         """Every formula in the sheet, as {cell: formula}."""

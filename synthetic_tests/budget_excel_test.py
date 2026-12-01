@@ -18,6 +18,7 @@ Run: .venv\\Scripts\\python -m synthetic_tests.budget_excel_test
 import io
 import json
 import os
+import random
 import shutil
 import sqlite3
 import tempfile
@@ -224,7 +225,7 @@ def colours(ws, first, last, want):
 
 
 AMOUNT = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@'
-SIGNED = "#,##0.00_);[Red](#,##0.00)"
+SIGNED = r"#,##0.00_);[Red]\(#,##0.00\)"  # brackets escaped: else it is built-in 40, drawn as the PC's settings say
 RED, GOLD, GREEN, YELLOW, TOPC, BOTC = "FFFF0000", "FFFFD965", "FFC5E0B3", "FFFFFF00", "FFD8BCD6", "FF9CC2E5"
 
 # ---------- the calculator the checks below rely on ----------
@@ -350,6 +351,17 @@ differ = [(c_.coordinate, held.get(c_.coordinate), (sides(c_), fill(c_))) for ro
 check("...every cell's borders and colour are in the file, the merged cells' too", not differ
       and held.get("H12") == (("thin", "medium", "medium", "medium"), "FFFFD965")
       and held.get("B23") == (("medium", "thin", "thin", "medium"), "FFFFD965"), differ[:4] or (held.get("H12"), held.get("B23")))
+
+with zipfile.ZipFile(io.BytesIO(g.data)) as z:
+    ns_ = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    styles_ = ElementTree.fromstring(z.read("xl/styles.xml"))
+    cells_ = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml")).iter("{%s}c" % ns_["m"])
+    ids_ = [int(x.get("numFmtId", 0)) for x in styles_.find("m:cellXfs", ns_)]
+    used_ids = {c_.get("r"): ids_[int(c_.get("s", 0))] for c_ in cells_}
+    own_ = {int(x.get("numFmtId")): x.get("formatCode") for x in styles_.find("m:numFmts", ns_)}
+local = {ref: n for ref, n in used_ids.items() if n and n not in own_}
+check("every number format is written out in the file, none one Excel draws by the PC's regional settings: row 7's shortfall in "
+      "brackets on every PC", not local and own_.get(used_ids.get("F7")) == SIGNED, (local, own_.get(used_ids.get("F7"))))
 
 # rows 2 to 4
 check("the company's full name and the title, across B to H, red bold 13, centred",
@@ -568,18 +580,18 @@ check("the balance is the one kept with the budget, written as a number", g.text
 check("Total Budget adds the two parts' totals and is what is still to pay in ringgit on the page",
       g.f("F6") == "=F21+F36" and near(g.v("F6"), total), (g.f("F6"), g.v("F6"), total))
 check("Balance / (Short Fall) is the balance less the total: the page's shortfall, shown below 0",
-      g.f("F7") == '=IF(ISNUMBER(F5),F5-F6,"Not worked out")' and near(g.v("F7"), 5000 - total) and near(-g.v("F7"), page["funds_to_request"]),
+      g.f("F7") == '=IF(ISNUMBER(F5),ROUND(F5-F6,2),"Not worked out")' and near(g.v("F7"), 5000 - total) and near(-g.v("F7"), page["funds_to_request"]),
       (g.f("F7"), g.v("F7"), page["funds_to_request"]))
 check("with no figure typed, the fund requisition is a live formula with the saved buffer, giving the page's suggestion",
       g.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*5/100-F7,6),2)),"Not worked out")' and near(g.v("F8"), used), (g.f("F8"), g.v("F8"), used))
 check("Bank Balance after all disbursement adds the requisition to the shortfall",
-      g.f("F11") == '=IF(ISNUMBER(F7),IF(ISNUMBER(F8),F7+F8,"Not worked out"),"Not worked out")'
+      g.f("F11") == '=IF(ISNUMBER(F7),IF(ISNUMBER(F8),ROUND(F7+F8,2),"Not worked out"),"Not worked out")'
       and near(g.v("F11"), round(5000 - total + used, 2)), (g.f("F11"), g.v("F11")))
 check("the first balance: the balance and the requisition less the salary and claim payments",
-      g.f("F22") == '=IF(ISNUMBER(F5),IF(ISNUMBER(F8),F5+F8-F21,"Not worked out"),"Not worked out")'
+      g.f("F22") == '=IF(ISNUMBER(F5),IF(ISNUMBER(F8),ROUND(F5+F8-F21,2),"Not worked out"),"Not worked out")'
       and near(g.v("F22"), round(5000 + used - top_sums[2], 2)), (g.f("F22"), g.v("F22")))
 check("the second: the first less the statutory and utility payments, the same as the balance after everything",
-      g.f("F37") == '=IF(ISNUMBER(F22),F22-F36,"Not worked out")' and near(g.v("F37"), g.v("F11"))
+      g.f("F37") == '=IF(ISNUMBER(F22),ROUND(F22-F36,2),"Not worked out")' and near(g.v("F37"), g.v("F11"))
       and near(g.v("F37"), round(5000 + used - total, 2)), (g.f("F37"), g.v("F37")))
 header(TFN, buffer_pct=2.5)
 g25 = Got(TFN)
@@ -724,7 +736,7 @@ for still, bal, pct, want in ((275466.10, 315737.33, 15, 1048.69), (278004.05, 3
           (big_page["requisition"], big.f("F8"), big.v("F8"), big.v("F11"), big.v("F23")))
 # many more of them, typed into the last download's own formula (10%): the total ends so that the exact figure is a half cent
 wrong, tried = [], 0
-for cents in range(27_000_005, 27_000_005 + 400 * 10, 10):  # a tenth of it ends on half a cent
+for cents in range(90_000_005, 90_000_005 + 400 * 10, 10):  # a tenth of it ends on half a cent
     still, bal = cents / 100, (cents + cents // 10 - 100_000) / 100  # about 1,000 to request, on six figures
     want = budget.suggested_requisition({"MYR": still}, bal, 10)
     got_it = big.v("F8", {"F5": bal, "F6": still})
@@ -732,6 +744,50 @@ for cents in range(27_000_005, 27_000_005 + 400 * 10, 10):  # a tenth of it ends
     if got_it != want:
         wrong.append((still, bal, want, got_it))
 check("...and so do 400 more made-up half cents, each typed into that sheet", tried == 400 and not wrong, (len(wrong), wrong[:3]))
+
+# balances that come to nothing: exactly 0, which the sheet shows as -. Binary sums leave a tiny rest (-0.00 on the
+# sheet) unless each difference is rounded to the cent, and near() would not see it
+j("post", "/api/months/open", json={"entity_id": TMS, "month": "2031-07"})
+write("only this check's own payments in that month", ("DELETE FROM payments WHERE entity_id = ? AND month = '2031-07'", (TMS,)))
+for desc, cat, amount, due in (("Zero pay one - sample", "salary", 12215.18, 27), ("Zero pay two - sample", "salary", 9612.50, 28),
+                               ("Zero advice - sample", "consultant", 4379.13, 20), ("Zero power - sample", "utility", 4798.01, 12),
+                               ("Zero fund - sample", "statutory", 712.85, 15)):
+    pay(TMS, desc, cat, amount, f"2031-07-{due:02d}", month="2031-07")
+j("post", "/api/budget/setup", json={"entity_id": TMS, "month": "2031-07"})
+header(TMS, "2031-07", balance=22144.69, as_at="2031-07-10")
+
+
+def balances(got, typed=None):
+    """The shortfall, the balance after everything and the two balance blocks, as the sheet works them out."""
+    blocks = [f"F{r + 1}" for r in range(1, got.ws.max_row + 1) if got.ws[f"C{r}"].value == "TOTAL"][:2]
+    return [got.v(x, typed) for x in ("F7", "F11", *blocks)]
+
+
+zero_page = view(TMS, "2031-07", "2031-07-10")
+z = Got(TMS, "2031-07", "2031-07-10")
+got = balances(z)
+check("with no buffer the suggestion is the shortfall, and the balance after everything and after the second part are exactly 0",
+      zero_page["totals"]["MYR"] == 31717.67 and zero_page["requisition"]["used"] == 9572.98 == z.v("F8") and got[0] == -9572.98
+      and got[1] == 0 and got[3] == 0, (zero_page["totals"], z.v("F8"), got))
+got = balances(z, {"F5": 31717.67})
+check("...a balance equal to the total leaves exactly 0 short and exactly 0 after everything", got[0] == 0 and got[1] == 0 and got[3] == 0
+      and z.v("F8", {"F5": 31717.67}) == 0, got)
+# many made-up sheets, typed into that sheet's own formulas: each of the four is the exact figure, to the last binary digit
+tops = [r for r in range(1, z.ws.max_row + 1) if z.ws[f"C{r}"].value == "TOTAL"][:2]
+rng = random.Random(2031)
+wrong, tried = [], 0
+for k in range(600):
+    top_c, bottom_c = rng.randrange(1, 40_000_000), rng.randrange(1, 9_000_000)
+    bal_c = (top_c + bottom_c, rng.randrange(0, top_c + bottom_c), top_c + bottom_c + rng.randrange(1, 500_000))[k % 3]
+    got = balances(z, {"F5": bal_c / 100, f"F{tops[0]}": top_c / 100, f"F{tops[1]}": bottom_c / 100})
+    short_c = bal_c - top_c - bottom_c
+    asked_c = max(0, -short_c)
+    want = [short_c / 100, (short_c + asked_c) / 100, (bal_c + asked_c - top_c) / 100, (short_c + asked_c) / 100]
+    tried += 1
+    if got != want:
+        wrong.append((bal_c, top_c, bottom_c, got, want))
+check("...and over 600 made-up sheets each of the four balances is exactly the figure to the cent, none a tiny rest",
+      tried == 600 and not wrong, (len(wrong), wrong[:2]))
 
 # a stopped ringgit account, and none
 write("the ringgit account stopped", ("UPDATE accounts SET active = 0 WHERE id = ?", (ACCT[("TMS", "MYR")],)))

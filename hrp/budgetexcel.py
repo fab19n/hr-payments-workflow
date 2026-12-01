@@ -29,7 +29,9 @@ GOLD, GREEN, YELLOW, RED = "FFFFD965", "FFC5E0B3", "FFFFFF00", "FFFF0000"
 ROW_COLOURS = {"top": "FFD8BCD6", "bottom": "FF9CC2E5"}
 BANDS = {"top": "SALARY & CLAIM PAYMENTS", "bottom": "STATUTORY & UTILITIES PAYMENTS"}
 AMOUNT = r'_-* #,##0.00_-;\-* #,##0.00_-;_-* "-"??_-;_-@'  # 0 shows as -
-SIGNED = r"#,##0.00_);[Red](#,##0.00)"
+# The brackets are escaped, which shows the same: unescaped it is the text of Excel's built-in format 40, the file would
+# keep only that number, and Excel would draw it by the PC's regional settings (a minus sign instead of brackets).
+SIGNED = r"#,##0.00_);[Red]\(#,##0.00\)"
 DAY = "dd/mm/yy"
 WIDTHS = {"A": 2, "B": 4.3, "C": 53.3, "D": 10.9, "E": 10.1, "F": 13.3, "G": 10.9, "H": 10.4, "I": 26}
 B, C, D, E, F, G, H, I = range(2, 10)  # the columns, by their letters
@@ -42,6 +44,12 @@ OTHER_CURRENCIES = "Other currencies (not included in the RM figures above)"
 LINE_CHARS = 50  # what fits on one line of the description column: a longer description gets a taller row
 # Text Excel can't hold in a cell: openpyxl's own list, and the code points the file's XML can't carry either.
 _UNHOLDABLE = re.compile(ILLEGAL_CHARACTERS_RE.pattern + r"|[\ud800-\udfff\ufffe\uffff]")
+
+
+def _cents(sum_):
+    """A formula's sum to the cent. Excel adds in binary, so a difference that comes to nothing can be left a tiny rest,
+    which shows as -0.00 instead of - (and in red where the shortfall is)."""
+    return f"ROUND({sum_},2)"
 
 
 def _clean(text):
@@ -252,7 +260,7 @@ def _summary(ws, s, month, bank, bank_note, top_total, bottom_total, second_day)
     else:
         _put(ws, 5, F, NOT_ENTERED if s["balance"] is None else s["balance"], **figure)
     _formula(ws, 6, F, f"=F{top_total}+F{bottom_total}", **figure)
-    _formula(ws, 7, F, f'=IF(ISNUMBER(F5),F5-F6,"{NOT_WORKED_OUT}")', **{**figure, "fmt": SIGNED, "red": True})
+    _formula(ws, 7, F, f'=IF(ISNUMBER(F5),{_cents("F5-F6")},"{NOT_WORKED_OUT}")', **{**figure, "fmt": SIGNED, "red": True})
     if requisition["typed"] is not None:
         _put(ws, 8, F, requisition["typed"], size=12, **figure)  # as typed: never rounded or changed
     else:
@@ -260,7 +268,7 @@ def _summary(ws, s, month, bank, bank_note, top_total, bottom_total, second_day)
         # half cent just under the half, and it would then round down where the page rounds up. With amounts and buffer
         # to the cent the exact figure has no more than 6 decimals, so rounding to 6 first only takes that away.
         _formula(ws, 8, F, f'=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*{percent}/100-F7,6),2)),"{NOT_WORKED_OUT}")', size=12, **figure)
-    _formula(ws, 11, F, f'=IF(ISNUMBER(F7),IF(ISNUMBER(F8),F7+F8,"{NOT_WORKED_OUT}"),"{NOT_WORKED_OUT}")', **figure)
+    _formula(ws, 11, F, f'=IF(ISNUMBER(F7),IF(ISNUMBER(F8),{_cents("F7+F8")},"{NOT_WORKED_OUT}"),"{NOT_WORKED_OUT}")', **figure)
     _fill(ws, 6, 6, GOLD)
     _fill(ws, 8, 10, GREEN)
     _box(ws, 5, 11)
@@ -318,7 +326,7 @@ def budget_workbook(con, entity, month, as_at=None):
     first_day = _short(date(year, number, calendar.monthrange(year, number)[1]))  # the payroll month's last day
     first_block = top_total + 1
     _balance_block(ws, first_block, f"Balance in {bank} as at {first_day}",
-                   f'=IF(ISNUMBER(F5),IF(ISNUMBER(F8),F5+F8-F{top_total},"{NOT_WORKED_OUT}"),"{NOT_WORKED_OUT}")',
+                   f'=IF(ISNUMBER(F5),IF(ISNUMBER(F8),{_cents(f"F5+F8-F{top_total}")},"{NOT_WORKED_OUT}"),"{NOT_WORKED_OUT}")',
                    f"Balance as at {first_day}")
     ws.row_dimensions[first_block + 2].height = 18.6
 
@@ -330,7 +338,7 @@ def budget_workbook(con, entity, month, as_at=None):
     second_day = _short(_day(max(dates))) if dates else None
     second_block = bottom_total + 1
     _balance_block(ws, second_block, f"Balance in {bank} as at {second_day}" if second_day else f"Balance in {bank} after these payments",
-                   f'=IF(ISNUMBER(F{first_block}),F{first_block}-F{bottom_total},"{NOT_WORKED_OUT}")',
+                   f'=IF(ISNUMBER(F{first_block}),{_cents(f"F{first_block}-F{bottom_total}")},"{NOT_WORKED_OUT}")',
                    f"Balance as at {second_day}" if second_day else "Balance after all payments")
     end = second_block + 1
     if s["other"]:
