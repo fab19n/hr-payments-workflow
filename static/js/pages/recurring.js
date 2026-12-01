@@ -115,12 +115,18 @@ const usedText = u => (u || []).filter(x => +x[1]).map(([l, n]) => `${n} ${l}`).
 const usedHtml = u => usedText(u) ? `<ul class="used">${u.filter(x => +x[1]).map(([l, n]) => `<li>${esc(n)} ${esc(l)}</li>`).join("")}</ul>`
   : `<div class="note">Not used anywhere yet.</div>`;
 
+// Gross and Allowance / Insurances: optional, for money out only. They only show on the budget.
+const PY_FIGURES = [["py-gross", "gross", "Gross"], ["py-allow", "allowance", "Allowance / Insurances"]];
 // The form's own checks, before anything is sent (Recurring.dc.html "errors"): {field id: message}.
 function payeeErrors() {
   const out = {}, amt = $("#py-amt").value.trim(), day = $("#py-day").value.trim(), start = $("#py-start").value, end = $("#py-end").value;
   if (!$("#py-name").value.trim()) out["py-name"] = "Enter a name.";
   if (amt.startsWith("-")) out["py-amt"] = "Usual amount: give the amount without a minus sign; choose Money in or Money out for its direction.";
   else if (amt && !/^\d+(\.\d{1,2})?$/.test(amt.replace(/,/g, ""))) out["py-amt"] = "Usual amount: give a number, or leave it empty if it changes every month.";
+  if ($("#py-dir").value !== "in") for (const [id, , label] of PY_FIGURES) {
+    const t = $("#" + id).value.trim().replace(/,/g, "");
+    if (t && !/^\d+(\.\d{1,2})?$/.test(t)) out[id] = `${label}: give an amount of 0 or more, or leave it empty.`;
+  }
   if (!day) out["py-day"] = "Enter the day of the month.";
   else if (!/^\d+$/.test(day) || +day < 1 || +day > 31) out["py-day"] = "The day of the month is a whole number from 1 to 31.";
   if (start && end && end < start) out["py-end"] = "The last day can't be before the start date.";
@@ -163,6 +169,9 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
       <label class="field"><span>Usual amount</span><input id="py-amt" inputmode="decimal" class="num" autocomplete="off" value="${p.amount ?? ""}" aria-describedby="py-amt-hint"><span class="note" id="py-amt-hint">Leave it empty if it changes every month.</span></label>
       <label class="field"><span>Amount changes monthly</span><select id="py-var"><option value="0">No, fixed</option><option value="1" ${p.amount_varies ? "selected" : ""}>Yes, estimate</option></select></label>
       <label class="field"><span id="py-off-lbl">${into ? "Received in" : "Paid in"}</span><select id="py-off"><option value="0">The payroll month</option><option value="1" ${p.month_offset ? "selected" : ""}>The following month</option></select></label>
+      <label class="field" id="py-gross-f"${into ? " hidden" : ""}><span>Gross</span><input id="py-gross" inputmode="decimal" class="num" autocomplete="off" value="${p.gross ?? ""}" aria-describedby="py-figs-hint"></label>
+      <label class="field" id="py-allow-f"${into ? " hidden" : ""}><span>Allowance / Insurances</span><input id="py-allow" inputmode="decimal" class="num" autocomplete="off" value="${p.allowance ?? ""}" aria-describedby="py-figs-hint"></label>
+      <div class="note span" id="py-figs-hint"${into ? " hidden" : ""}>Gross and Allowance / Insurances are optional and only show on the budget: they change no amount or total.</div>
       <label class="field"><span>Day of month ${req}</span><input id="py-day" inputmode="numeric" autocomplete="off" value="${p.due_day}" aria-describedby="py-day-hint"><span class="note" id="py-day-hint">A month with fewer days uses its last day.</span></label>
       <label class="field"><span>Bank details</span><input id="py-bank" value="${esc(p.bank_details || "")}" autocomplete="off"></label>
       <label class="field"><span>Account / ref no.</span><input id="py-ref" value="${esc(p.reference || "")}" autocomplete="off"></label>
@@ -179,7 +188,11 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
   showDrawer();
   watchDrawer(keep);
   // Money in offers the types of money received, money out the others; a type chosen sets the way the money goes.
-  const labels = () => { const into = $("#py-dir").value === "in"; $("#py-acct-lbl").textContent = into ? "Paid into" : "Pay from"; $("#py-off-lbl").textContent = into ? "Received in" : "Paid in"; };
+  const labels = () => {
+    const into = $("#py-dir").value === "in";
+    $("#py-acct-lbl").textContent = into ? "Paid into" : "Pay from"; $("#py-off-lbl").textContent = into ? "Received in" : "Paid in";
+    for (const id of ["py-gross-f", "py-allow-f", "py-figs-hint"]) $("#" + id).hidden = into;
+  };
   // The supplier or customer: hidden for a salary or director's fee (paid to a person); its label and choices follow the
   // way the money goes; the one chosen stays when it still fits (want: a value typed before the drawer was drawn again).
   const party = want => {
@@ -199,8 +212,9 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
     if (added) return toast("This was saved. Close it and open it again from the list.", true);
     // The form's own checks first: each field marked in red with what to change, the first one focused, nothing sent.
     const bad = payeeErrors();
-    for (const f of ["py-name", "py-amt", "py-day", "py-end"]) markField(f, bad[f] || "");
-    const first = ["py-name", "py-amt", "py-day", "py-end"].find(f => bad[f]);
+    const checked = ["py-name", "py-amt", "py-gross", "py-allow", "py-day", "py-end"];
+    for (const f of checked) markField(f, bad[f] || "");
+    const first = checked.find(f => bad[f]);
     if (first) { toast("Not saved. Check the fields marked in red.", true); return document.getElementById(first)?.focus(); }
     const amt = $("#py-amt").value.replace(/,/g, "").trim();
     const body = { entity_id: state.entity, name: $("#py-name").value.trim(), desc_template: $("#py-desc").value.trim() || $("#py-name").value.trim() + " - {M}",
@@ -209,6 +223,7 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
       bank_details: $("#py-bank").value.trim(), reference: $("#py-ref").value.trim(), match_words: $("#py-match").value.trim(),
       start_date: $("#py-start").value || null, end_date: $("#py-end").value || null, notes: $("#py-notes").value.trim(),
       party_id: $("#py-party-f").hidden || $("#py-party").value === "" ? null : +$("#py-party").value };
+    if (body.direction !== "in") for (const [fid, key] of PY_FIGURES) { const t = $("#" + fid).value.replace(/,/g, "").trim(); body[key] = t === "" ? null : +t; }
     if (id !== "new") body.id = +id;
     const btn = ev.target.querySelector("button[type=submit]");
     btn.disabled = true; btn.setAttribute?.("aria-busy", "true");

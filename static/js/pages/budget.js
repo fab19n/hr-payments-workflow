@@ -12,7 +12,10 @@
    The server works out every row and figure (hrp/budget.py): with a stored budget the lines (d.lines) and the month's
    payments with no line (d.unlined), which are counted too and shown marked, each with Add to budget; what is still to pay
    (d.totals) and what was actually paid by the date (d.already_paid) over both. A line and a payment with no line that
-   look like the same thing (d.double_counts) are warned of, with Link to line: nothing is linked by itself. */
+   look like the same thing (d.double_counts) are warned of, with Link to line: nothing is linked by itself. Each line also has
+   what the Excel (the approval sheet) needs: its part of the budget (Section) and its gross and allowance/insurances, which
+   are shown only. The Fund requisition card keeps a buffer and the person's own figure on the stored budget; the suggestion
+   and the figure used are the server's (d.requisition), never worked out here. */
 
 // A real day from the year 2000 on, as the server takes it; the date box can hold others while it is being typed in.
 const isDay = v => /^[2-9]\d{3}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v)) && new Date(v).toISOString().slice(0, 10) === v;
@@ -48,8 +51,15 @@ const budgetOther = d => !!(d.stored && d.balance != null && d.saved_as_at && d.
 
 // What the page keeps while it is open on one company and month: how many lines show per currency, the lines picked.
 // picked: {key, at}, a date chosen while the page was being read, for a budget not set up (its date is kept nowhere).
-const BUD = { key: null, printing: null, shown: {}, sel: new Set(), paidOpen: true, tick: null, visible: new Set(), picked: null };
+// carried: a fund requisition box whose typed, unsaved text was put back after the page was drawn again.
+const BUD = { key: null, printing: null, shown: {}, sel: new Set(), paidOpen: true, tick: null, visible: new Set(), picked: null, carried: null };
 const BUD_STEP = 25;
+
+// The Fund requisition card's two boxes, each kept on the stored budget: what it saves, its Saved tick, and what it takes.
+const BUD_REQ = {
+  "bud-pct": { key: "buffer_pct", tick: "pct", most: 100, bad: "Enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty" },
+  "bud-reqfig": { key: "requisition", tick: "reqfig", most: Infinity, bad: "Enter an amount of 0 or more, with at most 2 decimals, or leave it empty" },
+};
 
 async function viewBudget(main) { return pageDraw("main", page => budgetDraw(page, main)); }
 async function budgetDraw(page, main) {
@@ -59,7 +69,7 @@ async function budgetDraw(page, main) {
   let here = state.asAt;
   const asked = here, key = `${state.entity}:${state.month}`;
   if (BUD.key !== key) Object.assign(BUD, { key, shown: {}, sel: new Set(), paidOpen: true, visible: new Set() });
-  BUD.printing = null; BUD.tick = null; BUD.picked = null;
+  BUD.printing = null; BUD.tick = null; BUD.picked = null; BUD.carried = null;
   const load = asAt => api(`/api/budget?entity=${state.entity}&month=${state.month}${asAt ? "&as_at=" + asAt : ""}`);
   let d = await page.read(load(here));
   // A balance this browser kept before slice 8 goes across to the stored budget once (core/legacy.js). It is a change made while
@@ -79,15 +89,29 @@ async function budgetDraw(page, main) {
   // The page is drawn inside one box that stays, so its listeners (below) are added once.
   main.innerHTML = `<div id="bud" class="bud"></div>`;
   const box = $("#bud");
+  const sending = {};  // what each fund requisition box has on its way to the server
+  let redrawing = false;
   const draw = () => {
     if (BUD.printing) { box.innerHTML = budgetPrint(d, BUD.printing); $("#bud-print-h")?.focus?.({ preventScroll: true }); return; }
     // A line box being typed in when the page is drawn again (after another box saved) keeps its focus and its text.
     const act = document.activeElement, at = act?.dataset?.f && act.closest?.("tr[data-line]");
     const keep = at ? { line: at.dataset.line, f: act.dataset.f, v: act.value } : null;
-    box.innerHTML = budgetPage(d, here, R);
+    // So does a fund requisition box (Tab from one to the other, while the first saves). Its text is put back only when it was
+    // typed in and is neither what is being sent nor what the server now holds.
+    const req = act && BUD_REQ[act.id] ? { id: act.id, v: act.value, typed: act.value !== act.defaultValue } : null;
+    redrawing = true;
+    try { box.innerHTML = budgetPage(d, here, R); } finally { redrawing = false; }
     if (keep) {
       const el = document.querySelector?.(`tr[data-line="${keep.line}"] [data-f="${keep.f}"]`);
       if (el) { el.focus(); if (el.tagName === "INPUT") el.value = keep.v; }
+    }
+    const el = req && $("#" + req.id);
+    if (el) {
+      el.focus?.();
+      const n = budgetAmount(req.v);
+      if (req.typed && !(req.id in sending && n === sending[req.id]) && n !== d.requisition?.[BUD_REQ[req.id].key]) {
+        el.value = req.v; BUD.carried = req.id;  // a browser reports no change for text put back, so leaving the box saves it
+      }
     }
   };
   // Reading the budget again to draw it in this box is a part of the page (core/page.js): of two reads, the one asked for last is
@@ -144,28 +168,50 @@ async function budgetDraw(page, main) {
     BUD.tick = null;
     await change(async () => { await header({ as_at: v }); d.as_at = v; }, null, () => { if (shown()) BUD.tick = "date"; });
   };
+  // The buffer and the person's own fund requisition: saved on the stored budget when you leave the box or press Enter, as
+  // the balance is, the same figure sent once. Blank is none. The figure is sent as typed: the server keeps it unchanged or
+  // refuses it, and works out the suggestion. "Saved" shows only once the server took it.
+  const saveReq = async id => {
+    const el = $("#" + id), f = BUD_REQ[id];
+    if (!el || !d.stored) return;
+    const n = budgetAmount(el.value);
+    if (Number.isNaN(n) || n < 0 || n > f.most) { markField(id, f.bad); return; }
+    markField(id, "");
+    if (n === (id in sending ? sending[id] : d.requisition[f.key])) return;
+    BUD.tick = null; sending[id] = n;
+    try { await change(() => header({ [f.key]: n }), null, () => { if (shown()) BUD.tick = f.tick; }); }
+    finally { if (sending[id] === n) delete sending[id]; }
+  };
 
   draw();
   box.addEventListener("change", e => {
     const t = e.target, tr = t.closest?.("tr[data-line]");
     if (t.id === "bud-bal") return saveBalance();
     if (t.id === "bud-date") return saveDate();
+    if (BUD_REQ[t.id]) { if (BUD.carried === t.id) BUD.carried = null; return saveReq(t.id); }
     if (t.id === "bud-all") { BUD.sel.clear(); if (t.checked) BUD.visible.forEach(id => BUD.sel.add(id)); return draw(); }  // the lines shown only
     if (t.dataset?.sel) { t.checked ? BUD.sel.add(+t.dataset.sel) : BUD.sel.delete(+t.dataset.sel); return draw(); }
     if (!tr || !t.dataset?.f) return;
     let v = t.value;
     if (t.dataset.f === "payment_id") v = v ? +v : null;
-    if (t.dataset.f === "amount") {
+    if (["amount", "gross", "allowance"].includes(t.dataset.f)) {
       const n = budgetAmount(v);
       if (Number.isNaN(n) || n < 0) return markField(t.id, "Enter an amount such as 10,000.00");
       markField(t.id, ""); v = n;
     }
     change(() => api(`/api/budget/lines/${tr.dataset.line}`, { method: "PATCH", json: { [t.dataset.f]: v } }));
   });
-  box.addEventListener("input", e => { if (e.target.id === "bud-bal" || e.target.id === "bud-date") { BUD.tick = null; $("#bud-tick-bal")?.remove?.(); $("#bud-tick-date")?.remove?.(); } });
+  box.addEventListener("focusout", e => {
+    if (redrawing || !e.target.id || BUD.carried !== e.target.id) return;
+    BUD.carried = null;
+    return saveReq(e.target.id);
+  });
+  const typedIn = ["bud-bal", "bud-date", ...Object.keys(BUD_REQ)];
+  box.addEventListener("input", e => { if (typedIn.includes(e.target.id)) { BUD.tick = null; for (const w of ["bal", "date", "pct", "reqfig"]) $("#bud-tick-" + w)?.remove?.(); } });
   box.addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
     if (e.target.id === "bud-bal") { e.preventDefault(); return saveBalance(); }
+    if (BUD_REQ[e.target.id]) { e.preventDefault(); return saveReq(e.target.id); }
     if (e.target.classList?.contains("cell")) e.target.blur();
   });
   box.addEventListener("click", e => {
@@ -284,6 +330,7 @@ function budgetPage(d, here, R) {
       <div class="stat bud-stat" id="bud-paid-stat"><span class="t">Already paid (in the balance)</span><b class="v">${money(f.paidSum)}</b><span class="n">${f.nPaid} payment${f.nPaid === 1 ? "" : "s"} on or before ${esc(shortDate(eff))}${f.nUnknown ? `. ${f.nUnknown} with no amount recorded ${f.nUnknown === 1 ? "is" : "are"} not in this figure` : ""}</span></div>
       ${f.others.length ? `<div class="stat bud-stat" id="bud-other"><span class="t">Other currencies (not in the shortfall)</span><b class="v">${f.others.map(([cur, n]) => money(n, cur)).join(" · ")}</b><span class="n">Each currency on its own</span></div>` : ""}
     </div>`;
+  const reqCard = d.stored ? budgetRequisition(d, f) : "";
   const bvp = d.stored ? (() => {
     const s = d.sums.MYR || { budget: 0, paid_by: 0 }, usd = d.lines.filter(x => x.currency !== "MYR");
     const extra = Object.entries(usd.reduce((a, x) => (a[x.currency] = (a[x.currency] || 0) + (x.amount || 0), a), {})).map(([c, n]) => money(n, c)).join(", ");
@@ -294,12 +341,32 @@ function budgetPage(d, here, R) {
       <span class="note small">Paid counts the payments on budget lines paid on or before ${esc(shortDate(eff))}. Already paid (in the balance) also counts paid payments that have no line, listed under Paid but not in the budget.${d.unlined?.length ? " Budgeted counts the lines only; Still to pay and Funds to request count the payments with no line too." : ""}</span></section>`;
   })() : "";
   const main = d.stored ? budgetLines(d) : budgetWorked(d);
-  return `${budgetHead(d, true)}${monthCard}${notSet}${balBox}${cards}${bvp}
+  return `${budgetHead(d, true)}${monthCard}${notSet}${balBox}${cards}${reqCard}${bvp}
     <div class="bud-split"><div class="bud-main">${main}</div>
       <div class="bud-side noprint">${budgetPaidList(d)}
         <section class="card bud-help">${icon("help")}<p>An estimate whose bank lines so far add up to less (a fund requisition paid in tranches) is budgeted at the estimate until you confirm the amount in the payment.</p></section></div></div>`;
 }
 const held = d => d.stored ? d.lines.length : d.to_pay.length + d.paid.length;
+
+// Fund requisition, under the figures: the buffer, the suggestion (the server's), the person's own figure, and which of the
+// two the Excel gets. Funds to request above stays the exact shortfall, and so does the printed fund request.
+function budgetRequisition(d, f) {
+  const r = d.requisition || {};
+  const tick = w => BUD.tick === w ? `<span class="ok-tick" id="bud-tick-${w}">${icon("check")}Saved</span>` : "";
+  const why = r.suggested != null ? "" : f.other ? `The balance is for ${esc(shortDate(d.saved_as_at))}, not ${esc(shortDate(d.as_at))}` : "No suggestion until a bank balance is entered";
+  const used = r.used == null ? `<b>not worked out</b>` : `<b>RM ${plainNum(r.used, "MYR")}</b> (${r.typed != null ? "your figure" : "the suggestion"})`;
+  return `<section class="card noprint bud-req" aria-labelledby="bud-req-h"><h2 id="bud-req-h">Fund requisition</h2>
+      <div class="bud-bal-row">
+        <div class="field bud-f"><label for="bud-pct">Buffer %${tick("pct")}</label>
+          <input id="bud-pct" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="None" value="${r.buffer_pct == null ? "" : esc(String(r.buffer_pct))}"></div>
+        <div class="bud-f bud-req-s"><span class="bud-req-k">Suggested</span><b id="bud-suggested">${r.suggested == null ? "Not worked out" : `RM ${plainNum(r.suggested, "MYR")}`}</b>${why ? `<span class="note">${why}</span>` : ""}</div>
+        <div class="field bud-f"><label for="bud-reqfig">Your figure (RM)${tick("reqfig")}</label>
+          <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${r.typed == null ? "" : esc(plainNum(r.typed, "MYR"))}" aria-describedby="bud-reqfig-hint">
+          <span class="note" id="bud-reqfig-hint">Empty uses the suggestion</span></div>
+      </div>
+      <div id="bud-req-used">Fund requisition on the Excel: ${used}</div>
+      <div class="note">The suggestion is what is still to pay in ringgit less the bank balance, plus the buffer's percentage of what is still to pay, and never below 0. This card adds the buffer, so a separate “Buffer” line would count it twice.</div></section>`;
+}
 
 // "Best done on a computer" (MobileDesktopOnly.dc.html), shown only at narrow widths: the table scrolls inside its frame.
 const budgetPhone = () => desktopNote("Budget", "The budget is a wide grid of figures, easier to read and enter on a computer. The table scrolls sideways here.");
@@ -315,12 +382,20 @@ function budgetLines(d) {
   BUD.visible = new Set();  // the lines shown now: Select all and Delete selected act on these only
   const diffPill = (diff, cur) => Math.abs(diff) <= 0.01 ? `<span class="pill ok">Matched</span>`
     : `<span class="pill ${diff < 0 ? "warn" : "bad"}">${diff < 0 ? "Under" : "Over"} by ${money(Math.abs(diff), cur)}</span>`;
+  const sectionName = k => d.section_names?.[k] || k;
+  // What the Excel (the approval sheet) needs of a line besides: its part of the budget, and its gross and allowance, shown
+  // there only. They sit under the description, so the table gets no wider.
+  const sheetBox = (x, no, f, id, label) => `<label><span>${label}</span><input class="cell num" id="bl-${id}-${x.id}" data-f="${f}" inputmode="decimal" autocomplete="off" value="${x[f] == null ? "" : esc(plainNum(x[f], x.currency))}" aria-label="${label}, line ${no}"></label>`;
+  const sheetBoxes = (x, no) => `<div class="bl-sheet noprint">
+          <label class="bl-sec"><span>Section</span><select class="cell" id="bl-s-${x.id}" data-f="section" aria-label="Section, line ${no}"><option value="">Follow the payment type (${esc(sectionName(x.type_section))})</option>${Object.entries(d.section_names || {}).map(([k, label]) =>
+            `<option value="${esc(k)}"${k === x.section_override ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
+          ${sheetBox(x, no, "gross", "g", "Gross")}${sheetBox(x, no, "allowance", "w", "Allowance / Insurances")}</div>`;
   const row = (x, i) => {
     const no = i + 1, name = x.description || `line ${no}`;
     return `<tr data-line="${x.id}">
       <td class="noprint"><input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}></td><td class="bl-no">${no}</td>
       <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}">
-        ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}</td>
+        ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${sheetBoxes(x, no)}</td>
       <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"></td>
       <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"></td>
       <td><div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
@@ -335,7 +410,8 @@ function budgetLines(d) {
       <td class="noprint"></td><td class="bl-no">–</td>
       <td><div>${esc(p.description)}${p.unpaid_estimate ? " · EST" : ""} <span class="pill warn">No budget line</span></div>
         <div class="note">${p.done ? `Paid ${esc(shortDate(p.paid_date))}, already in the balance`
-          : p.net == null ? "No amount set yet" : `Counted: ${money(p.net, p.currency)} still to pay`}</div></td>
+          : p.net == null ? "No amount set yet" : `Counted: ${money(p.net, p.currency)} still to pay`}</div>
+        <div class="note noprint">Section: ${esc(sectionName(p.section))}${p.gross == null ? "" : ` · Gross ${plainNum(p.gross, p.currency)}`}${p.allowance == null ? "" : ` · Allowance / Insurances ${plainNum(p.allowance, p.currency)}`}. Add it to the budget to change ${p.gross == null && p.allowance == null ? "its section" : "these"}.</div></td>
       <td>${p.bank_details ? `<div class="note mono">${esc(p.bank_details)}</div>` : ""}</td>
       <td class="num">—</td>
       <td><div class="bl-paid"><b>${!p.in_paid ? "—" : p.paid_by == null ? "No amount recorded" : plainNum(p.paid_by, p.currency)}</b></div></td>
@@ -361,7 +437,7 @@ function budgetLines(d) {
   const unlinked = d.lines.filter(x => !x.payment_id).length;
   const nib = d.not_in_budget;
   return `<section class="card bud-lines" aria-labelledby="bud-lines-h">
-      <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed.</div></div>
+      <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed. Section, Gross and Allowance / Insurances are for the Excel: gross and allowance are only shown there and change no total.</div></div>
         <div class="row tight"><label class="bud-all"><input type="checkbox" id="bud-all"${BUD.visible.size && picked === BUD.visible.size ? " checked" : ""}> Select all</label>
           <button type="button" class="ghost small" id="bud-delsel"${picked ? "" : " disabled"}>Delete selected${picked ? ` (${picked})` : ""}</button>
           ${addCurs.map(cur => `<button type="button" class="btn small" data-add="${esc(cur)}" aria-label="Add a blank line${addCurs.length > 1 ? ` in ${cur === "MYR" ? "ringgit" : esc(cur)}` : ""}">${icon("plus")}Add line${addCurs.length > 1 ? ` (${curHead(cur)})` : ""}</button>`).join("")}</div></div>
