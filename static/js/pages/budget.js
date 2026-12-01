@@ -67,6 +67,18 @@ const budgetHeld = (d, key) => d.taken && key in d.taken ? d.taken[key] : d.requ
 // ...and what its box is drawn with: that, or as read where it isn't known.
 const budgetBoxed = (d, key) => d.taken?.[key] !== undefined ? d.taken[key] : d.requisition?.[key];
 
+// What is selected in a text box about to be drawn again, and that on its replacement. A box the app focuses has nothing
+// selected and the caret at its start, where Tab selects its whole figure so that typing replaces it: left so, what is
+// typed would join the figure there and be saved. All selected stays all selected, and a caret at the end stays at the end.
+const budgetSelection = el => typeof el?.selectionStart === "number"
+  ? { start: el.selectionStart, end: el.selectionEnd, way: el.selectionDirection || "none", length: el.value.length } : null;
+function budgetReselect(el, s) {
+  if (!s || !el.setSelectionRange) return;
+  if (s.start === 0 && s.end === s.length) return el.select();
+  const at = i => i === s.length ? el.value.length : Math.min(i, el.value.length);
+  el.setSelectionRange(at(s.start), at(s.end), s.way);
+}
+
 async function viewBudget(main) { return pageDraw("main", page => budgetDraw(page, main)); }
 async function budgetDraw(page, main) {
   // From a row of Next up (as_at: today) the page is as at that day, which is what the row totals; the balance kept with the
@@ -105,11 +117,13 @@ async function budgetDraw(page, main) {
     // So does a fund requisition box (Tab from one to the other, while the first saves). Its text is put back only when it was
     // typed in and is neither what is being sent nor what the server now holds.
     const req = act && BUD_REQ[act.id] ? { id: act.id, v: act.value, typed: act.value !== act.defaultValue } : null;
+    // Either keeps what was selected in it too (budgetSelection).
+    const picked = keep || req ? budgetSelection(act) : null;
     redrawing = true;
     try { box.innerHTML = budgetPage(d, here, R); } finally { redrawing = false; }
     if (keep) {
       const el = document.querySelector?.(`tr[data-line="${keep.line}"] [data-f="${keep.f}"]`);
-      if (el) { el.focus(); if (el.tagName === "INPUT") el.value = keep.v; }
+      if (el) { el.focus(); if (el.tagName === "INPUT") el.value = keep.v; budgetReselect(el, picked); }
     }
     const el = req && $("#" + req.id);
     if (el) {
@@ -118,6 +132,7 @@ async function budgetDraw(page, main) {
       if (req.typed && !(req.id in sending && n === sending[req.id]) && n !== budgetHeld(d, BUD_REQ[req.id].read)) {
         el.value = req.v; BUD.carried = req.id;  // a browser reports no change for text put back, so leaving the box saves it
       }
+      budgetReselect(el, picked);
     }
   };
   // Reading the budget again to draw it in this box is a part of the page (core/page.js): of two reads, the one asked for last is
@@ -348,7 +363,7 @@ function budgetPage(d, here, R) {
     const extra = Object.entries(usd.reduce((a, x) => (a[x.currency] = (a[x.currency] || 0) + (x.amount || 0), a), {})).map(([c, n]) => money(n, c)).join(", ");
     const items = [["Budgeted", money(s.budget) + (extra ? ` (and ${extra})` : "")], ["Paid against the budget", money(s.paid_by || 0)], ["Still to pay", money(f.toPay)]];
     if (!f.noBal) items.push(["Funds to request", f.short ? money(f.funds) : "None: covered by the balance"]);
-    return `<section class="card noprint bud-bvp" aria-labelledby="bud-bvp-h"><div class="bud-bvp-t"><h2 id="bud-bvp-h">Budget vs paid</h2><span class="note">The same figures as the Overview card, as at ${esc(shortDate(eff))}</span></div>
+    return `<section class="card noprint bud-bvp" aria-labelledby="bud-bvp-h"><div class="bud-bvp-t"><h2 id="bud-bvp-h">Budget vs paid</h2><span class="note">As at ${esc(shortDate(eff))}</span></div>
       <dl>${items.map(([t, v]) => `<div><dt>${esc(t)}</dt><dd>${v}</dd></div>`).join("")}</dl>
       <span class="note small">Paid counts the payments on budget lines paid on or before ${esc(shortDate(eff))}. Already paid (in the balance) also counts paid payments that have no line, listed under Paid but not in the budget.${d.unlined?.length ? " Budgeted counts the lines only; Still to pay and Funds to request count the payments with no line too." : ""}</span></section>`;
   })() : "";

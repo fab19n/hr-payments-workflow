@@ -9,6 +9,8 @@ so what is saved is checked in the records. It checks:
     page couldn't be read after), the suggestion and the figure used as the server says them, never worked out on the page; why there is none; the plain
     note about a "Buffer" line; Saved only once the server took it, and not known said when it isn't; typing in one box
     while the other saves isn't lost; the shortfall and the fund request print stay as they were;
+  - what is selected in a box stays selected when a save draws the page again, so typing replaces a figure and never
+    joins it; Budget vs paid names its date and not the Overview card;
   - the Recurring form: Gross and Allowance / Insurances for money out only, saying they only show on the budget, kept
     and carried onto the budget; and Setup's payment type dialog offers the part of the budget in plain words.
 
@@ -328,6 +330,56 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     const dialog = el("drawer").innerHTML;
     const value = v => run(`fieldValue(state.setup.types.kinds.payment_types.fields.find(f => f.key === "budget_section"), { value: ${JSON.stringify(v)} })`);
     return { dialog, picked: [value("top"), value("bottom"), value("")] }; });
+  // What is selected in a box, when a save draws the page again under it. textBox is a text box as a browser holds one: a
+  // new one focused by script has the caret at its start with nothing selected, a different value set by script puts the
+  // caret at the end, and typing replaces what is selected. read: the value its markup gives it.
+  const textBox = read => ({ tagName: "INPUT", _v: null, selectionStart: 0, selectionEnd: 0, selectionDirection: "none", dataset: {},
+    get value() { if (this._v === null) this._v = this.defaultValue = read(); return this._v; },
+    set value(v) { if (v !== this.value) { this._v = v; this.selectionStart = this.selectionEnd = v.length; } },
+    focus() { void this.value; }, select() { this.setSelectionRange(0, this.value.length); },
+    setSelectionRange(a, b, way) { const n = this.value.length; this.selectionStart = Math.min(a, n); this.selectionEnd = Math.min(b, n); this.selectionDirection = way || "none"; },
+    type(t) { const at = this.selectionStart + t.length; this._v = this.value.slice(0, this.selectionStart) + t + this.value.slice(this.selectionEnd);
+      this.selectionStart = this.selectionEnd = at; return this._v; },
+    closest() { return null; } });
+  const held_ = b => ({ value: b.value, from: b.selectionStart, to: b.selectionEnd });
+  // The focus moved to a requisition box (held: set up how it was left) while the other box saves.
+  const underReq = async (savingId, savingValue, id, was, leave_) => { await show(FX.PQA); clear();
+    let go; NET.gate = new Promise(r => go = r);
+    el(savingId).value = savingValue; const saving = fire("bud", "change", on(savingId));
+    await sleep(60);
+    const old = textBox(() => was); old.id = id; old.focus(); leave_(old); document.activeElement = old;
+    els[id] = Object.assign(textBox(() => drawn(id)), { id });
+    NET.gate = null; go(); await saving; await idle();
+    return els[id]; };
+  // ...and to a line's box while another box of the line saves.
+  const underLine = async (savingF, savingValue, f, leave_) => { await show(FX.PQA); clear();
+    const attr = () => unesc((new RegExp(`data-f="${f}"[^>]*\\bvalue="([^"]*)"`).exec((new RegExp(`<tr data-line="${FX.L_SAL}">[\\s\\S]*?</tr>`).exec(html()) || [""])[0]) || [, "no box"])[1]);
+    const was = attr(), line = s => s === "tr[data-line]" ? { dataset: { line: String(FX.L_SAL) } } : null;
+    let go; NET.gate = new Promise(r => go = r);
+    const saving = lineBox(FX.L_SAL, savingF, "bl-saving", savingValue);
+    await sleep(60);
+    const old = Object.assign(textBox(() => was), { dataset: { f }, closest: line }); old.focus(); leave_(old); document.activeElement = old;
+    const fresh = textBox(attr), real = document.querySelector;
+    document.querySelector = s => s === `tr[data-line="${FX.L_SAL}"] [data-f="${f}"]` ? fresh : real(s);
+    NET.gate = null; go(); await saving; await idle(); document.querySelector = real;
+    return { was, fresh }; };
+  const typeInto = async (b, id, text) => { const before = held_(b); document.activeElement = null; clear(); const value = b.type(text);
+    await fire("bud", "change", b); delete els[id]; return { before, value, sent: NET.sent.slice() }; };
+  await tryit("selline", async () => { const { was, fresh } = await underLine("gross", 7000, "allowance", b => b.select());
+    const before = held_(fresh); document.activeElement = null; clear(); const value = fresh.type("200");
+    await lineBox(FX.L_SAL, "allowance", "bl-w", value); return { was, before, value, sent: NET.sent.slice() }; });
+  await tryit("selmid", async () => { const { fresh } = await underLine("gross", 7100, "allowance", b => { b.value = "18"; b.setSelectionRange(1, 1); });
+    document.activeElement = null; return held_(fresh); });
+  await tryit("selpct", async () => { await elsewhere({ buffer_pct: 5, requisition: 900 });
+    const b = await underReq("bud-reqfig", "950", "bud-pct", "5", x => x.select()); return typeInto(b, "bud-pct", "7"); });
+  await tryit("selfig", async () => { await elsewhere({ buffer_pct: 5, requisition: 900 });
+    const b = await underReq("bud-pct", "6", "bud-reqfig", "900.00", x => x.select()); return typeInto(b, "bud-reqfig", "1200"); });
+  await tryit("selcaret", async () => { await elsewhere({ buffer_pct: 5, requisition: 900 });
+    const b = await underReq("bud-pct", "8", "bud-reqfig", "900.00", x => { x.value = "4,500"; x.setSelectionRange(1, 3); });
+    const some = held_(b); delete els["bud-reqfig"]; document.activeElement = null; run("BUD.carried = null");
+    await elsewhere({ buffer_pct: 5, requisition: 900 });
+    const c = await underReq("bud-pct", "9", "bud-reqfig", "900", x => x.setSelectionRange(3, 3));
+    const end = held_(c); delete els["bud-reqfig"]; document.activeElement = null; return { some, end }; });
   process.stdout.write("@@OUT " + JSON.stringify(out) + "\n");
   process.exit(0);
 })().catch(e => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
@@ -664,6 +716,32 @@ check("Setup's payment type dialog has the part of the budget, in plain words, w
       and '<option value="bottom" >Statutory and utility payments</option>' in budget_group
       and "Which part of the budget lists payments of this type" in budget_group, words(budget_group) or dialog[:600])
 check("...and what is picked is what is saved", get("setup", "picked", default=[]) == ["top", "bottom", None], get("setup", "picked"))
+
+# ---------- what is selected in a box when a save draws the page again ----------
+line_ = get("selline", default={})
+check("a line's figure Tab had selected stays selected when the save before it draws the page again",
+      line_.get("was") == "180.25" and line_.get("before") == {"value": "180.25", "from": 0, "to": 6}, line_)
+check("...so what is typed replaces it, and that is what is saved, not the two joined",
+      line_.get("value") == "200" and sent("selline") == [("PATCH", f"/api/budget/lines/{L_SAL}", {"allowance": 200})],
+      (line_.get("value"), sent("selline")))
+check("...a caret inside text typed in a line box stays where it was", get("selmid", default={}) == {"value": "18", "from": 1, "to": 1},
+      get("selmid", default={}))
+pct = get("selpct", default={})
+check("the buffer selected while your figure saves stays selected, so a new one replaces it and is saved",
+      pct.get("before") == {"value": "5", "from": 0, "to": 1} and pct.get("value") == "7"
+      and sent("selpct") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "buffer_pct": 7})], (pct, sent("selpct")))
+fig = get("selfig", default={})
+check("...and your figure selected while the buffer saves",
+      fig.get("before") == {"value": "900.00", "from": 0, "to": 6} and fig.get("value") == "1200"
+      and sent("selfig") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": 1200})], (fig, sent("selfig")))
+caret = get("selcaret", default={})
+check("...part of a typed figure selected stays so, and a caret at the end goes to the end of the figure drawn",
+      caret.get("some") == {"value": "4,500", "from": 1, "to": 3} and caret.get("end") == {"value": "900.00", "from": 6, "to": 6}, caret)
+
+# ---------- Budget vs paid says nothing of the Overview card, which gives no figure while any pay is still to pay ----------
+bvp = (re.search(r'<section class="card noprint bud-bvp"[\s\S]*?</section>', get("balance", "html")) or [""])[0]
+check("Budget vs paid says the date its figures are as at, and no longer that they are the Overview card's",
+      re.search(r'<span class="note">As at \d+ \w+</span>', bvp) and "Overview" not in bvp, words(bvp)[:300])
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
