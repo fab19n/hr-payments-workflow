@@ -55,11 +55,17 @@ const budgetOther = d => !!(d.stored && d.balance != null && d.saved_as_at && d.
 const BUD = { key: null, printing: null, shown: {}, sel: new Set(), paidOpen: true, tick: null, visible: new Set(), picked: null, carried: null };
 const BUD_STEP = 25;
 
-// The Fund requisition card's two boxes, each kept on the stored budget: what it saves, its Saved tick, and what it takes.
+// The Fund requisition card's two boxes, each kept on the stored budget: what its save sends (post), where the server's
+// requisition gives it back (read: a person's own figure comes back as typed), its Saved tick, and what it takes.
 const BUD_REQ = {
-  "bud-pct": { key: "buffer_pct", tick: "pct", most: 100, bad: "Enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty" },
-  "bud-reqfig": { key: "requisition", tick: "reqfig", most: Infinity, bad: "Enter an amount of 0 or more, with at most 2 decimals, or leave it empty" },
+  "bud-pct": { post: "buffer_pct", read: "buffer_pct", tick: "pct", most: 100, bad: "Enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty" },
+  "bud-reqfig": { post: "requisition", read: "typed", tick: "reqfig", most: Infinity, bad: "Enter an amount of 0 or more, with at most 2 decimals, or leave it empty" },
 };
+// One of those figures as the server holds it, as far as the page knows: what it has taken since the reading on show
+// (d.taken; the next reading is a new d, without it), else as read. undefined: not known, after a save with no clear answer.
+const budgetHeld = (d, key) => d.taken && key in d.taken ? d.taken[key] : d.requisition?.[key];
+// ...and what its box is drawn with: that, or as read where it isn't known.
+const budgetBoxed = (d, key) => d.taken?.[key] !== undefined ? d.taken[key] : d.requisition?.[key];
 
 async function viewBudget(main) { return pageDraw("main", page => budgetDraw(page, main)); }
 async function budgetDraw(page, main) {
@@ -109,7 +115,7 @@ async function budgetDraw(page, main) {
     if (el) {
       el.focus?.();
       const n = budgetAmount(req.v);
-      if (req.typed && !(req.id in sending && n === sending[req.id]) && n !== d.requisition?.[BUD_REQ[req.id].key]) {
+      if (req.typed && !(req.id in sending && n === sending[req.id]) && n !== budgetHeld(d, BUD_REQ[req.id].read)) {
         el.value = req.v; BUD.carried = req.id;  // a browser reports no change for text put back, so leaving the box saves it
       }
     }
@@ -170,16 +176,20 @@ async function budgetDraw(page, main) {
   };
   // The buffer and the person's own fund requisition: saved on the stored budget when you leave the box or press Enter, as
   // the balance is, the same figure sent once. Blank is none. The figure is sent as typed: the server keeps it unchanged or
-  // refuses it, and works out the suggestion. "Saved" shows only once the server took it.
+  // refuses it, and works out the suggestion. "Saved" shows only once the server took it. What the server then holds is noted
+  // on the reading on show (budgetHeld), so a figure typed back is still sent when the page couldn't be read again.
   const saveReq = async id => {
     const el = $("#" + id), f = BUD_REQ[id];
     if (!el || !d.stored) return;
+    if (BUD.carried === id) BUD.carried = null;  // its text is dealt with here: leaving the box doesn't send it again
     const n = budgetAmount(el.value);
     if (Number.isNaN(n) || n < 0 || n > f.most) { markField(id, f.bad); return; }
     markField(id, "");
-    if (n === (id in sending ? sending[id] : d.requisition[f.key])) return;
+    if (n === (id in sending ? sending[id] : budgetHeld(d, f.read))) return;
     BUD.tick = null; sending[id] = n;
-    try { await change(() => header({ [f.key]: n }), null, () => { if (shown()) BUD.tick = f.tick; }); }
+    const hold = v => { (d.taken ||= {})[f.read] = v; };
+    const send = () => header({ [f.post]: n }).catch(e => { if (e.unsure) hold(undefined); throw e; });
+    try { await change(send, null, () => { hold(n); if (shown()) BUD.tick = f.tick; }); }
     finally { if (sending[id] === n) delete sending[id]; }
   };
 
@@ -188,7 +198,7 @@ async function budgetDraw(page, main) {
     const t = e.target, tr = t.closest?.("tr[data-line]");
     if (t.id === "bud-bal") return saveBalance();
     if (t.id === "bud-date") return saveDate();
-    if (BUD_REQ[t.id]) { if (BUD.carried === t.id) BUD.carried = null; return saveReq(t.id); }
+    if (BUD_REQ[t.id]) return saveReq(t.id);
     if (t.id === "bud-all") { BUD.sel.clear(); if (t.checked) BUD.visible.forEach(id => BUD.sel.add(id)); return draw(); }  // the lines shown only
     if (t.dataset?.sel) { t.checked ? BUD.sel.add(+t.dataset.sel) : BUD.sel.delete(+t.dataset.sel); return draw(); }
     if (!tr || !t.dataset?.f) return;
@@ -351,17 +361,17 @@ const held = d => d.stored ? d.lines.length : d.to_pay.length + d.paid.length;
 // Fund requisition, under the figures: the buffer, the suggestion (the server's), the person's own figure, and which of the
 // two the Excel gets. Funds to request above stays the exact shortfall, and so does the printed fund request.
 function budgetRequisition(d, f) {
-  const r = d.requisition || {};
+  const r = d.requisition || {}, pct = budgetBoxed(d, "buffer_pct"), own = budgetBoxed(d, "typed");
   const tick = w => BUD.tick === w ? `<span class="ok-tick" id="bud-tick-${w}">${icon("check")}Saved</span>` : "";
   const why = r.suggested != null ? "" : f.other ? `The balance is for ${esc(shortDate(d.saved_as_at))}, not ${esc(shortDate(d.as_at))}` : "No suggestion until a bank balance is entered";
   const used = r.used == null ? `<b>not worked out</b>` : `<b>RM ${plainNum(r.used, "MYR")}</b> (${r.typed != null ? "your figure" : "the suggestion"})`;
   return `<section class="card noprint bud-req" aria-labelledby="bud-req-h"><h2 id="bud-req-h">Fund requisition</h2>
       <div class="bud-bal-row">
         <div class="field bud-f"><label for="bud-pct">Buffer %${tick("pct")}</label>
-          <input id="bud-pct" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="None" value="${r.buffer_pct == null ? "" : esc(String(r.buffer_pct))}"></div>
+          <input id="bud-pct" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="None" value="${pct == null ? "" : esc(String(pct))}"></div>
         <div class="bud-f bud-req-s"><span class="bud-req-k">Suggested</span><b id="bud-suggested">${r.suggested == null ? "Not worked out" : `RM ${plainNum(r.suggested, "MYR")}`}</b>${why ? `<span class="note">${why}</span>` : ""}</div>
         <div class="field bud-f"><label for="bud-reqfig">Your figure (RM)${tick("reqfig")}</label>
-          <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${r.typed == null ? "" : esc(plainNum(r.typed, "MYR"))}" aria-describedby="bud-reqfig-hint">
+          <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${own == null ? "" : esc(plainNum(own, "MYR"))}" aria-describedby="bud-reqfig-hint">
           <span class="note" id="bud-reqfig-hint">Empty uses the suggestion</span></div>
       </div>
       <div id="bud-req-used">Fund requisition on the Excel: ${used}</div>

@@ -4,8 +4,9 @@ so what is saved is checked in the records. It checks:
   - Budget lines: under each description a Section choice (follow the payment type, naming it, or top or bottom) and
     Gross and Allowance / Insurances boxes, with no new column; each saved on its own as typed, refused on the page when
     not an amount, and changing no figure; a payment with no line shows its section and figures and has no boxes;
-  - the Fund requisition card: the buffer and the person's own figure, each saved on its own and sent once, the
-    suggestion and the figure used as the server says them, never worked out on the page; why there is none; the plain
+  - the Fund requisition card: the buffer and the person's own figure, each saved on its own and sent once (one left
+    as it is not at all, so an old page writes nothing over a newer figure; one typed back still sent after a save the
+    page couldn't be read after), the suggestion and the figure used as the server says them, never worked out on the page; why there is none; the plain
     note about a "Buffer" line; Saved only once the server took it, and not known said when it isn't; typing in one box
     while the other saves isn't lost; the shortfall and the fund request print stay as they were;
   - the Recurring form: Gross and Allowance / Insurances for money out only, saying they only show on the budget, kept
@@ -128,13 +129,14 @@ const waiting = new Map(); let askN = 0;
 readline.createInterface({ input: process.stdin }).on("line", l => { const m = JSON.parse(l); const f = waiting.get(m.id); waiting.delete(m.id); f(m); });
 const server = (method, path, body) => new Promise(res => { const id = ++askN; waiting.set(id, res); process.stdout.write("@@REQ " + JSON.stringify({ id, method, path, body }) + "\n"); });
 // NET.lost: a change whose answer is lost on the way back (it was done). NET.gate: answers held until let go.
-// NET.alter(path, body): changes an answer before the page sees it.
-const NET = { sent: [], lost: null, gate: null, alter: null, busy: 0 };
+// NET.alter(path, body): changes an answer before the page sees it. NET.unread: while on, the budget can't be read.
+const NET = { sent: [], lost: null, gate: null, alter: null, unread: false, busy: 0 };
 async function fetch(path, init = {}) {
   const method = init.method || "GET", body = init.body ? JSON.parse(init.body) : null;
   if (method !== "GET") NET.sent.push([method, path, body]);
   NET.busy++;
   try {
+    if (NET.unread && method === "GET" && path.startsWith("/api/budget?")) return { ok: false, status: 500, json: async () => ({ error: "test: the budget can't be read" }) };
     const gate = method !== "GET" ? NET.gate : null;
     const r = await server(method, path, body);
     if (gate) await gate;
@@ -243,6 +245,56 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     await fire("bud", "click", btn({ budPrint: "budget" }, "bud-print")); const budget = html();
     await fire("bud", "click", btn({}, "bud-print-back")); await fire("bud", "click", btn({ budPrint: "fund" }, "bud-fund")); return { budget, fund: html() }; });
   await tryit("notset", async () => ({ html: await show(FX.PQB) }));
+  // a figure left as it is, and one typed back. elsewhere: another tab saves, not through this page.
+  const elsewhere = body => server("POST", "/api/budget/header", { entity_id: FX.PQA, month: FX.month, ...body });
+  const stored = async () => (await server("GET", `/api/budget?entity=${FX.PQA}&month=${FX.month}`, null)).body.requisition;
+  const on = id => Object.assign(el(id), { closest() { return null; } });
+  const enter = id => fire("bud", "keydown", on(id), { key: "Enter" });
+  const leave = id => fire("bud", "focusout", on(id));
+  const drawn = id => (new RegExp(`<input id="${id}"[^>]*\\bvalue="([^"]*)"`).exec(html()) || [, "no box"])[1];
+  const press = async (id, value) => { clear(); el(id).value = value; await enter(id); const pressed = state_(); clear(); await fire("bud", "change", on(id)); return { pressed, changed: state_() }; };
+  await tryit("asis", async () => { await elsewhere({ buffer_pct: 9, requisition: 700 }); await show(FX.PQA);
+    const shownAs = drawn("bud-reqfig"), own = await press("bud-reqfig", shownAs);
+    await elsewhere({ requisition: null }); await show(FX.PQA);
+    const empty = await press("bud-reqfig", drawn("bud-reqfig"));
+    await elsewhere({ requisition: 700 }); await show(FX.PQA);
+    const was = drawn("bud-reqfig"); await elsewhere({ requisition: 900 });
+    const old = await press("bud-reqfig", was);
+    return { shownAs, own, empty, was, old, kept: (await stored()).typed }; });
+  // typed back to what the server has while the other box saves: nothing to carry, so leaving it sends nothing
+  await tryit("typedback", async () => { await show(FX.PQA); clear();
+    document.activeElement = { id: "bud-reqfig", value: "900", defaultValue: "900.00", dataset: {} };
+    el("bud-reqfig").value = "as the server has it"; await box("bud-pct", "11");
+    const carried = run("BUD.carried"), value = el("bud-reqfig").value; document.activeElement = null;
+    clear(); el("bud-reqfig").value = "900.00"; await leave("bud-reqfig"); return { carried, value, left: state_() }; });
+  // a carried figure sent with Enter, then the box left: once, also when its answer is lost and the page can't be read
+  const carry = async (buffer, figure) => { await show(FX.PQA); clear();
+    let go; NET.gate = new Promise(r => go = r);
+    el("bud-pct").value = buffer; const saving = fire("bud", "change", on("bud-pct"));
+    await sleep(60);
+    document.activeElement = { id: "bud-reqfig", value: figure, defaultValue: "as read", dataset: {} };
+    NET.gate = null; go(); await saving; await idle();
+    document.activeElement = null; const carried = run("BUD.carried"); clear(); el("bud-reqfig").value = figure; return carried; };
+  await tryit("carryenter", async () => { const carried = await carry("10", "4,600"); await enter("bud-reqfig"); await leave("bud-reqfig");
+    return { carried, after: run("BUD.carried"), ...state_() }; });
+  await tryit("carrylost", async () => { const carried = await carry("12", "4,700"); NET.lost = /\/api\/budget\/header$/; NET.unread = true;
+    await enter("bud-reqfig"); await leave("bud-reqfig"); NET.unread = false; return { carried, ...state_() }; });
+  // the save is kept but the page can't be read again, then the figure from before is typed back
+  const unread = async (id, from, to, back, lost = false) => { await elsewhere(from); await show(FX.PQA); NET.unread = true; clear();
+    if (lost) NET.lost = /\/api\/budget\/header$/;
+    await box(id, to); const first = state_(); NET.unread = false; clear(); await box(id, back);
+    return { first, back: state_(), kept: await stored() }; };
+  await tryit("unreadpct", () => unread("bud-pct", { buffer_pct: 9, requisition: null }, "12", "9"));
+  await tryit("unreadfig", () => unread("bud-reqfig", { requisition: null }, "5,000", ""));
+  await tryit("unreadlost", () => unread("bud-pct", { buffer_pct: 9 }, "12", "9", true));
+  await tryit("unreadrefused", () => unread("bud-reqfig", { requisition: 700 }, "2,000,000,000,000", "700.00"));
+  // ...and when another control then draws the page again from the old reading: the boxes show what was taken
+  await tryit("redrawn", async () => { await elsewhere({ buffer_pct: 9, requisition: null }); await show(FX.PQA); NET.unread = true;
+    await box("bud-pct", "12"); await box("bud-reqfig", "5,000");
+    await fire("bud", "click", { id: "bud-paid-btn", dataset: { budPaid: "1" }, closest() { return this; } });
+    const values = [drawn("bud-pct"), drawn("bud-reqfig")];
+    const pct = await press("bud-pct", values[0]), own = await press("bud-reqfig", values[1]);
+    NET.unread = false; return { values, pct, own }; });
   // the Recurring form
   const form = async id => { el("payeeForm").onsubmit = null; await run(`editPayee(${id === "new" ? '"new"' : id})`); await idle(); const m = el("drawer").innerHTML; fillFrom(m); return m; };
   const submit = async () => { await el("payeeForm").onsubmit({ preventDefault() {}, target: { querySelector: () => ({ disabled: false, isConnected: true, setAttribute() {}, removeAttribute() {} }) } }); await idle(); };
@@ -509,6 +561,53 @@ check("the budget and fund request prints carry no section, gross, allowance or 
 ns = get("notset", "html")
 check("a month with no stored budget has no card and no line boxes", "Not set up yet" in ns and "bud-req" not in ns and "bl-sheet" not in ns
       and "Fund requisition on the Excel" not in ns)
+
+# ---------- a figure left as it is, and one typed back ----------
+def quiet(*keys):
+    """Enter, then the box's change, sent nothing and showed no Saved."""
+    return (isinstance(get(*keys, "pressed", default=None), dict) and sent(*keys, "pressed") == [] and sent(*keys, "changed") == []
+            and "ok-tick" not in get(*keys, "pressed", "html", default="ok-tick"))
+
+
+a = get("asis", default={})
+check("Enter on your figure left as it is, or its change, sends nothing and says no Saved",
+      a.get("shownAs") == "700.00" and quiet("asis", "own"), (a.get("shownAs"), sent("asis", "own", "pressed"), sent("asis", "own", "changed")))
+check("...nor on the box left empty with no figure kept", quiet("asis", "empty"), (sent("asis", "empty", "pressed"), sent("asis", "empty", "changed")))
+check("...so a page read before another tab changed the figure writes nothing over it",
+      a.get("was") == "700.00" and quiet("asis", "old") and a.get("kept") == 900, (a.get("was"), sent("asis", "old", "pressed"), a.get("kept")))
+tb = get("typedback", default={})
+check("typed back to the server's figure while the buffer saves: nothing is carried, and leaving the box sends nothing",
+      tb.get("carried", "?") is None and tb.get("value") == "as the server has it" and sent("typedback", "left") == [], tb.get("carried"))
+once = lambda n: [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": n})]
+ce_ = get("carryenter", default={})
+check("a carried figure sent with Enter, then the box left, is sent exactly once",
+      ce_.get("carried") == "bud-reqfig" and sent("carryenter") == once(4600) and ce_.get("after", "?") is None, (ce_.get("carried"), sent("carryenter")))
+check("...once too when its answer is lost and the page can't be read: not sent again unasked",
+      get("carrylost", "carried") == "bud-reqfig" and sent("carrylost") == once(4700), (get("carrylost", "carried"), sent("carrylost")))
+
+
+def back_is(name, body):
+    return sent(name, "back") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, **body})]
+
+
+NOT_READ = "It was saved, but this page could not reload"
+check("the buffer saved, the page not read again: the old buffer typed back is sent, and kept",
+      NOT_READ in get("unreadpct", "first", "toast") and back_is("unreadpct", {"buffer_pct": 9})
+      and get("unreadpct", "kept", "buffer_pct") == 9, (get("unreadpct", "first", "toast"), sent("unreadpct", "back"), get("unreadpct", "kept")))
+check("...and your figure emptied again after such a save",
+      NOT_READ in get("unreadfig", "first", "toast") and back_is("unreadfig", {"requisition": None})
+      and (get("unreadfig", "kept", default={}) or {}).get("typed", "?") is None, (sent("unreadfig", "back"), get("unreadfig", "kept")))
+check("...and the old figure typed back after a save with no clear answer and no reading",
+      "It isn't known whether it was saved" in get("unreadlost", "first", "toast") and back_is("unreadlost", {"buffer_pct": 9})
+      and get("unreadlost", "kept", "buffer_pct") == 9, (get("unreadlost", "first", "toast"), sent("unreadlost", "back")))
+check("...while after a refusal with no reading, the figure the server still has sends nothing",
+      get("unreadrefused", "first", "toast").startswith("Fund requisition:") and sent("unreadrefused", "back") == []
+      and get("unreadrefused", "kept", "typed") == 700, (get("unreadrefused", "first", "toast"), sent("unreadrefused", "back")))
+check("another control drawing the page from the old reading shows what the server took, and Enter on it sends nothing",
+      get("redrawn", "values") == ["12", "5,000.00"]
+      and [sent("redrawn", box_, step) for box_ in ("pct", "own") for step in ("pressed", "changed")] == [[]] * 4
+      and isinstance(get("redrawn", "own", "changed", default=None), dict),
+      (get("redrawn", "values"), sent("redrawn", "pct", "pressed"), sent("redrawn", "own", "pressed")))
 
 # ---------- the Recurring form ----------
 fm = get("form", default={})
