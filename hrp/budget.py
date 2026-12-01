@@ -50,6 +50,14 @@ def _payee_figures(con, payee_id):
     return figures(con.execute("SELECT * FROM payees WHERE id = ?", (payee_id,)).fetchone())
 
 
+def _own_figures(con, ln, payee_id):
+    """A line's gross and allowance as they go with it to a row of recurring payment payee_id (None: one with none). None
+    of them when they are another recurring payment's: the one the line was of holds the same two, so the app carried
+    them from it and no person typed them, and they would show under another's name."""
+    mine = figures(ln)
+    return (None, None) if payee_id != ln["payee_id"] and mine == _payee_figures(con, ln["payee_id"]) else mine
+
+
 def fill_from_payee(con, old, new, today=None):
     """A recurring payment's gross and allowance, saved, fill the lines of it that have both blank, in the stored budgets
     of the app's current payroll month and later (a month marked as filed never changes). A figure on a line is never
@@ -490,13 +498,15 @@ def _copy(con, eid, month, prev):
     """The previous month's lines, with their amounts, details and order, each linked to this month's payment of the
     same payee (the one with the same description once the month names move on, if the payee has several), else to the
     one whose description is the same then; no match stays unlinked. Each takes the gross and allowance of its recurring
-    payment when that has either, else the previous line's, and keeps the line's own budget section."""
+    payment when that has either, else the previous line's (_own_figures: not when they are another recurring payment's),
+    and keeps the line's own budget section."""
     old = lines(con, eid, prev)
     match = _match(old, _out_payments(con, eid, month), lambda ln: next_month_text(ln["description"]).strip().lower())
     for i, ln in enumerate(old):
         pay = match.get(ln["id"])
-        own = _payee_figures(con, pay["payee_id"] if pay else ln["payee_id"])
-        gross, allowance = own if own != (None, None) else figures(ln)
+        payee_id = pay["payee_id"] if pay else ln["payee_id"]
+        theirs = _payee_figures(con, payee_id)
+        gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
         _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
                   pay, ln["payee_id"], ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
     return len(old)
@@ -516,12 +526,13 @@ def link_new(con, eid, month):
 
 
 def _taken_on_link(con, ln, p):
-    """What a line takes when it becomes linked to payment p: with neither gross nor allowance of its own, those of the
-    payment's recurring payment."""
-    if figures(ln) != (None, None):
+    """What changes on a line's gross and allowance when it becomes linked to payment p: with neither of its own, or with
+    only what was carried from another recurring payment (_own_figures), it takes those of the payment's recurring
+    payment, empty where that has none."""
+    if _own_figures(con, ln, p["payee_id"]) != (None, None):
         return {}
-    gross, allowance = _payee_figures(con, p["payee_id"])
-    return {} if (gross, allowance) == (None, None) else {"gross": gross, "allowance": allowance}
+    theirs = _payee_figures(con, p["payee_id"])
+    return {} if theirs == figures(ln) else dict(zip(("gross", "allowance"), theirs))
 
 
 def set_up(con, eid, month):
@@ -643,8 +654,11 @@ def update_line(con, lid, fields):
             sets["allowance"] = _figure(fields["allowance"], "Allowance / Insurances")
         if "section" in fields:
             sets["section"] = _section(fields["section"])
-        if "gross" not in sets and "allowance" not in sets:  # what the same change types wins over the recurring payment's
-            sets.update(taken)
+        # What the same change types wins over the recurring payment's. A line with no figures then takes neither; one
+        # losing another recurring payment's loses the one not typed too.
+        if figures(ln) != (None, None) or not {"gross", "allowance"} & set(sets):
+            for k, v in taken.items():
+                sets.setdefault(k, v)
     if sets:
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
         db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'} "

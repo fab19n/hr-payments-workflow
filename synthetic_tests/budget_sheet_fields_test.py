@@ -39,7 +39,7 @@ os.environ["HRP_DATA_DIR"] = str(tmp)
 
 from openpyxl import load_workbook  # noqa: E402
 
-from hrp import auditread, config, db  # noqa: E402
+from hrp import auditread, budget, config, db  # noqa: E402
 from hrp.app import app  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
@@ -314,6 +314,90 @@ check("a line's gross or allowance too large to be an amount is refused the same
 r = patch(lid, allowance=1e12)
 check("...and a million million is taken", r.status_code == 200 and one(lid).get("allowance") == 1e12, r.data[:300])
 patch(lid, allowance=before_big[1])
+
+# a link put right: what the app carried from the first recurring payment never stays on a line of another's
+R_A = payee(QXT, "Pay Quorra - test", "salary", 3500, gross=3600, allowance=100)["id"]
+R_B = payee(QXT, "Pay Brannoc - test", "salary", 3000, gross=9900, allowance=700)["id"]
+R_NONE = payee(QXT, "Pay Iseult - test", "salary", 2000)["id"]
+
+
+def loose_payment(desc, payee_id, month=M):
+    """A salary payment of the month, of a recurring payment or (payee_id None) a one-off."""
+    pid = j("post", "/api/payments", json={"entity_id": QXT, "month": month, "description": desc, "category": "salary", "amount": 100,
+                                           "account_id": ACCT[("QXT", "MYR")], "due_date": f"{month}-22"})["id"]
+    if payee_id:
+        write("the payment is of a recurring payment", ("UPDATE payments SET payee_id = ? WHERE id = ?", (payee_id, pid)))
+    return pid
+
+
+pay_a, pay_b, pay_b2 = loose_payment("Quorra pay - test", R_A), loose_payment("Brannoc pay - test", R_B), loose_payment("Brannoc other - test", R_B)
+pay_none, pay_off = loose_payment("Iseult pay - test", R_NONE), loose_payment("One off - test", None)
+rl = j("post", "/api/budget/lines", json={"entity_id": QXT, "month": M, "description": "Quorra salary - test", "amount": 3500, "currency": "MYR"})["result"]
+
+
+def wrongly_linked():
+    """The line as one linked to Brannoc's payment by mistake: no payment, and nothing of anyone's kept, then linked."""
+    patch(rl, payment_id=None)
+    write("the line as typed", ("UPDATE budget_lines SET gross = NULL, allowance = NULL, payee_id = NULL WHERE id = ?", (rl,)))
+    patch(rl, payment_id=pay_b)
+    return figs(one(rl))
+
+
+first = wrongly_linked()
+patch(rl, payment_id=pay_a)
+check("a line linked to the wrong payment, then straight to the right one, takes the right recurring payment's gross and allowance",
+      first == (9900, 700) and figs(one(rl)) == (3600, 100), (first, one(rl)))
+wrongly_linked()
+patch(rl, payment_id=None)
+between = figs(one(rl))
+patch(rl, payment_id=pay_a)
+check("...the same by way of Not linked, the line keeping its figures while it is on no payment",
+      between == (9900, 700) and figs(one(rl)) == (3600, 100), (between, one(rl)))
+for what, target in (("a payment of a recurring payment that has none", pay_none), ("a one-off payment", pay_off)):
+    wrongly_linked()
+    patch(rl, payment_id=target)
+    check(f"...linked on to {what}, the other's figures are taken off it", figs(one(rl)) == (None, None), one(rl))
+patch(rl, payment_id=pay_a)
+check("...and the right one linked after that is taken", figs(one(rl)) == (3600, 100), one(rl))
+wrongly_linked()
+patch(rl, allowance=800)
+patch(rl, payment_id=pay_a)
+check("...once a person changed a figure on the line, both are theirs and stay", figs(one(rl)) == (9900, 800), one(rl))
+wrongly_linked()
+patch(rl, payment_id=pay_a, gross=5)
+check("...a figure typed in the same change wins, and the other is the right recurring payment's", figs(one(rl)) == (5, 100), one(rl))
+wrongly_linked()
+write("Brannoc's recurring payment given other figures since", ("UPDATE payees SET gross = 9950 WHERE id = ?", (R_B,)))
+patch(rl, payment_id=pay_b2)
+check("...another payment of the same recurring payment leaves the line's figures as they are", figs(one(rl)) == (9900, 700), one(rl))
+write("Brannoc's figures put back", ("UPDATE payees SET gross = 9900 WHERE id = ?", (R_B,)))
+patch(rl, payment_id=None)
+R_GONE = payee(QXT, "Pay Evander - test", "salary", 1000, gross=8800, allowance=600)["id"]  # no payment of its own to link to
+write("the line carries a recurring payment's figures, and a payment added since matches it by its words, of one with none",
+      ("UPDATE budget_lines SET gross = 8800, allowance = 600, payee_id = ?, description = 'Matched by words - test' WHERE id = ?", (R_GONE, rl)))
+pay_words = loose_payment("Matched by words - test", R_NONE)
+with db.connect() as con:
+    con.arm("user", "test: link what was added since")
+    budget.link_new(con, QXT, M)
+    con.commit()
+    con.disarm()
+check("...a link the app makes by itself takes them off too", one(rl)["payment_id"] == pay_words and figs(one(rl)) == (None, None), one(rl))
+# next month's copy: a line matched by its words to a payment of another recurring payment
+QXU_M, QXU_NEXT = db.shift_month(M, 3), db.shift_month(M, 4)
+write("a month's budget with a line of Brannoc's figures as carried, and one with figures a person typed",
+      ("INSERT INTO budgets (entity_id, month, set_up_at) VALUES (?, ?, ?)", (QXT, QXU_M, db.now())),
+      ("INSERT INTO budget_lines (entity_id, month, description, amount, currency, payee_id, category, sort, gross, allowance) "
+       "VALUES (?, ?, 'Site role - test', 100, 'MYR', ?, 'salary', 0, 9900, 700)", (QXT, QXU_M, R_B)),
+      ("INSERT INTO budget_lines (entity_id, month, description, amount, currency, payee_id, category, sort, gross, allowance) "
+       "VALUES (?, ?, 'Desk role - test', 100, 'MYR', ?, 'salary', 1, 1234, 5)", (QXT, QXU_M, R_B)))
+loose_payment("Site role - test", R_NONE, QXU_NEXT)
+loose_payment("Desk role - test", R_NONE, QXU_NEXT)
+j("post", "/api/budget/setup", json={"entity_id": QXT, "month": QXU_NEXT})
+copied = {r["description"]: r for r in q("SELECT * FROM budget_lines WHERE entity_id = ? AND month = ?", (QXT, QXU_NEXT))}
+check("next month's copy doesn't hand another recurring payment's carried figures to a line matched by its words",
+      copied.get("Site role - test", {}).get("payee_id") == R_NONE and figs(copied["Site role - test"]) == (None, None), copied.get("Site role - test"))
+check("...while figures a person typed are still copied from the line before", figs(copied.get("Desk role - test", {})) == (1234, 5),
+      copied.get("Desk role - test"))
 
 # link_new: the recurring ones linked when the month is opened
 j("post", "/api/months/open", json={"entity_id": QXT, "month": NEXT})
