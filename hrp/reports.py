@@ -346,8 +346,9 @@ def _budget_head(ws, entity, month, as_at, balance, totals, bank, saved=None):
 
 
 def budget_workbook(con, entity, month, as_at=None):
-    """The month's budget as a workbook: the stored budget's lines, or for a month with no stored budget the list worked
-    out from its payments (still to pay after the balance date, then what was already paid by then)."""
+    """The month's budget as a workbook: the stored budget's lines and then the month's payments with no line, which it
+    counts too (marked), or for a month with no stored budget the list worked out from its payments (still to pay after
+    the balance date, then what was already paid by then)."""
     hdr = stored.header(con, entity["id"], month)
     bank = stored.bank_account(con, entity["id"])
     as_at = as_at or stored.default_as_at(hdr)
@@ -372,6 +373,9 @@ def budget_workbook(con, entity, month, as_at=None):
     _budget_head(ws, entity, month, as_at, stored.balance_of(hdr), v["totals"], bank, hdr["as_at"])
     rows = [(i, x["description"], x["details"] or "", x["currency"], x["amount"], x["paid"], x["status"]["text"],
              desc.get(x["payment_id"], "")) for i, x in enumerate(v["lines"], 1)]
+    rows += [(len(v["lines"]) + i, x["description"] + (" (EST)" if x["unpaid_estimate"] else "") + " (no budget line)",
+              x["bank_details"] or "", x["currency"], x["budgeted"], x["paid_by"] if x["in_paid"] else None, "No budget line",
+              x["description"]) for i, x in enumerate(v["unlined"], 1)]
     top = 5
     first, last = _table(ws, top, ["No.", "Description", "Details", "Currency", "Budget", "Paid", "Against budget", "Linked payment"], rows,
                          [6, 44, 36, 9, 14, 14, 22, 44], {5: MONEY, 6: MONEY})

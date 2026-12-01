@@ -351,11 +351,14 @@ def _budget(c, eid, month, as_at):
 
 @app.get("/api/budget")
 def budget():
-    """The month's stored budget when it has one (as at the date asked for, else the one kept with it), else the list worked
-    out from its payments, which can be set up (POST /api/budget/setup). The ringgit bank balance is read only from the
-    stored budget (balance: None while none is entered, and always for a month not set up); funds_to_request is what is
-    still to pay in ringgit less that balance, None while there is no balance (never worked out from a blank as 0). bank:
-    the company's own account the balance is for, from Setup (budget.bank_account), which names the bank on the page."""
+    """The month's stored budget when it has one (as at the date asked for, else the one kept with it; budget.view: its
+    lines and the payments with no line), else the list worked out from its payments (budget.worked_out), which can be set
+    up (POST /api/budget/setup). The ringgit bank balance is read only from the stored budget (balance: None while none
+    is entered, and always for a month not set up); funds_to_request is what is still to pay in ringgit less that
+    balance, None while there is no balance (never worked out from a blank as 0). requisition: the buffer, the typed fund
+    requisition, the suggestion and the figure used (budget.fund_requisition). already_paid: what was actually paid by the
+    balance date, per currency. bank: the company's own account the balance is for, from Setup (budget.bank_account),
+    which names the bank on the page."""
     eid, month = int(request.args["entity"]), month_from(request.args.get("month"))
     c = con()
     e = entity(c, eid)
@@ -374,6 +377,7 @@ def budget():
     to_pay, paid, totals = _budget(c, eid, month, as_at)
     return jsonify({**out, "saved_as_at": None, "to_pay": to_pay, "paid": paid, "totals": totals, "funds_to_request": None,
                     "requisition": stored.fund_requisition(None, totals, as_at),
+                    "already_paid": stored.already_paid(to_pay + paid), "section_names": stored.SECTIONS,
                     "previous": bool(stored.header(c, eid, db.shift_month(month, -1)))})
 
 

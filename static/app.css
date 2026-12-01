@@ -1050,6 +1050,10 @@ a.stat:hover { border-color: var(--accent-solid); background: var(--accent-soft)
 .bud-all { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; font-weight: 600; }
 .bud-all input, .bud-tbl input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent-solid); }
 .bud-unlinked { padding: 10px 20px; background: var(--warn-wash); border-top: 1px solid var(--warn-line); border-bottom: 1px solid var(--warn-line); color: var(--warn); font-size: 13px; }
+.bud-unlinked + .bud-unlinked { border-top: 0; }
+.bud-twice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.bud-twice .glyph { width: 18px; height: 18px; flex: none; }
+.bud-twice span { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
 .bud-cur { border-top: 1px solid var(--line); }
 .bud-cur-h { padding: 10px 20px; font-weight: 600; background: var(--btn-off); }
 .bud-tbl { min-width: 1040px; font-size: 13px; }
