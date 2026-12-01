@@ -301,8 +301,10 @@ def already_paid(rows):
 
 def likely_twice(line_rows, unlined):
     """Pairs of a line with no payment and a payment with no line that look like the same thing, which would then be
-    counted twice: in the same currency, with the same description (capitals aside) or the same recurring payment. Each
-    row is in one pair at most (both signs first). Nothing is linked here: the page offers Link to line."""
+    counted twice: in the same currency, with the same description (capitals aside) or the same recurring payment. Only a
+    line with an amount: one with none (or 0) counts nothing, and linking it would take the payment's money out of what is
+    still to pay. Each row is in one pair at most (both signs first). Nothing is linked here: the page offers Link to
+    line."""
     words = lambda r: (r["description"] or "").strip().lower()
     same_words = lambda ln, p: bool(words(ln)) and words(ln) == words(p)
     same_payee = lambda ln, p: bool(ln["payee_id"]) and ln["payee_id"] == p["payee_id"]
@@ -311,7 +313,7 @@ def likely_twice(line_rows, unlined):
     free, taken, out = list(unlined), set(), []
     for why, test in tests:
         for ln in line_rows:
-            if ln["payment_id"] or ln["line_id"] in taken:
+            if ln["payment_id"] or ln["line_id"] in taken or not (ln["budgeted"] or 0) > 0:
                 continue
             p = next((p for p in free if p["currency"] == ln["currency"] and test(ln, p)), None)
             if p:
