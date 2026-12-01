@@ -418,16 +418,21 @@ def in_order(R, section, rows):
     return sorted(rows, key=lambda r: (rank(r["category"]), r["order"]))
 
 
-def sheet(con, eid, month, as_at):
-    """The budget as at a date laid out for the approval sheet, from the same rows as the Budget page: sections (the
-    ringgit rows of each part, in the sheet's order, whose net adds up to section_totals and together to what is still to
-    pay in ringgit); other (the rows in another currency, never in a ringgit figure: by currency, then in the sheet's
-    order) with their totals in totals; what was actually paid by then (already_paid); the bank balance that counts at
-    this date (balance: None when there is none or it is kept for another date), the one kept and its date
-    (saved_balance, saved_as_at); funds_to_request, the fund requisition (fund_requisition) and the company's own ringgit
-    account (bank_account). stored: whether the month has a stored budget."""
+def sheet(con, eid, month, as_at=None):
+    """The budget as at a date (None: default_as_at) laid out for the approval sheet, from the same rows as the Budget
+    page (_row has their keys):
+      sections: {'top': rows, 'bottom': rows}, the ringgit rows of each part in the sheet's order (in_order); their net
+      adds up to section_totals, and the two together to totals['MYR'], what is still to pay in ringgit;
+      other: the rows in another currency, never in a ringgit figure, by currency and then in the sheet's order (their
+      totals are in totals, per currency);
+      already_paid: what was actually paid by then, per currency;
+      balance: the bank balance that counts at this date (None: none entered, or the one kept is for another date),
+      saved_balance and saved_as_at: the one kept with the stored budget and its date;
+      funds_to_request, requisition (fund_requisition) and bank (bank_account);
+      stored: whether the month has a stored budget (without one, every row is a payment)."""
     R = rulebook.get(con)
     hdr = header(con, eid, month)
+    as_at = as_at or default_as_at(hdr)
     rows, totals = rows_as_at(con, eid, month, as_at)
     sections = {s: in_order(R, s, [r for r in rows if r["currency"] == "MYR" and r["section"] == s]) for s in SECTIONS}
     foreign = [r for r in rows if r["currency"] != "MYR"]
