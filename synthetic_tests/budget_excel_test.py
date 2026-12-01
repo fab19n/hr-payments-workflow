@@ -31,7 +31,7 @@ os.environ["HRP_DATA_DIR"] = str(tmp)
 
 from openpyxl import load_workbook  # noqa: E402
 
-from hrp import budgetexcel, config, db  # noqa: E402
+from hrp import budget, budgetexcel, config, db  # noqa: E402
 from hrp.app import app  # noqa: E402
 from synthetic_tests.sheetcalc import ExcelError, Sheet  # noqa: E402
 
@@ -571,7 +571,7 @@ check("Balance / (Short Fall) is the balance less the total: the page's shortfal
       g.f("F7") == '=IF(ISNUMBER(F5),F5-F6,"Not worked out")' and near(g.v("F7"), 5000 - total) and near(-g.v("F7"), page["funds_to_request"]),
       (g.f("F7"), g.v("F7"), page["funds_to_request"]))
 check("with no figure typed, the fund requisition is a live formula with the saved buffer, giving the page's suggestion",
-      g.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(F6*5/100-F7,2)),"Not worked out")' and near(g.v("F8"), used), (g.f("F8"), g.v("F8"), used))
+      g.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*5/100-F7,6),2)),"Not worked out")' and near(g.v("F8"), used), (g.f("F8"), g.v("F8"), used))
 check("Bank Balance after all disbursement adds the requisition to the shortfall",
       g.f("F11") == '=IF(ISNUMBER(F7),IF(ISNUMBER(F8),F7+F8,"Not worked out"),"Not worked out")'
       and near(g.v("F11"), round(5000 - total + used, 2)), (g.f("F11"), g.v("F11")))
@@ -583,12 +583,12 @@ check("the second: the first less the statutory and utility payments, the same a
       and near(g.v("F37"), round(5000 + used - total, 2)), (g.f("F37"), g.v("F37")))
 header(TFN, buffer_pct=2.5)
 g25 = Got(TFN)
-check("a buffer of 2.5% is in the formula as saved", g25.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(F6*2.5/100-F7,2)),"Not worked out")'
+check("a buffer of 2.5% is in the formula as saved", g25.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*2.5/100-F7,6),2)),"Not worked out")'
       and near(g25.v("F8"), view(TFN)["requisition"]["used"]), (g25.f("F8"), g25.v("F8")))
 header(TFN, buffer_pct="")
 g0 = Got(TFN)
 check("no buffer: 0 in the formula, the requisition the exact shortfall",
-      g0.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(F6*0/100-F7,2)),"Not worked out")' and near(g0.v("F8"), view(TFN)["funds_to_request"]),
+      g0.f("F8") == '=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*0/100-F7,6),2)),"Not worked out")' and near(g0.v("F8"), view(TFN)["funds_to_request"]),
       (g0.f("F8"), g0.v("F8")))
 header(TFN, balance=90000, buffer_pct=5)
 rich = Got(TFN)
@@ -709,6 +709,29 @@ check("a bottom part whose rows have no date: no date is made up, and the sub to
 check("the date of the balance kept with the budget is used when none is asked for, and the figures follow",
       o.text("B5") == "Balance as at 15.10.31 (Moss current Account)" and o.text("F5") == 80 and near(o.v("F7"), 30) and o.v("F8") == 0,
       (o.text("B5"), o.v("F7")))
+
+# an exact suggestion ending on half a cent, on amounts large enough for Excel's binary arithmetic to fall just under it
+j("post", "/api/budget/setup", json={"entity_id": TMS, "month": "2031-08"})
+big_line = add_line(TMS, "Large typed - sample", 1, month="2031-08")
+for still, bal, pct, want in ((275466.10, 315737.33, 15, 1048.69), (278004.05, 305675.78, 10, 128.68)):
+    patch(big_line, amount=still)
+    header(TMS, "2031-08", balance=bal, as_at="2031-08-15", buffer_pct=pct)
+    big_page, big = view(TMS, "2031-08", "2031-08-15"), Got(TMS, "2031-08", "2031-08-15")
+    check(f"half a cent on large amounts ({still:,.2f} to pay, {bal:,.2f} in the bank, {pct}%): the sheet works out the page's "
+          f"{want:,.2f}, not a cent less, and the balances follow",
+          big_page["requisition"]["used"] == want and near(big.v("F6"), still) and big.v("F8") == want
+          and round(big.v("F11"), 2) == round(bal - still + want, 2) and round(big.v("F23"), 2) == round(bal - still + want, 2),
+          (big_page["requisition"], big.f("F8"), big.v("F8"), big.v("F11"), big.v("F23")))
+# many more of them, typed into the last download's own formula (10%): the total ends so that the exact figure is a half cent
+wrong, tried = [], 0
+for cents in range(27_000_005, 27_000_005 + 400 * 10, 10):  # a tenth of it ends on half a cent
+    still, bal = cents / 100, (cents + cents // 10 - 100_000) / 100  # about 1,000 to request, on six figures
+    want = budget.suggested_requisition({"MYR": still}, bal, 10)
+    got_it = big.v("F8", {"F5": bal, "F6": still})
+    tried += 1
+    if got_it != want:
+        wrong.append((still, bal, want, got_it))
+check("...and so do 400 more made-up half cents, each typed into that sheet", tried == 400 and not wrong, (len(wrong), wrong[:3]))
 
 # a stopped ringgit account, and none
 write("the ringgit account stopped", ("UPDATE accounts SET active = 0 WHERE id = ?", (ACCT[("TMS", "MYR")],)))

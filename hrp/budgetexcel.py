@@ -256,7 +256,10 @@ def _summary(ws, s, month, bank, bank_note, top_total, bottom_total, second_day)
     if requisition["typed"] is not None:
         _put(ws, 8, F, requisition["typed"], size=12, **figure)  # as typed: never rounded or changed
     else:
-        _formula(ws, 8, F, f'=IF(ISNUMBER(F7),MAX(0,ROUND(F6*{percent}/100-F7,2)),"{NOT_WORKED_OUT}")', size=12, **figure)
+        # Excel works in binary: what it carries over from F5-F6, on amounts in the hundred thousands, can leave an exact
+        # half cent just under the half, and it would then round down where the page rounds up. With amounts and buffer
+        # to the cent the exact figure has no more than 6 decimals, so rounding to 6 first only takes that away.
+        _formula(ws, 8, F, f'=IF(ISNUMBER(F7),MAX(0,ROUND(ROUND(F6*{percent}/100-F7,6),2)),"{NOT_WORKED_OUT}")', size=12, **figure)
     _formula(ws, 11, F, f'=IF(ISNUMBER(F7),IF(ISNUMBER(F8),F7+F8,"{NOT_WORKED_OUT}"),"{NOT_WORKED_OUT}")', **figure)
     _fill(ws, 6, 6, GOLD)
     _fill(ws, 8, 10, GREEN)

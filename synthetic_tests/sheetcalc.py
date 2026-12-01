@@ -179,7 +179,12 @@ class Sheet:
                     found += [v for v in map(self.value, self.cells(a[1], a[2])) if isinstance(v, (int, float))]
                 else:
                     found.append(self.number(self.work(a)))
-            return sum(found) if name == "SUM" else max(found, default=0)
+            if name == "MAX":
+                return max(found, default=0)
+            total = 0
+            for v in found:  # one after another, as Excel adds: Python's sum() makes up for what binary adding loses
+                total += v
+            return total
         if name == "ISNUMBER":
             return _is_number(self.work(args[0]))
         value, places = (self.number(self.work(a)) for a in args)
