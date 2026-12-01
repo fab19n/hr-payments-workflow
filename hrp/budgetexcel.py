@@ -41,7 +41,7 @@ NOT_SET_UP = "Not set up yet: worked out from the month's payments."
 OTHER_CURRENCIES = "Other currencies (not included in the RM figures above)"
 LINE_CHARS = 50  # what fits on one line of the description column: a longer description gets a taller row
 # Text Excel can't hold in a cell: openpyxl's own list, and the code points the file's XML can't carry either.
-_UNHOLDABLE = re.compile(ILLEGAL_CHARACTERS_RE.pattern + r"|[\ud800-\udfff￾￿]")
+_UNHOLDABLE = re.compile(ILLEGAL_CHARACTERS_RE.pattern + r"|[\ud800-\udfff\ufffe\uffff]")
 
 
 def _clean(text):

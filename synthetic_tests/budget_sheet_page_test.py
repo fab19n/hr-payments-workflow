@@ -107,6 +107,12 @@ with db.connect() as con:  # the salary line and the loose bill are of recurring
     con.commit()
     con.disarm()
 typed = j("post", "/api/budget/lines", json={"entity_id": PQA, "month": M, "description": "Typed line - sample", "amount": 40, "currency": "MYR"})["result"]
+blank = j("post", "/api/budget/lines", json={"entity_id": PQA, "month": M, "description": "Water line - sample", "amount": None, "currency": "MYR"})["result"]
+with db.connect() as con:
+    con.arm("user", "test: a blank line of the water supply")
+    con.execute("UPDATE budget_lines SET payee_id = ? WHERE id = ?", (p_new, blank))
+    con.commit()
+    con.disarm()
 LINE = {r["description"]: r["id"] for r in q("SELECT id, description FROM budget_lines WHERE entity_id = ?", (PQA,))}
 L_SAL, L_RENT = LINE["Pay Linnet - sample salary"], LINE["Hall rent - sample"]
 TYPES = {r["key"]: r["id"] for r in q("SELECT id, key FROM payment_types")}
@@ -180,11 +186,11 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   await tryit("section", async () => { clear(); await lineBox(FX.L_RENT, "section", `bl-s-${FX.L_RENT}`, "top"); const top = state_();
     clear(); await lineBox(FX.L_RENT, "section", `bl-s-${FX.L_RENT}`, ""); return { top, back: state_() }; });
   // gross and allowance
-  await tryit("gross", async () => { clear(); await lineBox(FX.L_RENT, "gross", `bl-g-${FX.L_RENT}`, "5,500"); const set = state_();
-    clear(); await lineBox(FX.L_RENT, "allowance", `bl-w-${FX.L_RENT}`, "75.5"); const allow = state_();
-    clear(); await lineBox(FX.L_RENT, "gross", `bl-g-${FX.L_RENT}`, ""); const empty = state_();
-    clear(); await lineBox(FX.L_RENT, "gross", `bl-g-${FX.L_RENT}`, "abc"); const words = state_();
-    clear(); await lineBox(FX.L_RENT, "allowance", `bl-w-${FX.L_RENT}`, "-1"); return { set, allow, empty, words, minus: state_() }; });
+  await tryit("gross", async () => { clear(); await lineBox(FX.L_TYPED, "gross", `bl-g-${FX.L_TYPED}`, "5,500"); const set = state_();
+    clear(); await lineBox(FX.L_TYPED, "allowance", `bl-w-${FX.L_TYPED}`, "75.5"); const allow = state_();
+    clear(); await lineBox(FX.L_TYPED, "gross", `bl-g-${FX.L_TYPED}`, ""); const empty = state_();
+    clear(); await lineBox(FX.L_TYPED, "gross", `bl-g-${FX.L_TYPED}`, "abc"); const words = state_();
+    clear(); await lineBox(FX.L_TYPED, "allowance", `bl-w-${FX.L_TYPED}`, "-1"); return { set, allow, empty, words, minus: state_() }; });
   // the card before a balance, with a typed figure
   await tryit("nobal", async () => { await show(FX.PQA); clear(); await box("bud-reqfig", "800"); const typed = state_();
     clear(); await box("bud-reqfig", ""); return { typed, cleared: state_() }; });
@@ -194,13 +200,15 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   // the buffer: typed, saved once, the suggestion read back
   await tryit("buffer", async () => { clear(); await box("bud-pct", "5"); const saved = state_();
     clear(); await box("bud-pct", "5"); const same = state_();
+    clear(); el("bud-pct").value = "7";
+    await fire("bud", "keydown", Object.assign(el("bud-pct"), { closest() { return null; } }), { key: "Enter" }); const enter = state_();
     clear(); el("bud-pct").value = "7.5";
     await Promise.all([fire("bud", "keydown", Object.assign(el("bud-pct"), { closest() { return null; } }), { key: "Enter" }), fire("bud", "change", el("bud-pct"))]);
     const once = state_();
     clear(); await box("bud-pct", "101"); const over = state_();
     clear(); await box("bud-pct", "five"); const words = state_();
     clear(); await box("bud-pct", "5.125"); const fine = state_();
-    return { saved, same, once, over, words, fine }; });
+    return { saved, same, enter, once, over, words, fine }; });
   await tryit("figure", async () => { await show(FX.PQA); clear(); await box("bud-reqfig", "12,345.67"); const saved = state_();
     clear(); await box("bud-reqfig", "-5"); const minus = state_();
     clear(); await box("bud-reqfig", "1.234"); const fine = state_();
@@ -262,7 +270,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
 
 before = j("get", f"/api/budget?entity={PQA}&month={M}")
 fx = tmp / "fixtures.json"
-fx.write_text(json.dumps({"PQA": PQA, "PQB": PQB, "month": M, "at": AT, "later": day(12), "L_RENT": L_RENT, "L_SAL": L_SAL,
+fx.write_text(json.dumps({"PQA": PQA, "PQB": PQB, "month": M, "at": AT, "later": day(12), "L_RENT": L_RENT, "L_SAL": L_SAL, "L_TYPED": typed,
                           "p_pay": p_pay, "p_new": p_new, "p_in": p_rent_in, "t_salary": TYPES["salary"]}), encoding="utf-8")
 probe = tmp / "probe.js"
 probe.write_text(PROBE, encoding="utf-8")
@@ -320,6 +328,11 @@ def get(*keys, default=""):
     return v
 
 
+def last_mark(*keys):
+    """The last field a step marked, [id, message]; two empty words when it marked none."""
+    return (get(*keys, "marks", default=[]) or [["", ""]])[-1]
+
+
 def sent(*keys):
     return [(m, p, b) for m, p, b in get(*keys, "sent", default=[])]
 
@@ -364,12 +377,13 @@ check("each line has its Section, Gross and Allowance / Insurances under the des
       and not any(w in "".join(heads) for w in ("Section", "Gross", "Allowance")) and ">Gross</span>" in cells[2]
       and ">Allowance / Insurances</span>" in cells[2] and 'class="bl-sheet noprint"' in cells[2], (len(cells), len(heads), cells[2:3]))
 options = lambda r: re.findall(r'<option value="([^"]*)"( selected)?>([^<]*)</option>', (re.search(r'data-f="section"[\s\S]*?</select>', r) or [""])[0])
+first_option = lambda r: (options(r) or [("", "", "")])[0][2]
 check("Section offers following the payment type, naming the part its type gives, or either part",
       [(v, t) for v, _, t in options(sal)] == [("", "Follow the payment type (Salary and claim payments)"), ("top", "Salary and claim payments"),
                                                ("bottom", "Statutory and utility payments")]
-      and options(hall)[0][2] == "Follow the payment type (Statutory and utility payments)", (options(sal), options(hall)))
+      and first_option(hall) == "Follow the payment type (Statutory and utility payments)", (options(sal), options(hall)))
 check("...a typed line with no type follows the bottom part",
-      options(loose_row)[0][2] == "Follow the payment type (Statutory and utility payments)" and not any(s for _, s, _ in options(loose_row)), options(loose_row))
+      first_option(loose_row) == "Follow the payment type (Statutory and utility payments)" and not any(s for _, s, _ in options(loose_row)), options(loose_row))
 check("each line's boxes show its gross and allowance, blank when none",
       re.search(r'data-f="gross"[^>]*value="6,200.00"', sal) and re.search(r'data-f="allowance"[^>]*value="180.25"', sal)
       and re.search(r'data-f="gross"[^>]*value=""', hall) and re.search(r'data-f="allowance"[^>]*value=""', hall), sal[-900:])
@@ -383,20 +397,23 @@ c = after({"section": "top"})
 check("choosing a part saves just that on the line, and the page shows it chosen",
       sent("section", "top") == [("PATCH", f"/api/budget/lines/{L_RENT}", {"section": "top"})] and c and c["lines"][L_RENT]["section"] == "top"
       and ("top", " selected", "Salary and claim payments") in options(row(t.get("html"), L_RENT)), (sent("section", "top"), options(row(t.get("html"), L_RENT))))
+check("...with a part chosen, the follow choice still names the part the payment type gives",
+      first_option(row(t.get("html"), L_RENT)) == "Follow the payment type (Statutory and utility payments)", options(row(t.get("html"), L_RENT)))
 c = after({"section": ""})
 check("...and following the type again saves an empty choice", sent("section", "back") == [("PATCH", f"/api/budget/lines/{L_RENT}", {"section": ""})]
       and c and c["lines"][L_RENT]["section"] is None, sent("section", "back"))
 cg, ca, ce = after({"gross": 5500}), after({"allowance": 75.5}), after({"gross": None})
 check("a gross typed with a comma, then an allowance, are saved as typed, and emptying a box clears it",
-      sent("gross", "set") == [("PATCH", f"/api/budget/lines/{L_RENT}", {"gross": 5500})] and cg and cg["lines"][L_RENT]["gross"] == 5500
-      and sent("gross", "allow") == [("PATCH", f"/api/budget/lines/{L_RENT}", {"allowance": 75.5})] and ca and ca["lines"][L_RENT]["allowance"] == 75.5
-      and re.search(r'data-f="gross"[^>]*value="5,500.00"', row(get("gross", "set", "html"), L_RENT))
-      and sent("gross", "empty") == [("PATCH", f"/api/budget/lines/{L_RENT}", {"gross": None})] and ce and ce["lines"][L_RENT]["gross"] is None,
+      sent("gross", "set") == [("PATCH", f"/api/budget/lines/{typed}", {"gross": 5500})] and cg and cg["lines"][typed]["gross"] == 5500
+      and sent("gross", "allow") == [("PATCH", f"/api/budget/lines/{typed}", {"allowance": 75.5})] and ca and ca["lines"][typed]["allowance"] == 75.5
+      and re.search(r'data-f="gross"[^>]*value="5,500.00"', row(get("gross", "set", "html"), typed))
+      and sent("gross", "empty") == [("PATCH", f"/api/budget/lines/{typed}", {"gross": None})] and ce and ce["lines"][typed]["gross"] is None,
       (sent("gross", "set"), sent("gross", "allow"), sent("gross", "empty")))
 check("...words or a minus sign are marked on the box and nothing is sent",
-      sent("gross", "words") == [] and sent("gross", "minus") == [] and get("gross", "words", "marks", default=[[""]])[-1][0] == f"bl-g-{L_RENT}"
-      and get("gross", "minus", "marks", default=[[""]])[-1][0] == f"bl-w-{L_RENT}", (get("gross", "words"), get("gross", "minus", "marks")))
-check("...and none of it changes what is still to pay", cg and ca and cg["view"]["totals"] == ca["view"]["totals"] == before["totals"], before["totals"])
+      sent("gross", "words") == [] and sent("gross", "minus") == [] and last_mark("gross", "words")[0] == f"bl-g-{typed}"
+      and last_mark("gross", "minus")[0] == f"bl-w-{typed}", (get("gross", "words"), get("gross", "minus", "marks")))
+check("...and none of it changes what is still to pay, the line being still to pay",
+      cg and ca and cg["view"]["totals"] == ca["view"]["totals"] == before["totals"] and before["totals"]["MYR"] > 40, before["totals"])
 
 # ---------- the Fund requisition card ----------
 page = get("balance", "html")
@@ -433,11 +450,13 @@ check("a buffer typed is saved on its own, and the suggestion read back from the
       (sent("buffer", "saved"), used, words(card(saved.get("html")))))
 check("...Saved is shown only once the server took it", 'id="bud-tick-pct"' in saved.get("html", ""))
 check("...the same figure again sends nothing", sent("buffer", "same") == [], sent("buffer", "same"))
+check("Enter alone saves the box",
+      sent("buffer", "enter") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "buffer_pct": 7})], sent("buffer", "enter"))
 check("Enter, then the box's change, save it once",
       sent("buffer", "once") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "buffer_pct": 7.5})], sent("buffer", "once"))
 check("...a buffer over 100, words or three decimals are marked and nothing is sent",
       [sent("buffer", x) for x in ("over", "words", "fine")] == [[], [], []]
-      and [get("buffer", x, "marks", default=[["", ""]])[-1] for x in ("over", "words", "fine")]
+      and [last_mark("buffer", x) for x in ("over", "words", "fine")]
       == [["bud-pct", "Enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty"]] * 3,
       [get("buffer", x) and (sent("buffer", x), get("buffer", x, "marks")) for x in ("over", "words", "fine")])
 c = after({"requisition": 12345.67})
@@ -450,8 +469,8 @@ check("your own figure is saved exactly as typed, and shown as the one used besi
       (sent("figure", "saved"), words(fk)))
 check("...the shortfall above stays the shortfall, not your figure",
       c and f'id="bud-short">RM {c["view"]["funds_to_request"]:,.2f}</b>' in get("figure", "saved", "html"))
-check("...a minus sign or three decimals are marked and nothing is sent",
-      sent("figure", "minus") == [] and sent("figure", "fine") == [] and get("figure", "fine", "marks", default=[["", ""]])[-1][0] == "bud-reqfig",
+check("...your figure with a minus sign or three decimals is marked and nothing is sent",
+      sent("figure", "minus") == [] and sent("figure", "fine") == [] and last_mark("figure", "fine")[0] == "bud-reqfig",
       (sent("figure", "minus"), sent("figure", "fine")))
 check("...emptied, it goes back to the suggestion",
       sent("figure", "cleared") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": None})]
@@ -501,20 +520,23 @@ check("the Recurring form has Gross and Allowance / Insurances for money out, sa
       and "required" not in tag(mine, "py-gross") + tag(mine, "py-allow"), (tag(mine, "py-gross"), tag(mine, "py-allow")))
 c = next((c for c in changes if c["path"] == "/api/payees" and (c["body"] or {}).get("id") == p_pay), None)
 check("...saved as typed, an empty box saved as none",
-      c and (c["body"]["gross"], c["body"]["allowance"]) == (6400, None) and (c["payees"][p_pay]["gross"], c["payees"][p_pay]["allowance"]) == (6400, None),
+      c and (c["body"].get("gross"), c["body"].get("allowance", "not sent")) == (6400, None) and (c["payees"][p_pay]["gross"], c["payees"][p_pay]["allowance"]) == (6400, None),
       c and c["body"])
 check("...a minus sign or three decimals are marked and nothing is sent",
       sent("form", "bad") == [] and {m[0] for m in get("form", "bad", "marks", default=[])} >= {"py-gross", "py-allow"}
       and "Not saved" in get("form", "bad", "toast"), (sent("form", "bad"), get("form", "bad", "marks")))
 check("money in has neither box, and sends neither",
       fm.get("hiddenIn") == [True] * 3 and re.search(r'id="py-gross-f" hidden', fm.get("into", "")) and len(sent("form", "sentIn")) == 1
-      and not {"gross", "allowance"} & set(sent("form", "sentIn")[0][2]), (fm.get("hiddenIn"), sent("form", "sentIn")))
+      and not {"gross", "allowance"} & set((sent("form", "sentIn") or [(0, 0, {"gross": 0})])[0][2]), (fm.get("hiddenIn"), sent("form", "sentIn")))
 check("...and switching a new one between money in and money out hides and shows them",
       fm.get("hiddenNew") == [False] * 3 and fm.get("toIn") == [True] * 3 and fm.get("toOut") == [False] * 3
       and valued(fm.get("fresh", ""), "py-gross") == "", (fm.get("hiddenNew"), fm.get("toIn"), fm.get("toOut")))
 c = [c for c in changes if c["path"] == "/api/payees" and (c["body"] or {}).get("id") == p_new]
 unl = next((r for r in (c[-1]["view"]["unlined"] if c else []) if r["payment_id"] == loose), {})
-check("a gross and allowance saved there show on the budget", c and (unl.get("gross"), unl.get("allowance")) == (1250.5, 30), unl)
+check("a gross and allowance saved there show on the budget, on the payment with no line", c and (unl.get("gross"), unl.get("allowance")) == (1250.5, 30), unl)
+filled = c[-1]["lines"].get(blank, {}) if c else {}
+check("...and fill the budget line of that recurring payment that had neither, the page saying so",
+      (filled.get("gross"), filled.get("allowance")) == (1250.5, 30), filled)
 
 # ---------- Setup ----------
 dialog = get("setup", "dialog")

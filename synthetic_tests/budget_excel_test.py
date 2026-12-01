@@ -150,7 +150,9 @@ class Got:
     def __init__(self, eid, month=MAIN, as_at=AT):
         path = f"/api/export/budget.xlsx?entity_id={eid}&month={month}" + (f"&as_at={as_at}" if as_at else "")
         self.r = call("get", path)
-        assert self.r.status_code == 200, (path, self.r.status_code, self.r.data[:500])
+        if self.r.status_code != 200:
+            check(f"the budget's Excel downloads ({path})", False, (self.r.status_code, self.r.data[:300]))
+            raise SystemExit(1)
         self.data = self.r.data
         self.wb = load_workbook(io.BytesIO(self.data))
         self.ws = self.wb.worksheets[0]
@@ -277,7 +279,7 @@ add_line(TFN, "Dollar typed - sample", 12, "USD")
 add_line(TFN, "Singapore typed - sample", 7.5, "SGD")
 pay(TFN, "Travel claim - sample", "claim", None, "2031-11-08", "2031-11-07")
 pay(TFN, "Site claim - sample", "claim", 220.10, "2031-11-18")
-water = pay(TFN, "Water - sample", "utility", 110, "2031-12-05", payee=P_WATER)
+water = pay(TFN, "Water - sample", "utility", 110, "2031-12-20", payee=P_WATER)
 write("the water bill's amount is an estimate", ("UPDATE payments SET amount_is_estimate = 1 WHERE id = ?", (water,)))
 fitting = pay(TFN, "Fitting works - sample", "other", 1000, "2031-11-09")
 covered = pay(TFN, "Covered transfer - sample", "transfer", 300, "2031-11-16")
@@ -405,7 +407,7 @@ TOP = [("Director fee - sample", "Director fee - sample", 12000, 350.5, 10000, "
        ("Site claim - sample", "Site claim - sample", None, None, 220.10, "2031-11-18"),
        ("Typed at the top - sample", "Typed at the top - sample", 111, 22, 100, None)]
 BOTTOM = [("Fund contribution - sample", "Fund contribution - sample", None, None, 1200.30, "2031-12-15"),
-          ("Water - sample (EST)", "Water - sample", 130, 5, 110, "2031-12-05"),
+          ("Water - sample (EST)", "Water - sample", 130, 5, 110, "2031-12-20"),
           ("Rent - sample - (Paid) RM 1,500.00", "Rent - sample", None, None, 0, "2031-11-06"),
           ("Covered transfer - sample - (Paid) RM 300.00", "Covered transfer - sample", None, None, 0, "2031-11-16"),
           ("Cleared amount - sample", "Cleared amount - sample", None, None, "No amount set", "2031-11-12"),
@@ -427,37 +429,46 @@ def part(got, first, expected, colour, label):
     check(f"the {label} part's rows, in the sheet's order, each with what was paid or its estimate mark",
           texts == [e[0] for e in expected], texts)
     nets = [got.v(f"F{first + i}") for i in range(len(expected))]
-    check(f"...Net: what is left to pay, 0 once done, No amount set in words", nets == [e[4] for e in expected], nets)
+    check(f"...Net: what is left to pay, 0 once done, No amount set in words ({label} part)", nets == [e[4] for e in expected], nets)
     gross = [(sheet_[f"D{first + i}"].value, sheet_[f"E{first + i}"].value) for i in range(len(expected))]
-    check(f"...gross and allowance/insurances, blank when none", gross == [(e[2], e[3]) for e in expected], gross)
+    check(f"...gross and allowance/insurances, blank when none ({label} part)", gross == [(e[2], e[3]) for e in expected], gross)
     days = [day_of(sheet_[f"H{first + i}"].value) for i in range(len(expected))]
-    check(f"...the date to be paid on, or paid once done, as real dates; none for a typed line",
+    check(f"...the date to be paid on, or paid once done, as real dates; none for a typed line ({label} part)",
           days == [D(e[5]) if e[5] else None for e in expected], days)
     nums = [got.v(f"B{first + i}") for i in range(len(expected))]
     forms = [got.f(f"B{first + i}") for i in range(len(expected))]
-    check(f"...numbered from 1, then each one more than the row above",
+    check(f"...numbered from 1, then each one more than the row above ({label} part)",
           nums == list(range(1, len(expected) + 1)) and forms == [None] + [f"=B{first + i}+1" for i in range(len(expected) - 1)], (nums, forms))
     last = first + len(expected) - 1
     styles = [(r, col) for r in range(first, last + 1) for col in "BCDEFGH"
               if not (align(made[f"{col}{r}"])[0] == {"B": "center", "C": "left", "H": "center"}.get(col, align(made[f"{col}{r}"])[0])
                       and (made[f"{col}{r}"].font.sz == 11) and bool(made[f"{col}{r}"].font.b) == (col in "DE"))]
-    check(f"...B and H centred, C left and wrapped, gross and allowance bold", not styles
+    check(f"...B and H centred, C left and wrapped, gross and allowance bold ({label} part)", not styles
           and all(align(made[f"C{r}"]) == ("left", True) for r in range(first, last + 1)), styles[:6])
     formats = [(r, col, made[f"{col}{r}"].number_format) for r in range(first, last + 1) for col, want in
                (("D", AMOUNT), ("E", AMOUNT), ("F", AMOUNT), ("H", "dd/mm/yy")) if made[f"{col}{r}"].number_format != want]
-    check(f"...in the amount format, the dates day first", not formats, formats[:6])
+    check(f"...in the amount format, the dates day first ({label} part)", not formats, formats[:6])
     bad = colours(made, first, last, colour) + [x for r in range(first, last + 1) for x in boxed(made, r, r, "thin", "thin")]
-    check(f"...coloured, with thin borders and a medium edge at the left and right", not bad, bad[:6])
+    check(f"...coloured, with thin borders and a medium edge at the left and right ({label} part)", not bad, bad[:6])
     page_nets = [by_name[e[1]]["net"] for e in expected]
-    check(f"...each Net the Budget page's own for that row",
+    check(f"...each Net the Budget page's own for that row ({label} part)",
           [None if n == "No amount set" else n for n in nets] == page_nets
           and [by_name[e[1]]["section"] for e in expected] == [("top" if colour == TOPC else "bottom")] * len(expected), (nets, page_nets))
 
 
 part(g, 15, TOP, TOPC, "top")
 part(g, 26, BOTTOM, BOTC, "bottom")
-check("every ringgit row of the Budget page is in the sheet, once", sorted(e[1] for e in TOP + BOTTOM)
-      == sorted(r["description"] for r in rows if r["currency"] == "MYR"), sorted(r["description"] for r in rows if r["currency"] == "MYR"))
+in_sheet = [str(ws[f"C{r}"].value) for r in list(range(15, 21)) + list(range(26, 36))]
+
+
+def sheet_rows_for(description):
+    plain = description.replace("\u0007", "").replace("\u000c", "")  # as the sheet holds it
+    return [n for n in in_sheet if n == plain or n.startswith((plain + " - (Paid)", plain + " (EST)"))]
+
+
+ringgit = [r["description"] for r in rows if r["currency"] == "MYR"]
+check("every ringgit row of the Budget page is in the sheet, once, and the sheet's parts hold no other",
+      all(len(sheet_rows_for(d)) == 1 for d in ringgit) and len(in_sheet) == len(ringgit), [d for d in ringgit if len(sheet_rows_for(d)) != 1])
 check("G holds the bottom part's sub total on its last row only",
       g.f("G35") == "=SUM(F26:F35)" and ws["G35"].number_format == AMOUNT
       and all(ws[f"G{r}"].value is None for r in list(range(15, 21)) + list(range(26, 35))), [ws[f"G{r}"].value for r in range(26, 36)])
@@ -465,24 +476,24 @@ for total, first, last in ((21, 15, 20), (36, 26, 35)):
     got = [g.text(f"{col}{total}") for col in "BCDEFGH"]
     check(f"the total row {total}: TOTAL, with gross, allowance and Net added up over the part's own rows",
           got == [None, "TOTAL", f"=SUM(D{first}:D{last})", f"=SUM(E{first}:E{last})", f"=SUM(F{first}:F{last})", None, None], got)
-    check("...gold, bold, centred word, medium top and bottom",
+    check(f"...gold, bold, centred word, medium top and bottom (row {total})",
           not colours(built, total, total, GOLD) and not boxed(built, total, total)
           and all(built[f"{col}{total}"].font.b for col in "CDEF") and align(built[f"C{total}"])[0] == "center"
           and [built[f"{col}{total}"].number_format for col in "DEF"] == [AMOUNT] * 3, boxed(built, total, total)[:3])
 for block, label, note in ((22, "Balance in Kestrel Sample Bank as at 30/11/31", "Balance as at 30/11/31"),
-                           (37, "Balance in Kestrel Sample Bank as at 15/12/31", "Balance as at 15/12/31")):
+                           (37, "Balance in Kestrel Sample Bank as at 20/12/31", "Balance as at 20/12/31")):
     want = {f"{col}{block}:{col}{block + 1}" for col in "BCDEFGH"}
     check(f"the balance block at row {block}: each column merged over two rows, its words in C",
           want <= g.merges() and g.text(f"C{block}") == label and font(built[f"C{block}"]) == ("Calibri", 11, True, None)
           and align(built[f"C{block}"]) == ("center", True), (g.text(f"C{block}"), sorted(want - g.merges())))
-    check("...gold with a medium top and bottom, the balance bold 14 in the amount format",
+    check(f"...gold with a medium top and bottom, the balance bold 14 in the amount format (row {block})",
           not colours(built, block, block, GOLD) and fill(built[f"F{block}"]) == GOLD and not boxed(built, block, block + 1)
           and font(built[f"F{block}"]) == ("Calibri", 14, True, None) and ws[f"F{block}"].number_format == AMOUNT,
           (font(built[f"F{block}"]), boxed(built, block, block + 1)[:3]))
     check(f"...its note beside it in red bold 14: {note}",
           g.text(f"I{block}") == note and font(built[f"I{block}"]) == ("Calibri", 14, True, RED), (g.text(f"I{block}"), font(built[f"I{block}"])))
 check("the second balance date is the latest a bottom row is to be paid or was paid on, not a done row's later due date",
-      g.text("C37").endswith("15/12/31") and g.text("I11") == "Balance as of 15/12/31" and font(built["I11"]) == ("Calibri", 11, True, RED),
+      str(g.text("C37")).endswith("20/12/31") and g.text("I11") == "Balance as of 20/12/31" and font(built["I11"]) == ("Calibri", 11, True, RED),
       (g.text("C37"), g.text("I11"), font(built["I11"])))
 check("a blank row between the parts", all(ws.cell(row=24, column=n).value is None and ws.cell(row=39, column=n).value is None
                                           for n in range(1, 10)))
@@ -637,7 +648,7 @@ check("...a balance typed in works them out", near(t.v("F7", {"F5": 7000}), 7000
 # text that could harm the file, in the company, the bank and a description
 write("hostile names", ("UPDATE entities SET name = ? WHERE id = ?", ("=Fern\u0001 & <Co> Sdn Bhd", TFN)),
       ("UPDATE accounts SET bank = ? WHERE id = ?", ("=Kestrel\u001f Bank", ACCT[("TFN", "MYR")])),
-      ("UPDATE budget_lines SET description = ? WHERE id = ?", ("#REF!￾\u0000 typed", t_hostile)))
+      ("UPDATE budget_lines SET description = ? WHERE id = ?", ("#REF!\ufffe\u0000 typed", t_hostile)))
 try:
     t = Got(TFN)
     got = (t.text("B2"), t.ws["B2"].data_type, t.text("B5"), t.text("C22"), t.ws["C33"].value, t.ws["C33"].data_type)
