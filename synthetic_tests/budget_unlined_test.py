@@ -236,8 +236,11 @@ def funds(eid, month=M):
 
 f = funds(VWA)
 check("the Overview's funds card agrees with the Budget", (f["still_to_pay"], f["funds"], f["balance"]) == (expect, v["funds_to_request"], 1000), f)
+only_here = add_line(VWA, "Only on the budget - test", 7)  # so the budget's totals differ from the payments' own
 legacy = next(e for e in j("get", f"/api/overview?month={M}&as_at_{VWA}={AT}")["entities"] if e["entity"]["id"] == VWA)
-check("...and so do the Overview's per-company totals", legacy["budget"] == v["totals"], legacy["budget"])
+check("...and so do the Overview's per-company totals, the stored budget's own line counted",
+      legacy["budget"] == view(VWA)["totals"] == {"MYR": round(expect + 7, 2), "USD": 40}, legacy["budget"])
+j("delete", f"/api/budget/lines/{only_here}")
 
 
 def next_up(eid, on=AT):
