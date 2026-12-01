@@ -13,6 +13,9 @@ then runs the updates after it, and checks:
     month's budget and later ones only, never over a figure, never a filed month, and never again after a person cleared
     them unless they change;
   - they never change a total, a balance, the funds to request or a status;
+  - each budget keeps a buffer percentage (0 to 100) and a typed fund requisition (never rounded or changed), and the
+    server works out the suggested requisition: still to pay in ringgit less the balance plus the buffer's share of what
+    is still to pay, at least 0, to the cent (half a cent up, as Excel rounds), none without a balance for that date;
   - the audit trail keeps every new column, with plain labels and the sections in words;
   - the setup file carries them (and a file without them leaves them empty and the payment types' parts as they are), and
     the recurring payments' Excel has the two columns.
@@ -351,6 +354,56 @@ write("huge gross and allowance on every line and recurring payment",
       ("UPDATE payees SET gross = 777777, allowance = 666666 WHERE entity_id = ?", (QXS,)))
 check("gross and allowance change no total, balance, funds figure or status",
       figures_of(view(M)) == figures_of(plain) and view(M)["funds_to_request"] == plain["funds_to_request"] > 0)
+
+# ---------- the fund requisition and its buffer ----------
+header = lambda **f: call("post", "/api/budget/header", json={"entity_id": QXT, "month": M, **f})
+req = lambda as_at=None: j("get", f"/api/budget?entity={QXT}&month={M}" + (f"&as_at={as_at}" if as_at else "")).get("requisition") or {}
+write("QXT's budget made two round lines", ("DELETE FROM budget_lines WHERE entity_id = ? AND month = ?", (QXT, M)),
+      ("DELETE FROM payments WHERE entity_id = ? AND month = ?", (QXT, M)))
+for desc, amount in (("Round line one", 1000), ("Round line two", 0.1)):
+    j("post", "/api/budget/lines", json={"entity_id": QXT, "month": M, "description": desc, "amount": amount})
+check("with no balance there is no suggestion, and no figure to use", req() == {"buffer_pct": None, "typed": None, "suggested": None, "used": None}, req())
+header(balance=400, as_at=f"{M}-03")
+check("an empty buffer counts as 0%: still to pay less the balance", req() == {"buffer_pct": None, "typed": None, "suggested": 600.1, "used": 600.1}, req())
+r = header(buffer_pct=5)
+check("the buffer is the percentage of what is still to pay, added on top: 1,000.10 - 400 + 5% of 1,000.10, half a cent up",
+      r.status_code == 200 and req() == {"buffer_pct": 5.0, "typed": None, "suggested": 650.11, "used": 650.11}, req())
+check("...while the funds to request stay the exact shortfall", j("get", f"/api/budget?entity={QXT}&month={M}")["funds_to_request"] == 600.1)
+header(balance=5000)
+check("a suggestion is never below 0", req().get("suggested") == 0.0, req())
+header(balance=400)
+r = header(requisition=700)
+check("a typed figure is the one used, the suggestion kept beside it", r.status_code == 200 and req() == {"buffer_pct": 5.0, "typed": 700.0, "suggested": 650.11, "used": 700.0}, req())
+header(requisition="612.34")
+check("...kept exactly as typed", req().get("typed") == 612.34 and q("SELECT requisition FROM budgets WHERE entity_id = ? AND month = ?", (QXT, M))[0]["requisition"] == 612.34)
+for bad in (612.345, -1, "a lot", True, float("1e13")):
+    r = header(requisition=bad)
+    if not (r.status_code == 400 and r.get_json()["error"].startswith("Fund requisition:") and req().get("typed") == 612.34):
+        break
+check("a typed figure the app would have to change (more than 2 decimals, below 0, not a number) is refused, nothing changed",
+      r.status_code == 400 and r.get_json()["error"].startswith("Fund requisition:") and req().get("typed") == 612.34, (bad, r.status_code, r.data[:200]))
+for bad in (-0.5, 100.01, 2.125, "five", False):
+    r = header(buffer_pct=bad)
+    if not (r.status_code == 400 and r.get_json()["error"].startswith("Buffer:") and req().get("buffer_pct") == 5.0):
+        break
+check("a buffer outside 0 to 100, or with more than 2 decimals, is refused with a plain message",
+      r.status_code == 400 and r.get_json()["error"].startswith("Buffer:") and req().get("buffer_pct") == 5.0, (bad, r.status_code, r.data[:200]))
+check("...100 and 2.5 are taken", header(buffer_pct=100).status_code == 200 and header(buffer_pct=2.5).status_code == 200)
+other = req(f"{M}-04")
+check("as at another date than the balance's: no suggestion, the typed figure still shown and used",
+      other == {"buffer_pct": 2.5, "typed": 612.34, "suggested": None, "used": 612.34}, other)
+header(balance="")
+check("with the balance cleared: no suggestion (never from a blank as 0), the typed figure still used",
+      req() == {"buffer_pct": 2.5, "typed": 612.34, "suggested": None, "used": 612.34}, req())
+header(requisition="", buffer_pct="")
+check("both can be emptied", req() == {"buffer_pct": None, "typed": None, "suggested": None, "used": None}, req())
+header(balance=400, buffer_pct=3, requisition=0)
+check("a typed 0 is a figure of its own, not empty", req().get("used") == 0.0 and req().get("suggested") == 630.1, req())
+check("a month with no stored budget has no suggestion and nothing typed",
+      view(LATER, QXT).get("requisition") == {"buffer_pct": None, "typed": None, "suggested": None, "used": None}, view(LATER, QXT).get("requisition"))
+bh = j("get", f"/api/audit/record/budgets/{QXT}|{M}")
+labels = {f["label"] for ch in bh["changes"] for f in ch["fields"] if f["name"] in ("buffer_pct", "requisition")}
+check("the budget's history names the buffer and the fund requisition", labels == {"Fund requisition buffer %", "Fund requisition"}, labels)
 
 # ---------- the audit trail ----------
 patch(line_of(NEXT, P_CON)["id"], gross=15, allowance=2, section="top")

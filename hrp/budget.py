@@ -5,6 +5,7 @@ import calendar
 import math
 import re
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 from . import db, rules
 
@@ -94,6 +95,26 @@ def funds_to_request(totals, balance):
     if balance is None:
         return None
     return max(0.0, round((totals.get("MYR") or 0) - balance, 2))
+
+
+def suggested_requisition(totals, balance, buffer_pct):
+    """The fund requisition the budget suggests: what is still to pay in ringgit less the bank balance, plus the buffer
+    percentage of what is still to pay (empty: 0%), at least 0, to the cent (half a cent away from 0, as Excel's ROUND
+    does, so the sheet's formula gives the same figure). None while no balance counts (funds_to_request)."""
+    if balance is None:
+        return None
+    to_pay = Decimal(str(totals.get("MYR") or 0))
+    raw = to_pay - Decimal(str(balance)) + to_pay * Decimal(str(buffer_pct or 0)) / 100
+    return max(0.0, float((raw * 100).to_integral_value(rounding=ROUND_HALF_UP) / 100))
+
+
+def fund_requisition(hdr, totals, as_at):
+    """The budget's fund requisition as at a date: the buffer percentage kept with it, the figure a person typed (never
+    rounded or changed), the suggestion (None without a balance for that date) and the figure used: the typed one when
+    there is one, else the suggestion."""
+    pct, typed = _column(hdr, "buffer_pct"), _column(hdr, "requisition")
+    suggested = suggested_requisition(totals, balance_for(hdr, as_at), pct)
+    return {"buffer_pct": pct, "typed": typed, "suggested": suggested, "used": typed if typed is not None else suggested}
 
 
 def bank_account(con, eid):
@@ -468,9 +489,31 @@ def update_header(con, eid, month, fields):
         sets["balance"] = None if fields["balance"] in (None, "") else _balance(fields["balance"])
     if "as_at" in fields:
         sets["as_at"] = fields["as_at"] or None
+    if ready(con):
+        if "buffer_pct" in fields:
+            sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
+                                                "Buffer: enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty.")
+        if "requisition" in fields:
+            sets["requisition"] = _kept_as_typed(fields["requisition"], 1e12,
+                                                 "Fund requisition: enter an amount of 0 or more, with at most 2 decimals, "
+                                                 "or leave it empty to use the suggestion.")
     if sets:
         con.execute(f"UPDATE budgets SET {', '.join(k + ' = ?' for k in sets)} WHERE entity_id = ? AND month = ?",
                     (*sets.values(), eid, month))
+
+
+def _kept_as_typed(v, most, refusal):
+    """A figure the app keeps exactly as typed: None for empty; else 0 to most with at most 2 decimals. One it would have
+    to round or change is refused instead."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = math.nan if isinstance(v, bool) else float(v)
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not math.isfinite(n) or not 0 <= n <= most or round(n, 2) != n:
+        raise ValueError(refusal)
+    return n + 0.0  # -0 is 0
 
 
 def _balance(v):

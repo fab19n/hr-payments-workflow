@@ -369,9 +369,11 @@ def budget():
         # Funds to request only when the balance is for this date: a balance kept for another date is never set against
         # what is still to pay now (None, and the page says which date the balance is for).
         return jsonify({**out, "saved_as_at": hdr["as_at"], **v,
-                        "funds_to_request": stored.funds_to_request(v["totals"], stored.balance_for(hdr, as_at))})
+                        "funds_to_request": stored.funds_to_request(v["totals"], stored.balance_for(hdr, as_at)),
+                        "requisition": stored.fund_requisition(hdr, v["totals"], as_at)})
     to_pay, paid, totals = _budget(c, eid, month, as_at)
     return jsonify({**out, "saved_as_at": None, "to_pay": to_pay, "paid": paid, "totals": totals, "funds_to_request": None,
+                    "requisition": stored.fund_requisition(None, totals, as_at),
                     "previous": bool(stored.header(c, eid, db.shift_month(month, -1)))})
 
 
