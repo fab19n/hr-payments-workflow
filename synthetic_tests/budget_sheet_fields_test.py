@@ -175,9 +175,9 @@ check("...and money in has no part of the budget", parts["receipt"] is None and 
 kinds = j("get", "/api/setup/types")["kinds"]["payment_types"]
 field = next((f for f in kinds["fields"] if f["key"] == "budget_section"), None)
 check("Setup's payment type form offers the part of the budget in plain words",
-      field and field["options"] == [["top", "Salary and claim payments"], ["bottom", "Statutory and utility payments"]]
-      and "budget" in field["hint"], field)
-check("...in a group of its own on the form", any("budget_section" in keys for _, keys in kinds["field_groups"]), kinds["field_groups"])
+      field and field.get("options") == [["top", "Salary and claim payments"], ["bottom", "Statutory and utility payments"]]
+      and "budget" in field.get("hint", ""), field)
+check("...in a group of its own on the form", ["Budget", ["budget_section"]] in [list(g) for g in kinds["field_groups"]], kinds["field_groups"])
 types_now = lambda: {x["key"]: x for x in j("get", "/api/setup/payment_types")["rows"]}
 j("post", "/api/setup/payment_types", json={"fields": {"key": "site_cost", "label": "Site cost (test)", "direction": "out"}})
 check("a type the company adds goes at the bottom until changed", types_now()["site_cost"].get("budget_section") == "bottom", types_now()["site_cost"])
@@ -348,12 +348,20 @@ def figures_of(d):
 
 
 j("post", "/api/budget/header", json={"entity_id": QXS, "month": M, "balance": 1000, "as_at": f"{M}-02"})
+# every kind of row: lines on a payment, a typed line, and a payment of a recurring payment with no line
+j("post", "/api/budget/lines", json={"entity_id": QXS, "month": M, "description": "Typed for the figures - test", "amount": 11})
+j("delete", f"/api/budget/lines/{line_of(M, P_UTL)['id']}")
 plain = view(M)
 write("huge gross and allowance on every line and recurring payment",
       ("UPDATE budget_lines SET gross = 999999, allowance = 888888 WHERE entity_id = ?", (QXS,)),
       ("UPDATE payees SET gross = 777777, allowance = 666666 WHERE entity_id = ?", (QXS,)))
-check("gross and allowance change no total, balance, funds figure or status",
-      figures_of(view(M)) == figures_of(plain) and view(M)["funds_to_request"] == plain["funds_to_request"] > 0)
+loud = view(M)
+rows_now = loud["lines"] + loud.get("unlined", [])
+check("gross and allowance change no total, balance, funds figure or status, on lines, typed lines and payments with no line",
+      any(x.get("payment_id") is None for x in loud["lines"]) and any(x.get("payee_id") == P_UTL for x in loud.get("unlined", []))
+      and all(x.get("gross") in (999999, 777777) for x in rows_now)
+      and figures_of(loud) == figures_of(plain) and loud["funds_to_request"] == plain["funds_to_request"] > 0,
+      [(x["description"], x.get("gross"), x.get("net")) for x in rows_now])
 
 # ---------- the fund requisition and its buffer ----------
 header = lambda **f: call("post", "/api/budget/header", json={"entity_id": QXT, "month": M, **f})
@@ -399,6 +407,12 @@ header(requisition="", buffer_pct="")
 check("both can be emptied", req() == {"buffer_pct": None, "typed": None, "suggested": None, "used": None}, req())
 header(balance=400, buffer_pct=3, requisition=0)
 check("a typed 0 is a figure of its own, not empty", req().get("used") == 0.0 and req().get("suggested") == 630.1, req())
+# 5% of 53.50 is 2.675, which the computer keeps as a hair under it: Excel's ROUND gives 2.68, plain rounding 2.67
+header(balance=53.5, buffer_pct=5, requisition="")
+write("QXT's two lines made to add up to 53.50", ("UPDATE budget_lines SET amount = 53 WHERE description = 'Round line one'", ()),
+      ("UPDATE budget_lines SET amount = 0.5 WHERE description = 'Round line two'", ()))
+check("half a cent goes up, as Excel rounds, also where plain rounding of the computer's own figure would go down", req().get("suggested") == 2.68, req())
+header(balance=400, buffer_pct=3, requisition=0)
 check("a month with no stored budget has no suggestion and nothing typed",
       view(LATER, QXT).get("requisition") == {"buffer_pct": None, "typed": None, "suggested": None, "used": None}, view(LATER, QXT).get("requisition"))
 bh = j("get", f"/api/audit/record/budgets/{QXT}|{M}")

@@ -205,12 +205,14 @@ check("each row sits in its payment type's part of the budget",
 # a payment on a line of next month's budget, moved to this month: counted once, through that line
 j("post", "/api/months/open", json={"entity_id": VWA, "month": NEXT})
 j("post", "/api/budget/setup", json={"entity_id": VWA, "month": NEXT})
-for ln in view(VWA, month=NEXT)["lines"]:
-    if ln["payment_id"] == moved:
-        write("the payment moved to this month, still on next month's line", ("UPDATE payments SET month = ? WHERE id = ?", (M, moved)))
+moved_to_line = add_line(VWA, payment_id=moved, month=NEXT)
+write("the payment moved to this month, still on next month's line", ("UPDATE payments SET month = ? WHERE id = ?", (M, moved)))
+held = view(VWA)
 check("a payment on a line of another month's budget isn't counted again as one with no line",
-      "Moved bill - test" not in by_desc(view(VWA)["unlined"]), sorted(by_desc(view(VWA)["unlined"])))
+      q("SELECT month FROM budget_lines WHERE payment_id = ?", (moved,)) == [{"month": NEXT}]
+      and "Moved bill - test" not in by_desc(held["unlined"]) and held["totals"] == v["totals"], (sorted(by_desc(held["unlined"])), held["totals"]))
 write("put back", ("UPDATE payments SET month = ? WHERE id = ?", (NEXT, moved)))
+j("delete", f"/api/budget/lines/{moved_to_line}")
 
 check("with no balance, the funds to request are not worked out", v["funds_to_request"] is None)
 j("post", "/api/budget/header", json={"entity_id": VWA, "month": M, "balance": 1000, "as_at": AT})
@@ -249,7 +251,10 @@ mine = {d: round(sum(x["net"] or 0 for x in view(VWA, day(11))["lines"] + view(V
                      if x["due_date"] == d and x["currency"] == "MYR"), 2) for d in dated}
 check("Next up's amounts for a date are what the Budget has left on that date, payments with no line too",
       day(12) in dated and all(dated[d]["amount"] == mine[d] for d in dated), ({d: r["amount"] for d, r in dated.items()}, mine))
-check("...and none of its rows shows the salary", "5,000" not in json.dumps(rows_nu) and not any(r["amount"] == 5000 for r in rows_nu))
+pay_day = next_up(VWA, day(20))  # the salary, due on the 25th, is in the list's window from here
+check("...and none of its rows shows the salary or names its person, the salary being in the list",
+      any("salar" in r["text"].lower() for r in pay_day)
+      and not any(x in json.dumps(rows_nu + pay_day) for x in ("5,000", "5000", "Ilse")), [r["text"] for r in pay_day])
 
 # ---------- the approval sheet's rows, in its order ----------
 j("post", "/api/setup/payment_types", json={"fields": {"key": "zz_added", "label": "Added kind (test)", "direction": "out"}})
@@ -343,9 +348,13 @@ check("Link to line counts the pair once, through the line", after["totals"]["MY
 n = logs()
 patch(same_words, payment_id=power, if_unlinked=True)
 check("...pressed again it writes nothing", logs() == n)
-e = j("patch", f"/api/budget/lines/{same_words}", 400, json={"payment_id": guess, "if_unlinked": True})["error"]
+r = call("patch", f"/api/budget/lines/{same_words}", json={"payment_id": guess, "if_unlinked": True})
+e = (r.get_json(silent=True) or {}).get("error", "")
 check("...and on a line linked meanwhile it is refused, the line left as it was",
-      "another payment" in e and q("SELECT payment_id FROM budget_lines WHERE id = ?", (same_words,))[0]["payment_id"] == power, e)
+      r.status_code == 400 and "another payment" in e
+      and q("SELECT payment_id FROM budget_lines WHERE id = ?", (same_words,))[0]["payment_id"] == power, (r.status_code, e))
+if r.status_code == 200:  # only without the guard: put back, so the checks after it still say something
+    patch(same_words, payment_id=power)
 t0 = view(VWA)["totals"]
 add_line(VWA, payment_id=guess)
 v = view(VWA)
