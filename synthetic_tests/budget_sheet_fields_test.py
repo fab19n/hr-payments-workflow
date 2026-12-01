@@ -247,6 +247,11 @@ def figs(row):
     return (row.get("gross"), row.get("allowance"))
 
 
+def budget_sheet(eid, m=None):
+    with db.connect() as con:
+        return budget.sheet(con, eid, m or M)
+
+
 # a recurring payment's figures saved before the month before's lines have any: only the current month on is filled
 save_payee(P_SAL, gross=4600, allowance=310)
 check("saving gross and allowance on a recurring payment leaves an earlier month's budget alone",
@@ -353,12 +358,63 @@ between = figs(one(rl))
 patch(rl, payment_id=pay_a)
 check("...the same by way of Not linked, the line keeping its figures while it is on no payment",
       between == (9900, 700) and figs(one(rl)) == (3600, 100), (between, one(rl)))
-for what, target in (("a payment of a recurring payment that has none", pay_none), ("a one-off payment", pay_off)):
-    wrongly_linked()
-    patch(rl, payment_id=target)
-    check(f"...linked on to {what}, the other's figures are taken off it", figs(one(rl)) == (None, None), one(rl))
+wrongly_linked()
+patch(rl, payment_id=pay_none)
+check("...linked on to a payment of a recurring payment that has none, the other's figures are taken off it",
+      figs(one(rl)) == (None, None), one(rl))
 patch(rl, payment_id=pay_a)
 check("...and the right one linked after that is taken", figs(one(rl)) == (3600, 100), one(rl))
+# a payment added by hand is of no recurring payment: it says of no one that the line's figures are another's
+pay_off2 = loose_payment("One off again - test", None)
+wrongly_linked()
+patch(rl, payment_id=pay_off)
+on_one = (figs(one(rl)), one(rl)["payee_id"])
+patch(rl, payment_id=pay_off2)
+on_two = (figs(one(rl)), one(rl)["payee_id"])
+patch(rl, payment_id=None)
+patch(rl, payment_id=pay_a)
+check("...linked on to payments added by hand the figures stay, the line still counting as their recurring payment's",
+      on_one == ((9900, 700), R_B) and on_two == ((9900, 700), R_B), (on_one, on_two))
+check("...so the right one linked after that still takes its own", figs(one(rl)) == (3600, 100) and one(rl)["payee_id"] == R_A, one(rl))
+# the reported path: the month's payment deleted and added again by hand, then Link to line or the Payment box
+R_H = payee(QXT, "Pay Verrin - test", "salary", 4100, gross=5000, allowance=120)["id"]
+for how, extra in (("Link to line", {"if_unlinked": True}), ("the Payment box", {})):
+    was = loose_payment(f"Verrin pay by {how} - test", R_H)
+    vl = j("post", "/api/budget/lines", json={"entity_id": QXT, "month": M, "payment_id": was})["result"]
+    carried = figs(one(vl))
+    j("delete", f"/api/payments/{was}")
+    again = loose_payment(f"Verrin pay by {how} - test", None)
+    patch(vl, payment_id=again, **extra)
+    patch(vl, payment_id=again, **extra)  # asked again, as from a page that is behind
+    check(f"a payment deleted, added again by hand and linked with {how}: the line keeps its gross and allowance",
+          carried == (5000, 120) and one(vl)["payment_id"] == again and figs(one(vl)) == (5000, 120) and one(vl)["payee_id"] == R_H,
+          (carried, one(vl)))
+    sheet_row = next((r for r in budget_sheet(QXT)["sections"]["top"] if r["line_id"] == vl), {})
+    check(f"...and the approval sheet's row has them ({how})", (sheet_row.get("gross"), sheet_row.get("allowance")) == (5000, 120), sheet_row)
+    j("delete", f"/api/budget/lines/{vl}")
+    j("delete", f"/api/payments/{again}")
+wrongly_linked()
+patch(rl, payment_id=pay_off)
+write("Brannoc's recurring payment given other figures since", ("UPDATE payees SET gross = 9950 WHERE id = ?", (R_B,)))
+patch(rl, payment_id=pay_off)
+check("...the payment added by hand it is on, sent again, forgets nothing, also with the recurring payment's figures changed since",
+      figs(one(rl)) == (9900, 700) and one(rl)["payee_id"] == R_B, one(rl))
+write("Brannoc's figures put back", ("UPDATE payees SET gross = 9900 WHERE id = ?", (R_B,)))
+# a line on a payment added by hand, its figures then cleared: saving the recurring payment's doesn't fill it again
+wrongly_linked()
+patch(rl, payment_id=pay_off)
+patch(rl, gross=None, allowance=None)
+save_payee(R_B, gross=9901)
+check("...once cleared there, a save on that recurring payment doesn't fill a line on a payment added by hand",
+      figs(one(rl)) == (None, None), one(rl))
+write("Brannoc's figures put back", ("UPDATE payees SET gross = 9900 WHERE id = ?", (R_B,)))
+# a line never of any recurring payment keeps what a person typed on it, and stays of none
+wrongly_linked()
+patch(rl, payment_id=None)
+write("the line as one typed by hand", ("UPDATE budget_lines SET gross = 61, allowance = 6, payee_id = NULL WHERE id = ?", (rl,)))
+patch(rl, payment_id=pay_off)
+check("...and a typed line's own figures stay on a payment added by hand, the line of no recurring payment",
+      figs(one(rl)) == (61, 6) and one(rl)["payee_id"] is None, one(rl))
 wrongly_linked()
 patch(rl, allowance=800)
 patch(rl, payment_id=pay_a)
@@ -376,12 +432,24 @@ R_GONE = payee(QXT, "Pay Evander - test", "salary", 1000, gross=8800, allowance=
 write("the line carries a recurring payment's figures, and a payment added since matches it by its words, of one with none",
       ("UPDATE budget_lines SET gross = 8800, allowance = 600, payee_id = ?, description = 'Matched by words - test' WHERE id = ?", (R_GONE, rl)))
 pay_words = loose_payment("Matched by words - test", R_NONE)
-with db.connect() as con:
-    con.arm("user", "test: link what was added since")
-    budget.link_new(con, QXT, M)
-    con.commit()
-    con.disarm()
+def link_new(m):
+    with db.connect() as con:
+        con.arm("user", "test: link what was added since")
+        budget.link_new(con, QXT, m)
+        con.commit()
+        con.disarm()
+
+
+link_new(M)
 check("...a link the app makes by itself takes them off too", one(rl)["payment_id"] == pay_words and figs(one(rl)) == (None, None), one(rl))
+patch(rl, payment_id=None)
+write("the line carries that recurring payment's figures again, and a payment added by hand matches it by its words",
+      ("UPDATE budget_lines SET gross = 8800, allowance = 600, payee_id = ?, description = 'Matched by hand words - test' WHERE id = ?",
+       (R_GONE, rl)))
+pay_hand = loose_payment("Matched by hand words - test", None)
+link_new(M)
+check("...while one it makes to a payment added by hand leaves them on the line",
+      one(rl)["payment_id"] == pay_hand and figs(one(rl)) == (8800, 600) and one(rl)["payee_id"] == R_GONE, one(rl))
 # next month's copy: a line matched by its words to a payment of another recurring payment
 QXU_M, QXU_NEXT = db.shift_month(M, 3), db.shift_month(M, 4)
 write("a month's budget with a line of Brannoc's figures as carried, and one with figures a person typed",
@@ -398,6 +466,24 @@ check("next month's copy doesn't hand another recurring payment's carried figure
       copied.get("Site role - test", {}).get("payee_id") == R_NONE and figs(copied["Site role - test"]) == (None, None), copied.get("Site role - test"))
 check("...while figures a person typed are still copied from the line before", figs(copied.get("Desk role - test", {})) == (1234, 5),
       copied.get("Desk role - test"))
+# ...and matched by its words to a payment added by hand: the line's own recurring payment's, else the line before's
+HAND_M, HAND_NEXT = db.shift_month(M, 5), db.shift_month(M, 6)
+R_BARE = payee(QXT, "Pay Oswin - test", "salary", 900)["id"]
+write("a month's budget: a line of a recurring payment with figures (given others since) and one of a recurring payment with none",
+      ("INSERT INTO budgets (entity_id, month, set_up_at) VALUES (?, ?, ?)", (QXT, HAND_M, db.now())),
+      ("INSERT INTO budget_lines (entity_id, month, description, amount, currency, payee_id, category, sort, gross, allowance) "
+       "VALUES (?, ?, 'Yard role - test', 100, 'MYR', ?, 'salary', 0, 4900, 110)", (QXT, HAND_M, R_H)),
+      ("INSERT INTO budget_lines (entity_id, month, description, amount, currency, payee_id, category, sort, gross, allowance) "
+       "VALUES (?, ?, 'Gate role - test', 100, 'MYR', ?, 'salary', 1, 77, 8)", (QXT, HAND_M, R_BARE)))
+loose_payment("Yard role - test", None, HAND_NEXT)
+loose_payment("Gate role - test", None, HAND_NEXT)
+j("post", "/api/budget/setup", json={"entity_id": QXT, "month": HAND_NEXT})
+copied = {r["description"]: r for r in q("SELECT * FROM budget_lines WHERE entity_id = ? AND month = ?", (QXT, HAND_NEXT))}
+yard, gate = copied.get("Yard role - test", {}), copied.get("Gate role - test", {})
+check("next month's copy of a line matched to a payment added by hand takes the line's recurring payment's figures",
+      yard.get("payment_id") and figs(yard) == (5000, 120) and yard.get("payee_id") == R_H, yard)
+check("...else the line before's, a line with nothing carried being of no recurring payment",
+      gate.get("payment_id") and figs(gate) == (77, 8) and gate.get("payee_id") is None, gate)
 
 # link_new: the recurring ones linked when the month is opened
 j("post", "/api/months/open", json={"entity_id": QXT, "month": NEXT})

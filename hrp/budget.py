@@ -51,18 +51,30 @@ def _payee_figures(con, payee_id):
 
 
 def _own_figures(con, ln, payee_id):
-    """A line's gross and allowance as they go with it to a row of recurring payment payee_id (None: one with none). None
-    of them when they are another recurring payment's: the one the line was of holds the same two, so the app carried
-    them from it and no person typed them, and they would show under another's name."""
+    """A line's gross and allowance as they go with it to a row of recurring payment payee_id. None of them when they are
+    another recurring payment's: the one the line was of holds the same two, so the app carried them from it and no person
+    typed them, and they would show under another's name. payee_id None (a payment added by hand, of no recurring
+    payment) says of no one that they are another's, so they stay."""
     mine = figures(ln)
-    return (None, None) if payee_id != ln["payee_id"] and mine == _payee_figures(con, ln["payee_id"]) else mine
+    another = bool(payee_id) and payee_id != ln["payee_id"]
+    return (None, None) if another and mine == _payee_figures(con, ln["payee_id"]) else mine
+
+
+def _line_payee(con, ln, p, held):
+    """The recurring payment a line is of once it is on payment p, holding the gross and allowance held: p's. One added by
+    hand has none: the line then stays its own recurring payment's while what it holds is that one's two, so a later link
+    to another's payment still knows whose they are (_own_figures)."""
+    if p["payee_id"] or p["id"] == ln["payment_id"]:
+        return p["payee_id"] or ln["payee_id"]
+    return ln["payee_id"] if held != (None, None) and held == _payee_figures(con, ln["payee_id"]) else None
 
 
 def fill_from_payee(con, old, new, today=None):
     """A recurring payment's gross and allowance, saved, fill the lines of it that have both blank, in the stored budgets
     of the app's current payroll month and later (a month marked as filed never changes). A figure on a line is never
     replaced and an earlier month never touched. Only a save that changes them does this, so saving something else never
-    fills again a line a person cleared. Returns what it filled, in words."""
+    fills again a line a person cleared. A line on a payment added by hand (_line_payee kept it this one's only for the
+    figures it held then) isn't filled once those are cleared. Returns what it filled, in words."""
     gross, allowance = figures(new)
     if not ready(con) or (gross, allowance) == (None, None) or (old is not None and figures(old) == (gross, allowance)):
         return []
@@ -70,7 +82,9 @@ def fill_from_payee(con, old, new, today=None):
         """SELECT l.id, l.month, l.description FROM budget_lines l
            JOIN budgets b ON b.entity_id = l.entity_id AND b.month = l.month
            LEFT JOIN months m ON m.entity_id = l.entity_id AND m.month = l.month
+           LEFT JOIN payments p ON p.id = l.payment_id
            WHERE l.payee_id = ? AND l.gross IS NULL AND l.allowance IS NULL AND l.month >= ? AND m.closed_at IS NULL
+             AND (p.id IS NULL OR p.payee_id = l.payee_id)
            ORDER BY l.month, l.sort, l.id""", (new["id"], db.current_cycle(today))).fetchall()
     out = []
     for ln in found:
@@ -465,7 +479,7 @@ def _new_line(con, eid, month, sort, description, details, amount, currency, pay
               gross=None, allowance=None, section=None):
     vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,
             "currency": currency, "payment_id": pay["id"] if pay else None,
-            "payee_id": pay["payee_id"] if pay else payee_id, "category": pay["category"] if pay else category, "sort": sort}
+            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": pay["category"] if pay else category, "sort": sort}
     if ready(con):
         vals.update(gross=gross, allowance=allowance, section=section)
     cur = con.execute(f"INSERT INTO budget_lines ({', '.join(vals)}) VALUES ({', '.join('?' * len(vals))})", tuple(vals.values()))
@@ -500,17 +514,19 @@ def _copy(con, eid, month, prev):
     """The previous month's lines, with their amounts, details and order, each linked to this month's payment of the
     same payee (the one with the same description once the month names move on, if the payee has several), else to the
     one whose description is the same then; no match stays unlinked. Each takes the gross and allowance of its recurring
-    payment when that has either, else the previous line's (_own_figures: not when they are another recurring payment's),
-    and keeps the line's own budget section."""
+    payment (the matched payment's; the line's own when there is none or it was added by hand) when that has either, else
+    the previous line's (_own_figures: not when they are another recurring payment's), and keeps the line's own budget
+    section."""
     old = lines(con, eid, prev)
     match = _match(old, _out_payments(con, eid, month), lambda ln: next_month_text(ln["description"]).strip().lower())
     for i, ln in enumerate(old):
         pay = match.get(ln["id"])
-        payee_id = pay["payee_id"] if pay else ln["payee_id"]
+        payee_id = (pay and pay["payee_id"]) or ln["payee_id"]
         theirs = _payee_figures(con, payee_id)
         gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
+        of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
         _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
-                  pay, ln["payee_id"], ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
+                  pay, of, ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
     return len(old)
 
 
@@ -523,14 +539,16 @@ def link_new(con, eid, month):
             if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
     open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
     for lid, p in _match(list(open_.values()), free, lambda ln: ln["description"].strip().lower()).items():
-        sets = {"payment_id": p["id"], "payee_id": p["payee_id"], "category": p["category"], **_taken_on_link(con, open_[lid], p)}
+        sets = {"payment_id": p["id"], "payee_id": _line_payee(con, open_[lid], p, figures(open_[lid])),
+                "category": p["category"], **_taken_on_link(con, open_[lid], p)}
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
 
 
 def _taken_on_link(con, ln, p):
     """What changes on a line's gross and allowance when it becomes linked to payment p: with neither of its own, or with
     only what was carried from another recurring payment (_own_figures), it takes those of the payment's recurring
-    payment, empty where that has none."""
+    payment, empty where that has none. A payment added by hand has none to take or to say they are another's: nothing
+    changes."""
     if _own_figures(con, ln, p["payee_id"]) != (None, None):
         return {}
     theirs = _payee_figures(con, p["payee_id"])
@@ -646,7 +664,7 @@ def update_line(con, lid, fields):
         sets["payment_id"] = pid
         if pid:
             p = _linkable(con, ln, pid)
-            sets.update(payee_id=p["payee_id"], category=p["category"])
+            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)), category=p["category"])
             if pid != ln["payment_id"]:
                 taken = _taken_on_link(con, ln, p)
     if ready(con):
