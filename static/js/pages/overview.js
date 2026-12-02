@@ -69,7 +69,7 @@ const OV_CARDS = {
   // (ovCalm) says the full figure is on the Budget page. A company with its month not set up is as it was.
   funds: { title: "Still to pay, excluding pay", glyph: "budget", tone: "brand", follows: true, empty: "No checklist for this month yet", open: "Open Budget", where: ", Payments, Budget",
     href: c => ovHref("budget", c.entity_id), pointer: true,
-    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay until it is linked to a payment, whose type it then takes). Bills, statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay, is on the Budget page.`,
+    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay). Bills, statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay, is on the Budget page.`,
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
       return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "everything still to pay except pay",
