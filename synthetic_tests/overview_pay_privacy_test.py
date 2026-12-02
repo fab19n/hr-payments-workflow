@@ -15,6 +15,9 @@ the page adds them. Then every sum or difference of one, two or three of them is
 left of one, or the pay of one person (a salary and an allowance together), or anyone's. The card's figure is also
 checked to be exactly the bills' (the Budget's still to pay less the pay), the same whatever state the pay is in.
 
+A payment retyped to pay after its line was made makes its line pay, so the pay stays out of every figure when the payment is removed or
+the month is copied on; a line moved onto a pay payment becomes pay for good (a bill moved there by mistake is left out, a documented limit).
+
 A salary's line moved onto a bill's payment (or linked again after the payment was retyped, by the app's own link, or by next month's
 copy) stays a salary's, so the bill is pay to all three and no figure is the salary.
 
@@ -213,8 +216,9 @@ def amounts_in(text):
     return [float(m.replace(",", "")) for m in re.findall(r"\d[\d,]*\.\d\d", text or "")]
 
 
-def figures(con, today, scope=None):
-    """Every figure the Overview shows for the companies in view on the day: {label: value}, the companies added up too."""
+def figures(con, today, scope=None, mon=None):
+    """Every figure the Overview shows for the companies in view on the day (the cards for month mon, default this one): {label: value},
+    the companies added up too."""
     figs = {}
 
     def put(label, v):
@@ -222,7 +226,7 @@ def figures(con, today, scope=None):
             figs[label] = round(float(v), 2)
     sums = {}
     for name in ("funds", "due", "bank"):
-        card = ov.card(con, name, M, scope, today)
+        card = ov.card(con, name, mon or M, scope, today)
         for co in card["companies"]:
             code = co["code"]
             if name == "funds" and co.get("set_up"):
@@ -381,7 +385,7 @@ with db.connect() as con:
           json.dumps(next(x for x in rulebook.get(con).sets if x["payment_type"] == "salary" and x["entity_id"] is None)["docs"]) == with_slip)
 
 # ---------- a payment's type edited after the month was set up ----------
-# The line keeps the type it was made with. The card, Due and overdue and Next up must all leave out exactly the same payments
+# The line keeps a pay type it was made with (a bill retyped to pay gives its line that type: budget.keep_pay_type). The card, Due and overdue and Next up must all leave out exactly the same payments
 # (budget.is_pay_payment: its own type, or the type its line was made with), or their figure less the card's is the pay: a salary
 # retyped to a type that is not pay (the card left it out through its line's old type, while Due and overdue and Next up still
 # added it up), and a bill retyped to pay.
@@ -398,7 +402,7 @@ def retyped(first, second, kind, forbidden):
         if cat:
             j("patch", f"/api/payments/{pid}", json={"category": cat})
     stored = {r["payment_id"]: r["category"] for r in q("SELECT payment_id, category FROM budget_lines WHERE entity_id = ?", (PVA,))}
-    assert stored[sal] == "salary" and stored[bill] == "utility", (kind, stored)  # the lines keep the types they were made with
+    assert stored[sal] == "salary" and stored[bill] == (second or "utility"), (kind, stored)  # a line keeps a pay type; a bill retyped to pay gives its line that type
     found, got = {}, None
     with db.connect() as con:
         for today in DAYS:
@@ -556,6 +560,171 @@ with db.connect() as con:
 check("next month's copy of a salary's line matched to a payment of another type: the copy stays a salary's, and its figure is not in the card (only the two bills copied are)",
       copied == [{"category": "salary", "payment_id": pay_next}] and left == round(10.1 + BILL, 2), (copied, left))  # the two bills copied
 
+# ---------- a payment retyped to pay after its line was made, and every way the line goes on from there ----------
+# Rule: a pay amount never sits on a type that is not pay, so it is out of the card, Due and overdue and Next up whatever happens to its
+# payment afterwards (removed, month copied on, line taken off it). A payment retyped from 'other' to a salary makes its line a salary's
+# (budget.keep_pay_type); a line copied on carries what its payment is treated as (budget._carried_category); a line linked to a pay
+# payment takes its type (budget._linked_category). A type is never kept on a pay payment that is not pay (an earlier round did, and the
+# salary's figure showed once the payment went: the card less Due and overdue was the salary).
+NEXT_DAYS = [date.fromisoformat(f"{NEXT}-{d:02d}") for d in (10, 16)]
+FORB = {P1, round(P1 + BILL, 2)}
+
+
+def mpay(eid, mon, desc, cat, amount, due, cur="MYR"):
+    return j("post", "/api/payments", json={"entity_id": eid, "month": mon, "description": desc, "category": cat, "amount": amount,
+                                            "account_id": ACCT[(CODE[eid], cur)], "due_date": f"{mon}-{due:02d}"})["id"]
+
+
+def cat_of(lid):
+    return q("SELECT category FROM budget_lines WHERE id = ?", (lid,))[0]["category"]
+
+
+def seen(eid, mon):
+    """(the card's figure, Due and overdue's amounts per currency, every leak of up to three figures) for the company and month."""
+    days, found = (NEXT_DAYS if mon == NEXT else DAYS), {}
+    with db.connect() as con:
+        for today in days:
+            for scope in (None, eid):
+                hit = leaks(figures(con, today, scope, mon), FORB)
+                if hit:
+                    found[f"{today.day} {'all' if scope is None else 'one'}"] = hit[:2]
+        card = ov.card(con, "funds", mon, eid, days[0])["companies"][0]["bills_to_pay"]
+        due = ov.card(con, "due", mon, eid, days[0])["companies"][0]
+    sums = {}
+    for box in ("overdue", "soon"):
+        for cur, v in due[box]["sums"].items():
+            sums[cur] = round(sums.get(cur, 0) + v, 2)
+    return card, sums, found
+
+
+def retype_case(eid, how, cur="MYR"):
+    """The company with a person's pay typed 'other' and a water bill on lines of a stored budget, the payment then retyped to a salary;
+    then (how) the payment removed ('removed'), the month copied to the next with a salary payment matching that is then removed
+    ('matched'), the month copied to the next with no payment ('unmatched'), the line taken off its payment ('unlinked'); a 'legacy_'
+    case first sets the line back to the type it would have had before the retype was followed. Returns the line (in the month looked
+    at) and what is seen."""
+    wipe(PVA)
+    wipe(PVB)
+    sal = pay(eid, "Pay Aldous - test", "other", P1, 13, cur=cur)
+    pay(eid, "Water for A - test", "utility", BILL, 13, cur=cur)
+    j("post", "/api/budget/setup", json={"entity_id": eid, "month": M})
+    j("post", "/api/budget/header", json={"entity_id": eid, "month": M, "balance": 100, "as_at": AT})
+    statement(eid)
+    j("patch", f"/api/payments/{sal}", json={"category": "salary"})
+    line = q("SELECT id FROM budget_lines WHERE payment_id = ?", (sal,))[0]["id"]
+    if how.startswith("legacy_"):
+        write("a line made while its payment was not pay, left as it was", ("UPDATE budget_lines SET category = 'other' WHERE id = ?", (line,)))
+    kind = how.replace("legacy_", "")
+    mon = M
+    if kind == "removed":
+        j("delete", f"/api/payments/{sal}")
+    elif kind == "unlinked":
+        j("patch", f"/api/budget/lines/{line}", json={"payment_id": None})
+    else:
+        mon = NEXT
+        if kind == "matched":
+            nsal = mpay(eid, NEXT, "Pay Aldous - test", "salary", P1, 13, cur=cur)
+            mpay(eid, NEXT, "Water for A - test", "utility", BILL, 13, cur=cur)
+        c.post(BASE + "/api/months/open", headers=H, json={"entity_id": eid, "month": NEXT})  # the Overview gives a month that is open
+        j("post", "/api/budget/setup", json={"entity_id": eid, "month": NEXT})
+        j("post", "/api/budget/header", json={"entity_id": eid, "month": NEXT, "balance": 100, "as_at": f"{NEXT}-10"})
+        line = q("SELECT id FROM budget_lines WHERE entity_id = ? AND month = ? AND amount = ?", (eid, NEXT, P1))[0]["id"]
+        if kind == "matched":
+            j("delete", f"/api/payments/{nsal}")
+    return line, seen(eid, mon)
+
+
+for eid, cur in ((PVA, "MYR"), (PVB, "MYR"), (PVA, "USD")):
+    where = f"{'second company' if eid == PVB else 'first company'}{', in dollars' if cur == 'USD' else ''}"
+    want_card = BILL if cur == "MYR" else 0   # the card gives ringgit only
+    line, (card, sums, found) = retype_case(eid, "removed", cur)
+    check(f"a payment retyped from 'other' to a salary, then removed ({where}): its line is a salary's, so the card is the bill alone (card less Due "
+          f"and overdue was the salary) and no figure shown is the pay", cat_of(line) == "salary" and card == want_card and sums.get(cur, BILL) == BILL and not found,
+          (cat_of(line), card, sums, found))
+    line, (card, sums, found) = retype_case(eid, "matched", cur)
+    check(f"...the month copied to one with a salary payment that is then removed ({where}): the copy is a salary's line, the card is the bill alone "
+          f"(Due and overdue has this month's water bill and last month's, still unpaid), and no figure shown is the pay",
+          cat_of(line) == "salary" and card == want_card and sums.get(cur) == round(2 * BILL, 2) and not found,
+          (cat_of(line), card, sums, found))
+    line, (card, sums, found) = retype_case(eid, "unmatched", cur)
+    check(f"...the month copied to one with no payment ({where}): the copy is a salary's line and the card is the bill alone",
+          cat_of(line) == "salary" and card == want_card and not found, (cat_of(line), card, sums, found))
+for eid in (PVA, PVB):
+    for how in ("legacy_unmatched", "legacy_matched", "legacy_unlinked"):
+        line, (card, sums, found) = retype_case(eid, how)
+        check(f"a line left with a type that is not pay under a payment that is pay now ({'second' if eid == PVB else 'first'} company, {how.replace('legacy_', '')}): "
+              f"it is a salary's line once copied on with its payment's type, or taken off its payment, and the card is the bill alone",
+              cat_of(line) == "salary" and card == BILL and not found, (cat_of(line), card, sums, found))
+
+# A typed line linked to a pay payment (it takes the payment's type), then the payment removed.
+wipe(PVA)
+wipe(PVB)
+sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+on = {r["payment_id"]: r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,))}
+j("post", "/api/budget/lines/delete", json={"ids": [on[sal]]})
+typed = j("post", "/api/budget/lines", json={"entity_id": PVA, "month": M, "description": "Pay by hand", "amount": P1, "currency": "MYR"})["result"]
+j("patch", f"/api/budget/lines/{typed}", json={"payment_id": sal})
+j("delete", f"/api/payments/{sal}")
+card, sums, found = seen(PVA, M)
+check("a line typed by hand, linked to a salary payment (it takes the salary type), then that payment removed: the line is a salary's and the card is the bill alone",
+      cat_of(typed) == "salary" and card == BILL and not found, (cat_of(typed), card, sums, found))
+
+# A line made while its payment was 'other', whose payment is gone, linked later to a salary payment with its words: by the app's own link
+# (budget.link_new) and by Link to line / the Payment box (PATCH). It takes the salary's type, so the pay is out of the card, Due and overdue and
+# Next up while linked and once that payment goes too (an earlier round kept the type that is not pay, and the card less Due and overdue was the salary).
+for how in ("app", "box"):
+    wipe(PVA)
+    pay(PVA, "Water for A - test", "utility", BILL, 13)
+    other = pay(PVA, "Pay Aldous - test", "other", P1, 13)
+    j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+    j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+    statement(PVA)
+    typed = next(r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,)) if r["payment_id"] == other)
+    j("delete", f"/api/payments/{other}")
+    sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+    if how == "app":
+        con = db.connect()
+        con.arm("user", "test: the app links the month's lines to payments added since")
+        budget.link_new(con, PVA, M)
+        con.commit()
+        con.disarm()
+        con.close()
+    else:
+        j("patch", f"/api/budget/lines/{typed}", json={"payment_id": sal})
+    linked = (q("SELECT category, payment_id FROM budget_lines WHERE id = ?", (typed,))[0], seen(PVA, M))
+    j("delete", f"/api/payments/{sal}")
+    card, sums, found = seen(PVA, M)
+    check(f"a line of type 'other' linked to a salary payment ({'the app link' if how == 'app' else 'Link to line'}): it takes the salary type, the card is the bill "
+          f"alone while linked and once that payment is removed, and no figure shown is the pay",
+          linked[0] == {"category": "salary", "payment_id": sal} and linked[1][0] == BILL and not linked[1][2]
+          and cat_of(typed) == "salary" and card == BILL and sums == {"MYR": BILL} and not found, (linked, cat_of(typed), card, sums, found))
+
+# A bill's line moved onto a pay payment by mistake and moved back: the line is pay for good (a documented limit that fails towards
+# privacy): the bill is left out of the card, Due and overdue and Next up until its line is deleted and added again; a person's pay is never shown.
+wipe(PVA)
+sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+bill = pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+on = {r["payment_id"]: r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,))}
+j("post", "/api/budget/lines/delete", json={"ids": [on[sal]]})
+j("patch", f"/api/budget/lines/{on[bill]}", json={"payment_id": sal})
+onto = (cat_of(on[bill]), seen(PVA, M)[0])
+j("patch", f"/api/budget/lines/{on[bill]}", json={"payment_id": bill})   # (while it is on the salary's, the bill's own payment has no line and counts as itself)
+card, sums, found = seen(PVA, M)
+check("known limit: a bill's line moved onto a salary's payment by mistake and moved back is a salary's line for good: the bill is left out of the card and "
+      "Due and overdue (hidden, never shown as pay) until the line is deleted and added again",
+      onto == ("salary", BILL) and cat_of(on[bill]) == "salary" and card == 0 and sums == {} and not found, (onto, cat_of(on[bill]), card, sums, found))
+j("post", "/api/budget/lines/delete", json={"ids": [on[bill]]})
+j("post", "/api/budget/lines", json={"entity_id": PVA, "month": M, "payment_id": bill})
+card, sums, found = seen(PVA, M)
+check("...deleted and added again from the bill's payment, the bill counts again", card == BILL and sums == {"MYR": BILL} and not found, (card, sums, found))
+
 # ---------- the same rule with the card as it was (the check finds what it is for) ----------
 left, full = build("unlined", "unpaid", "unlined")
 forbidden = subset_sums(full + [PB]) | subset_sums(left + [PB])
@@ -582,6 +751,27 @@ with db.connect() as con:
     out = ov.card(con, "bank", M, PVA, DAYS[0])["companies"][0]["totals"]["MYR"]["out"]
 check("known limit, older than this change: the Bank card's money out for a statement whose only payment out is one salary is that pay",
       out == P1, out)
+
+# The recurring payment's type changed to a salary (db.sync_payee retypes the month's payment nobody touched): its line is a salary's too, so the
+# pay is out of the card when that payment goes.
+wipe(PVA)
+wipe(PVB)
+rec = {"entity_id": PVA, "name": "Aldous recurring - test", "category": "other", "amount": P1, "due_day": 28, "month_offset": 1,
+       "account_id": ACCT[("PVA", "MYR")]}
+rid = j("post", "/api/payees", json=rec)["id"]
+rsal = q("SELECT id, category FROM payments WHERE payee_id = ? AND month = ?", (rid, M))
+pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+j("post", "/api/payees", json={**rec, "id": rid, "category": "salary"})
+rsal2 = q("SELECT id, category FROM payments WHERE payee_id = ? AND month = ?", (rid, M))
+rline = q("SELECT id, category FROM budget_lines WHERE payment_id = ?", (rsal2[0]["id"],)) if rsal2 else []
+j("delete", f"/api/payments/{rsal2[0]['id']}")
+card, sums, found = seen(PVA, M)
+check("a recurring payment retyped from 'other' to a salary reaches its month's payment and that payment's line: removed, the card is the bill alone",
+      rsal and rsal2 and rsal2[0]["category"] == "salary" and rline and rline[0]["category"] == "salary" and card == BILL and not found,
+      (rsal, rsal2, rline, card, sums, found))
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:

@@ -551,6 +551,36 @@ def _linked_category(con, eid, month, line_category, p):
     return own
 
 
+def _carried_category(con, ln):
+    """The type a stored line (a lines row) carries into a copy or a new link: its own, except that a line whose payment is pay
+    (is_pay_payment) while its own type is not (the payment was retyped to pay after the line was made, or its month's rule
+    says pay) carries the payment's type, so its amount is never copied onto a type that is not pay."""
+    if not ln["payment_id"]:
+        return ln["category"]
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (ln["payment_id"],)).fetchone()
+    R = rulebook.get(con)
+    if (p and p["category"] and R.pay_type(p["category"], p["month"], ln["entity_id"])
+            and not (ln["category"] and R.pay_type(ln["category"], ln["month"], ln["entity_id"]))):
+        return p["category"]
+    return ln["category"]
+
+
+def keep_pay_type(con, pid):
+    """Call after payment pid was retyped, or before its line is taken off it: when its own type is a pay type and the stored
+    line on it has none (the line was made while the payment was another type), the line takes the payment's type. A pay amount
+    then never sits on a type that is not pay, so it stays out of the Overview's figures when the payment is removed or the
+    line is copied on (budget.is_pay_row goes by the line's stored type once there is no payment). The other way round the
+    line keeps its pay type (_linked_category)."""
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+    ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
+    if not (p and ln and p["category"]):
+        return
+    R = rulebook.get(con)
+    if (R.pay_type(p["category"], p["month"], p["entity_id"])
+            and not (ln["category"] and R.pay_type(ln["category"], ln["month"], p["entity_id"]))):
+        con.execute("UPDATE budget_lines SET category = ? WHERE id = ?", (p["category"], ln["id"]))
+
+
 def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
               gross=None, allowance=None, section=None):
     vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,
@@ -603,7 +633,7 @@ def _copy(con, eid, month, prev):
         gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
         of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
         _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
-                  pay, of, ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
+                  pay, of, _carried_category(con, ln), gross=gross, allowance=allowance, section=_column(ln, "section"))
     return len(old)
 
 
@@ -740,6 +770,9 @@ def update_line(con, lid, fields):
     taken = {}
     if "payment_id" in fields:
         pid = fields["payment_id"] or None
+        if ln["payment_id"] and pid != ln["payment_id"]:
+            keep_pay_type(con, ln["payment_id"])  # a pay amount stays pay when it leaves its payment
+            ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
         sets["payment_id"] = pid
         if pid:
             p = _linkable(con, ln, pid)

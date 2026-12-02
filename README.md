@@ -89,7 +89,10 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    budget line typed by hand has no payment type, so it counts as other and is in the card (a person's pay typed into one is
    in the card's figure, as in the Budget's), and the Bank card's money out (for a statement whose only payment out is one
    salary, it is that pay). A line made from a salary or a director's allowance stays pay when it is moved to a payment of
-   another type, so the card, Due and overdue and Next up leave out that payment too.
+   another type, so the card, Due and overdue and Next up leave out that payment too. A line moved onto a pay payment
+   becomes pay and stays pay: a bill moved there by mistake is left out of those figures until its line is deleted and added
+   again (a bill's amount may be hidden by mistake; a person's pay is never shown). A payment retyped to pay makes its line pay
+   too (for good, even if it is retyped back), so the pay stays out of them when that payment is removed or the month is copied on.
 3. **AISB / AI** – work through the checklist; click a payment to enter the paid date, bank ref, SQL PV no. and upload its documents.
    Pick or drop several files at once; each is kept as its own document (several transfer slips for one payment, say).
    Replace asks first. Each **＋** on a checklist item uploads that document; a checklist document can also be removed

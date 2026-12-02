@@ -777,6 +777,8 @@ def update_payment(pid):
         try:
             recon.payment_lock(c, p, after)
             c.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), pid))
+            if "category" in sets:
+                stored.keep_pay_type(c, pid)  # retyped to pay: its budget line is pay too, whatever happens to the payment
             if "account_id" in sets and sets["account_id"] != p["account_id"]:
                 _account_moved(c, p, sets["account_id"])
                 # the move may have found a line that gives it another paid date: checked as it ends up
