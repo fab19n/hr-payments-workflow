@@ -1,7 +1,7 @@
 """The Books page's reports as Excel files: the trial balance, the general ledger, the profit and loss account, the
 balance sheet, the customers' and suppliers' balances with their ageing, and the statutory payables check. Each is built from the same function as
 the screen (books, finstatements, receivables), for the same period and options, so a figure in the file is the figure
-on the page. Built in memory, as the budget export is (reports.budget_workbook). Pure reads: nothing here writes.
+on the page. Built in memory, as the budget export is (budgetexcel.budget_workbook). Pure reads: nothing here writes.
 
 Every sheet starts with a title block: the company, the report and its period, then where the figures come from
 ("Mirrored from SQL Account, read 14/11/2026" for a company kept in SQL, the day SQL's reports were last read here).

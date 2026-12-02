@@ -35,6 +35,7 @@ from openpyxl import load_workbook  # noqa: E402
 from hrp import config, db  # noqa: E402
 from hrp.app import app  # noqa: E402
 from synthetic_tests.appsource import app_bundle  # noqa: E402
+from synthetic_tests.sheetcalc import Sheet  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
 config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings file
@@ -100,6 +101,23 @@ def sheet(path):
     return r, [[x for x in row] for row in ws.iter_rows(values_only=True)]
 
 
+def approval(path):
+    """The budget's Excel, the approval sheet (budget_excel_test checks its layout): the response, what a cell shows with
+    its formulas worked out, and the descriptions in column C."""
+    r = call("get", path)
+    assert r.status_code == 200, (path, r.status_code, r.data[:300])
+    ws = load_workbook(io.BytesIO(r.data)).worksheets[0]
+    return r, Sheet(ws).value, [ws[f"C{n}"].value for n in range(1, ws.max_row + 1)]
+
+
+def head(cell):
+    """The summary's figures: the bank balance, the shortfall, the fund requisition and what is left after everything."""
+    return [cell(x) for x in ("F5", "F7", "F8", "F11")]
+
+
+NW = "Not worked out"
+
+
 # ---------- the Budget: a month of payments paid before and after the balance date ----------
 j("post", "/api/months/open", json={"entity_id": EXB, "month": M})
 water = pay(EXB, "Water utility - test", "utility", 200, 5, paid=4)
@@ -116,12 +134,13 @@ check("payments paid on or before the balance date are already out of it; one pa
       {p["id"] for p in w["paid"]} == {water} and {p["id"] for p in w["to_pay"]} == {hall, clean} and w["totals"]["MYR"] == 1800, w["totals"])
 check("the bank is the company's own ringgit account from Setup, by its label",
       w["bank"]["account"] and w["bank"]["account"]["label"] == "Operating account" and w["bank"]["others"] == [], w["bank"])
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}&as_at={day(10)}")
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}&as_at={day(10)}")
 check("a month with no stored budget still has its Excel: the list worked out from its payments",
-      f"EXB {M} budget.xlsx" in r.headers.get("Content-Disposition", "") and {"Water utility - test", "Hall rental - test", "Cleaning contract - test"} <= {x[1] for x in rows}, rows[:8])
+      f"EXB {M} budget.xlsx" in r.headers.get("Content-Disposition", "")
+      and {"Water utility - test - (Paid) RM 200.00", "Hall rental - test", "Cleaning contract - test"} <= set(names)
+      and cell("B4") == "Not set up yet: worked out from the month's payments.", names)
 check("...whose balance reads Not entered and whose funds to request are not worked out",
-      rows[1][:2] == ["Bank balance", "Not entered"] and rows[3][:2] == ["Funds to request", "Not worked out, bank balance not entered"]
-      and rows[1][3:5] == ["Bank account", "Operating account"], rows[:4])
+      head(cell) == ["Not entered", NW, NW, NW] and cell("B5").endswith("(Example Bank Account)"), (head(cell), cell("B5")))
 worked_route = budget(EXB)
 
 # The stored budget: the balance kept with it, and payments counted up to its date.
@@ -130,10 +149,9 @@ b = budget(EXB)
 check("set up: a line for each payment out, no balance yet, so no funds to request",
       b["stored"] and len(b["lines"]) == 3 and b["balance"] is None and b["funds_to_request"] is None, (len(b["lines"]), b["balance"]))
 no_bal_route = b
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}")
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}")
 check("the stored budget's Excel with no balance: Not entered, and the funds not worked out",
-      rows[1][:2] == ["Bank balance", "Not entered"] and rows[3][:2] == ["Funds to request", "Not worked out, bank balance not entered"]
-      and rows[4][:2] == ["No.", "Description"], rows[:5])
+      head(cell) == ["Not entered", NW, NW, NW] and [cell("B13"), cell("C13")] == ["No.", "Description"] and cell("B4") is None, head(cell))
 j("post", "/api/budget/header", json={"entity_id": EXB, "month": M, "balance": 1000, "as_at": day(10)})
 b = budget(EXB)
 lines = {x["payment_id"]: x for x in b["lines"]}
@@ -152,16 +170,16 @@ check("as at a later date the payment paid in between is out of the balance too"
 check("...but the balance kept is for its own date, so it is never set against what is still to pay at another one",
       later["balance"] == 1000 and later["saved_as_at"] == day(10) and later["funds_to_request"] is None, (later["saved_as_at"], later["funds_to_request"]))
 other_route = later
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}&as_at={day(25)}")
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}&as_at={day(25)}")
 check("...and its Excel as at that other date says which date the balance is for, and works out no funds",
-      str(rows[1][1]).startswith("Not entered for this date: the balance kept is as at ")
-      and str(rows[3][1]).startswith("Not worked out: the balance is for ") and "open the budget as at that date" in str(rows[3][1]), rows[:4])
+      str(cell("F5")).startswith("Not entered for this date: the balance kept is as at ") and head(cell)[1:] == [NW, NW, NW]
+      and cell("F6") == 300, (head(cell), cell("F6")))
 j("post", "/api/budget/header", json={"entity_id": EXB, "month": M, "as_at": day(25)})
 check("with the balance's date moved to that day, the balance covers what is left", budget(EXB)["funds_to_request"] == 0)
 j("post", "/api/budget/header", json={"entity_id": EXB, "month": M, "as_at": day(10)})
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}")
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXB}&month={M}")
 check("the stored budget's Excel with a balance: the balance and the funds to request, the bank account named",
-      rows[1][:2] == ["Bank balance", 1000] and rows[3][:2] == ["Funds to request", 800] and rows[1][3:5] == ["Bank account", "Operating account"], rows[:4])
+      head(cell) == [1000, -800, 800, 0] and cell("F6") == 1800 and cell("B5").endswith("(Example Bank Account)"), (head(cell), cell("B5")))
 j("post", "/api/budget/header", json={"entity_id": EXB, "month": M, "balance": ""})
 b = budget(EXB)
 check("a balance cleared is not entered (None), not 0, and the funds are not worked out again",
@@ -177,8 +195,9 @@ j("post", "/api/months/open", json={"entity_id": EXU, "month": M})
 ub = budget(EXU)
 check("a company with no ringgit account has no account for the balance, and its dollar account is named",
       ub["bank"]["account"] is None and [o["currency"] for o in ub["bank"]["others"]] == ["USD"] and ub["funds_to_request"] is None, ub["bank"])
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXU}&month={M}")
-check("...and its Excel says no ringgit account is set up", rows[1][3:5] == ["Bank account", "No ringgit account set up"], rows[:3])
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXU}&month={M}")
+check("...and its Excel says no ringgit account is set up",
+      cell("I5") == "No ringgit account set up" and cell("B5").endswith("(bank Account)"), (cell("B5"), cell("I5")))
 
 # ---------- Recurring: payment types in Setup's words, Excel, Add to month ----------
 pt = {x["key"]: x for x in j("get", "/api/setup/payment_types")["rows"]}
@@ -261,15 +280,16 @@ _acct_active(0)
 sb = budget(EXR)["bank"]
 check("a company whose ringgit account is stopped: no account for the balance, and the stopped one named",
       sb["account"] is None and sb["stopped"] and sb["stopped"]["label"] == "Ringgit current", sb)
-r, rows = sheet(f"/api/export/budget.xlsx?entity_id={EXR}&month={M}")
-check("...and the Excel says it is stopped", rows[1][3:5] == ["Bank account", "Ringgit current (stopped)"], rows[:3])
+r, cell, names = approval(f"/api/export/budget.xlsx?entity_id={EXR}&month={M}")
+check("...and the Excel says it is stopped", cell("B5").endswith("(Example Bank (stopped) Account)")
+      and cell("B7") == "Balance / (Short Fall) of Example Bank (stopped)" and cell("I5") is None, (cell("B5"), cell("I5")))
 stopped_bank_route = budget(EXR)
 _acct_active(1)
 
 # ---------- nothing about a bank or a company is written into the code ----------
 budget_js = (ROOT / "static" / "js" / "pages" / "budget.js").read_text(encoding="utf-8")
 recurring_js = (ROOT / "static" / "js" / "pages" / "recurring.js").read_text(encoding="utf-8")
-server = (ROOT / "hrp" / "budget.py").read_text(encoding="utf-8") + (ROOT / "hrp" / "reports.py").read_text(encoding="utf-8")
+server = "".join((ROOT / "hrp" / f).read_text(encoding="utf-8") for f in ("budget.py", "reports.py", "budgetexcel.py"))
 check("the Budget page keeps nothing in the browser: no localStorage left in budget.js", "localStorage" not in budget_js)
 check("...and the Overview no longer sends a balance date of its own", "as_at_${" not in (ROOT / "static" / "js" / "pages" / "overview.js").read_text(encoding="utf-8"))
 banks = ("Maybank", "CIMB", "Public Bank", "RHB", "Hong Leong", "AmBank", "Bank Islam", "UOB", "OCBC", "HSBC")

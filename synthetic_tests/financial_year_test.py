@@ -69,10 +69,12 @@ def columns():
 
 
 def added_values():
-    """The values in the columns the updates added to the tables that were there before them (all must be empty)."""
+    """The values in the columns the updates added to the tables that were there before them (all must be empty, but for
+    the part of the budget update 42 gives each money-out payment type, which has a check of its own)."""
     now = columns()
     with sqlite3.connect(config.DB_PATH) as r:
-        return {f"{t}.{c}": v for t, cs in before_cols.items() for c in now[t] if c not in cs
+        return {f"{t}.{c}": v for t, cs in before_cols.items() for c in now[t]
+                if c not in cs and (t, c) != ("payment_types", "budget_section")
                 for (v,) in r.execute(f'SELECT "{c}" FROM "{t}"') if v is not None}
 
 
@@ -151,6 +153,10 @@ check("every other row is kept as it was",
       and {t: r for t, r in after.items() if t in before and t not in ("entities", "activity")} == {t: r for t, r in before.items() if t not in ("entities", "activity")}
       and after["entities"] == before["entities"] and after["activity"][:len(before["activity"])] == before["activity"]
       and added_values() == {})
+parts = {r["key"]: (r["direction"], r["budget_section"]) for r in q("SELECT key, direction, budget_section FROM payment_types")}
+check("...and update 42 gives each money-out payment type its part of the budget, money in none",
+      parts and all(part == (None if way == "in" else "top" if k in ("salary", "director", "consultant", "claim", "claim_overseas")
+                             else "bottom") for k, (way, part) in parts.items()), parts)
 r = db.connect()
 v = audit.verify(r)
 r.close()

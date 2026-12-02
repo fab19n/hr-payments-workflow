@@ -4,7 +4,7 @@ live in audit.py; nothing here writes except check(), which records that a check
 import json
 import sqlite3
 
-from . import audit
+from . import audit, rules
 
 TABLE_LABELS = {
     "entities": ("Company", "companies"), "accounts": ("Bank account", "bank accounts"),
@@ -72,6 +72,9 @@ FIELD_LABELS = {
     "line_id": "Bank line", "sign_note": "Sign-off note", "prepared_by": "Prepared by", "pair_key": "Pair",
     "reason": "Reason", "was_at": "Was reconciled", "was_how": "Was reconciled how", "was_note": "Note it had",
     "was_sign_note": "Sign-off note it had", "was_prepared_by": "Prepared by then",
+    # what the budget's approval sheet needs (update 42)
+    "gross": "Gross", "allowance": "Allowance / Insurances", "section": "Budget section", "budget_section": "Part of the budget",
+    "buffer_pct": "Fund requisition buffer %", "requisition": "Fund requisition",
     # a payroll workbook check (payrollcheck.save)
     "document_id": "Document", "filename": "File", "checked_at": "Checked", "workbook_month": "Month the workbook is for",
     "to_fix": "To fix before paying", "to_check": "To check", "to_pay_sen": "Total to pay (sen)", "report": "Report",
@@ -132,7 +135,12 @@ class _Names:
     def __init__(self, con):
         self.con, self.cache = con, {}
 
+    # A kept value that reads as words: a budget section, on a budget line or a payment type.
+    WORDS = {"section": rules.BUDGET_SECTIONS, "budget_section": rules.BUDGET_SECTIONS}
+
     def __call__(self, field, value):
+        if field in self.WORDS and isinstance(value, str):
+            return self.WORDS[field].get(value, value)
         if value is None or field not in self.LOOKUP:
             return value
         k = (field, value)

@@ -1,16 +1,98 @@
 """A company's stored budget for a payroll month (payments.month), kept as set up and then edited by hand: its lines,
 the payment each is linked to, and what was paid against them. A budget covers the payments of its payroll month, which
-includes the bills and statutory payments paid early in the month after. Changing a line never changes a payment."""
+includes the bills and statutory payments paid early in the month after. Changing a line never changes a payment.
+
+What a budget counts is worked out here and nowhere else, as rows (_row): each stored line, and each payment out of the
+month that no stored line is linked to (a payment with no line is counted, never left out), or for a month with no
+stored budget each of its payments out. The Budget page and its prints, the Excel, the Overview and Next up all read
+these rows or the rules behind them (line_left, db.still_to_pay, payment_left), so they can't disagree. A payment on a
+line is counted once, through the line."""
 import calendar
 import math
 import re
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
-from . import db
+from . import db, rulebook, rules
 
 MATCHED = 0.01  # paid within this of the budget is 'Matched'
+SHEET_SINCE = 42  # the update that added what the approval sheet needs: gross, allowance, section, buffer, requisition
+# The two parts of the budget a money-out row goes in: by its payment type (Setup › Payment types), or the line's own choice.
+SECTIONS = rules.BUDGET_SECTIONS
+# The order of the payment types inside each part of the approval sheet; every other type follows in Setup's order, and
+# rows with no type come last.
+TYPE_ORDER = {"top": ("director", "salary", "consultant", "claim", "claim_overseas"),
+              "bottom": ("statutory", "utility", "rental", "transfer", "other")}
 _NAMES = {n: i for i in range(1, 13) for n in (calendar.month_abbr[i], calendar.month_name[i])}
 _MONTH_TEXT = re.compile(r"\b(" + "|".join(sorted(_NAMES, key=len, reverse=True)) + r")\b(?: (\d{4}))?")
+
+
+def ready(con):
+    """True once the records have what the approval sheet needs (update 42). Below it (a test that stops short of it)
+    budgets are kept as before: nothing reads or writes the new columns."""
+    return con.execute("PRAGMA user_version").fetchone()[0] >= SHEET_SINCE
+
+
+def _column(row, name):
+    """A column a later update added, None on records below it."""
+    return row[name] if row is not None and name in row.keys() else None
+
+
+def figures(row):
+    """(gross, allowance/insurances) kept on a recurring payment or a budget line. They are shown on the budget only: no
+    total, balance, funds figure or status is ever worked out from them."""
+    return (_column(row, "gross"), _column(row, "allowance"))
+
+
+def _payee_figures(con, payee_id):
+    if not payee_id or not ready(con):
+        return (None, None)
+    return figures(con.execute("SELECT * FROM payees WHERE id = ?", (payee_id,)).fetchone())
+
+
+def _own_figures(con, ln, payee_id):
+    """A line's gross and allowance as they go with it to a row of recurring payment payee_id. None of them when they are
+    another recurring payment's: the one the line was of holds the same two, so the app carried them from it and no person
+    typed them, and they would show under another's name. payee_id None (a payment added by hand, of no recurring
+    payment) says of no one that they are another's, so they stay."""
+    mine = figures(ln)
+    another = bool(payee_id) and payee_id != ln["payee_id"]
+    return (None, None) if another and mine == _payee_figures(con, ln["payee_id"]) else mine
+
+
+def _line_payee(con, ln, p, held):
+    """The recurring payment a line is of once it is on payment p, holding the gross and allowance held: p's. One added by
+    hand has none: the line then stays its own recurring payment's while what it holds is that one's two, so a later link
+    to another's payment still knows whose they are (_own_figures)."""
+    if p["payee_id"] or p["id"] == ln["payment_id"]:
+        return p["payee_id"] or ln["payee_id"]
+    return ln["payee_id"] if held != (None, None) and held == _payee_figures(con, ln["payee_id"]) else None
+
+
+def fill_from_payee(con, old, new, today=None):
+    """A recurring payment's gross and allowance, saved, fill the lines of it that have both blank, in the stored budgets
+    of the app's current payroll month and later (a month marked as filed never changes). A figure on a line is never
+    replaced and an earlier month never touched. Only a save that changes them does this, so saving something else never
+    fills again a line a person cleared. A line on a payment added by hand (_line_payee kept it this one's only for the
+    figures it held then) isn't filled once those are cleared. Returns what it filled, in words."""
+    gross, allowance = figures(new)
+    if not ready(con) or (gross, allowance) == (None, None) or (old is not None and figures(old) == (gross, allowance)):
+        return []
+    found = con.execute(
+        """SELECT l.id, l.month, l.description FROM budget_lines l
+           JOIN budgets b ON b.entity_id = l.entity_id AND b.month = l.month
+           LEFT JOIN months m ON m.entity_id = l.entity_id AND m.month = l.month
+           LEFT JOIN payments p ON p.id = l.payment_id
+           WHERE l.payee_id = ? AND l.gross IS NULL AND l.allowance IS NULL AND l.month >= ? AND m.closed_at IS NULL
+             AND (p.id IS NULL OR p.payee_id = l.payee_id)
+           ORDER BY l.month, l.sort, l.id""", (new["id"], db.current_cycle(today))).fetchall()
+    out = []
+    for ln in found:
+        con.execute("UPDATE budget_lines SET gross = ?, allowance = ? WHERE id = ?", (gross, allowance, ln["id"]))
+        out.append(f"{db.month_label(ln['month'])} budget: gross and allowance filled in on {ln['description'] or 'a line'}")
+    for text in out:
+        db.log(con, f"Recurring payment {new['name']}: {text}")
+    return out
 
 
 def header(con, eid, month):
@@ -45,6 +127,26 @@ def funds_to_request(totals, balance):
     if balance is None:
         return None
     return max(0.0, round((totals.get("MYR") or 0) - balance, 2))
+
+
+def suggested_requisition(totals, balance, buffer_pct):
+    """The fund requisition the budget suggests: what is still to pay in ringgit less the bank balance, plus the buffer
+    percentage of what is still to pay (empty: 0%), at least 0, to the cent (half a cent away from 0, as Excel's ROUND
+    does, so the sheet's formula gives the same figure). None while no balance counts (funds_to_request)."""
+    if balance is None:
+        return None
+    to_pay = Decimal(str(totals.get("MYR") or 0))
+    raw = to_pay - Decimal(str(balance)) + to_pay * Decimal(str(buffer_pct or 0)) / 100
+    return max(0.0, float((raw * 100).to_integral_value(rounding=ROUND_HALF_UP) / 100))
+
+
+def fund_requisition(hdr, totals, as_at):
+    """The budget's fund requisition as at a date: the buffer percentage kept with it, the figure a person typed (never
+    rounded or changed), the suggestion (None without a balance for that date) and the figure used: the typed one when
+    there is one, else the suggestion."""
+    pct, typed = _column(hdr, "buffer_pct"), _column(hdr, "requisition")
+    suggested = suggested_requisition(totals, balance_for(hdr, as_at), pct)
+    return {"buffer_pct": pct, "typed": typed, "suggested": suggested, "used": typed if typed is not None else suggested}
 
 
 def bank_account(con, eid):
@@ -126,15 +228,16 @@ def line_left(con, line, pay, as_at):
     return left if left > MATCHED else 0
 
 
-def paid_by(con, pay, paid, as_at):
-    """What of a linked payment was paid by as_at, by the rule line_left uses: with bank lines linked, those dated by
-    then; without, all of it once its paid date is by then, else nothing."""
-    if not pay or paid is None:
+def money_paid(con, pay, as_at):
+    """What had actually been paid on a payment by as_at, by the rule line_left uses: with bank lines linked, those dated
+    by then; with none, its amount once its paid date is by then, None when that amount isn't known (never made up); else
+    0."""
+    if not pay:
         return 0
     if db.linked_total(con, pay) is not None:
         return round(sum(-r[0] for r in con.execute(
-            f"SELECT amount FROM {db.line_links(con)} WHERE payment_id = ? AND txn_date <= ?", (pay["id"], as_at))), 2)
-    return paid if pay["paid_date"] and pay["paid_date"] <= as_at else 0
+            f"SELECT amount FROM {db.line_links(con)} WHERE payment_id = ? AND txn_date <= ?", (pay["id"], as_at))), 2) + 0.0
+    return pay["amount"] if pay["paid_date"] and pay["paid_date"] <= as_at else 0
 
 
 def payment_left(con, pay, as_at):
@@ -148,31 +251,130 @@ def _add(totals, cur, n):
     totals[cur] = round(totals.get(cur, 0) + (n or 0), 2)
 
 
+# ---------- the rows of a budget ----------
+
+def _row(con, R, eid, month, as_at, ln, pay):
+    """One row of a budget as at a date: the stored line ln with the payment it is linked to (pay, None for a typed one),
+    or with ln None a payment counted as itself (it has no line). Its keys:
+      kind 'line' or 'payment'; line_id, payment_id, payee_id; description, currency;
+      category (the linked payment's type, else the line's), type_label; section (the line's own choice, else its type's),
+      section_override and type_section;
+      gross, allowance: shown only (the line's own; a payment with no line shows its recurring payment's);
+      budgeted: what the row is budgeted at (the line's amount; a payment's own budgeted amount);
+      net: still to pay from a balance taken on as_at (line_left, db.still_to_pay): 0 once done, None with no amount set;
+      done: nothing left to pay, and its payment has a paid date on or before as_at;
+      paid_by: the money actually paid by as_at (money_paid; None when it was paid but no amount is recorded), and
+      in_paid when something was paid by then;
+      due_date, paid_date, and date: the paid date once done, else the due date (None for a typed line with no payment);
+      unpaid_estimate: a payment with no line, not done, whose amount is still an estimate;
+      pay_type: a person's pay (rulebook.pay_type of its type, or of the type the line was made with, so a salary line
+      that lost its link is still pay);
+      order: its place among rows of its type: the stored lines as the budget orders them, then payments by due date."""
+    category = pay["category"] if pay else ln["category"]
+    if ln is not None:
+        left, budgeted = line_left(con, ln, pay, as_at), ln["amount"]
+        (gross, allowance), own = figures(ln), _column(ln, "section")
+    else:
+        found = db.linked_total(con, pay)
+        left, budgeted = db.still_to_pay(con, pay, as_at), db.budgeted_at(con, pay, found)
+        (gross, allowance), own = _payee_figures(con, pay["payee_id"]), None
+    paid_date = pay["paid_date"] if pay else None
+    nothing_left = left == 0 or (left is None and pay is not None and db.still_to_pay(con, pay, as_at) == 0)
+    done = bool(nothing_left and paid_date and paid_date <= as_at)
+    paid = money_paid(con, pay, as_at)
+    due = pay["due_date"] if pay else None
+    type_section = R.budget_section(category)
+    return {"kind": "payment" if ln is None else "line", "line_id": None if ln is None else ln["id"],
+            "payment_id": pay["id"] if pay else None, "payee_id": (pay if ln is None else ln)["payee_id"],
+            "description": (pay if ln is None else ln)["description"], "currency": (pay if ln is None else ln)["currency"],
+            "category": category, "type_label": R.label(category) if category else None,
+            "section": own or type_section, "section_override": own, "type_section": type_section,
+            "gross": gross, "allowance": allowance, "budgeted": budgeted,
+            "net": 0 if done else left, "done": done, "paid_by": paid, "in_paid": paid is None or paid > 0 or done,
+            "due_date": due, "paid_date": paid_date, "date": paid_date if done else due,
+            "unpaid_estimate": bool(ln is None and not done and (pay["amount_is_estimate"]
+                                                                 or db.open_estimate(con, pay, found) is not None)),
+            "pay_type": any(k and R.pay_type(k, month, eid) for k in (category, None if ln is None else ln["category"])),
+            "order": [1, due or "", pay["id"]] if ln is None else [0, ln["sort"], ln["id"]]}
+
+
+def _payment_row(con, R, eid, month, as_at, p):
+    """A payment counted as itself (_row), with what the page and prints show of it besides."""
+    found = db.linked_total(con, p)
+    return {**_row(con, R, eid, month, as_at, None, p), "amount": p["amount"], "amount_is_estimate": p["amount_is_estimate"],
+            "bank_details": p["bank_details"], "estimate": db.open_estimate(con, p, found)}
+
+
+def already_paid(rows):
+    """What was actually paid by the balance date, per currency: {total: the money paid (never a budget amount), count:
+    the rows with something paid by then, unknown: those of them paid with no amount recorded, which the total leaves
+    out}."""
+    out = {}
+    for r in rows:
+        if r["in_paid"]:
+            s = out.setdefault(r["currency"], {"total": 0, "count": 0, "unknown": 0})
+            s["count"] += 1
+            if r["paid_by"] is None:
+                s["unknown"] += 1
+            else:
+                s["total"] = round(s["total"] + r["paid_by"], 2)
+    return out
+
+
+def likely_twice(line_rows, unlined):
+    """Pairs of a line with no payment and a payment with no line that look like the same thing, which would then be
+    counted twice: in the same currency, with the same description (capitals aside) or the same recurring payment. Only a
+    line with an amount: one with none (or 0) counts nothing, and linking it would take the payment's money out of what is
+    still to pay. Each row is in one pair at most (both signs first). Nothing is linked here: the page offers Link to
+    line."""
+    words = lambda r: (r["description"] or "").strip().lower()
+    same_words = lambda ln, p: bool(words(ln)) and words(ln) == words(p)
+    same_payee = lambda ln, p: bool(ln["payee_id"]) and ln["payee_id"] == p["payee_id"]
+    tests = (("same description and recurring payment", lambda ln, p: same_words(ln, p) and same_payee(ln, p)),
+             ("same description", same_words), ("same recurring payment", same_payee))
+    free, taken, out = list(unlined), set(), []
+    for why, test in tests:
+        for ln in line_rows:
+            if ln["payment_id"] or ln["line_id"] in taken or not (ln["budgeted"] or 0) > 0:
+                continue
+            p = next((p for p in free if p["currency"] == ln["currency"] and test(ln, p)), None)
+            if p:
+                taken.add(ln["line_id"])
+                free.remove(p)
+                out.append({"line_id": ln["line_id"], "payment_id": p["payment_id"], "currency": ln["currency"],
+                            "line_description": ln["description"], "payment_description": p["description"],
+                            "line_amount": ln["budgeted"], "payment_amount": p["budgeted"], "why": why})
+    order = {ln["line_id"]: i for i, ln in enumerate(line_rows)}
+    return sorted(out, key=lambda x: order[x["line_id"]])
+
+
 def worked_out(con, eid, month, as_at):
-    """A month with no stored budget: its payments out, split at the date the bank balance was taken (as_at): what is
-    still to be paid from that balance (to_pay, part paid ones with only the rest, due what that is the rest of, and
-    estimate set while the lines linked so far fall short of one), with its total per currency, and what was paid by
-    then and so is already out of it. Money received is left out."""
+    """A month with no stored budget: its payments out as rows (_row), split at the date the bank balance was taken
+    (as_at): what is still to be paid from that balance (to_pay, part paid ones with only the rest, due what that is the
+    rest of, and estimate set while the lines linked so far fall short of one), with its total per currency, and what is
+    done: paid by then and so already out of it. Money received is left out."""
+    R = rulebook.get(con)
     to_pay, paid, totals = [], [], {}
     for p in _out_payments(con, eid, month):
-        left = db.still_to_pay(con, p, as_at)
-        row = {k: p[k] for k in ("id", "description", "amount", "currency", "amount_is_estimate", "due_date", "paid_date",
-                                 "bank_details")}
-        if left == 0 and p["paid_date"]:
+        row = _payment_row(con, R, eid, month, as_at, p)
+        row = {**row, "id": p["id"], "to_pay": row["net"], "due": row["budgeted"]}
+        if row["done"]:
             paid.append(row)
         else:
-            found = db.linked_total(con, p)
-            to_pay.append({**row, "to_pay": left, "due": db.budgeted_at(con, p, found), "estimate": db.open_estimate(con, p, found)})
-            _add(totals, p["currency"], left)
+            to_pay.append(row)
+            _add(totals, p["currency"], row["net"])
     return to_pay, paid, totals
 
 
 def view(con, eid, month, as_at):
-    """The stored budget as at a date: each line with what was paid and how that compares, what is still to pay from the
-    balance and what is already out of it (per currency), the month's payments for the link lists, and those not on any
-    line."""
+    """The stored budget as at a date: each line (_row) with what was paid and how that compares; the month's payments
+    with no line (unlined, counted beside the lines); what is still to pay from the balance per currency, over both; what
+    was actually paid by then (already_paid), over both; the sums of the lines against what was paid (sums: lines only);
+    the pairs that look counted twice (double_counts), and typed_and_unlined when there are payments with no line beside
+    lines with no payment and an amount; and the month's payments for the link lists."""
+    R = rulebook.get(con)
     pays = {p["id"]: p for p in _out_payments(con, eid, month)}
-    out, to_pay, in_balance, sums = [], {}, {}, {}
+    out, to_pay, sums = [], {}, {}
     for ln in lines(con, eid, month):
         pay = pays.get(ln["payment_id"]) or (con.execute("SELECT * FROM payments WHERE id = ?", (ln["payment_id"],)).fetchone()
                                               if ln["payment_id"] else None)
@@ -180,40 +382,114 @@ def view(con, eid, month, as_at):
         st = status(ln["amount"], paid, ln["currency"])
         if paid is None and pay and pay["paid_date"]:
             st = {"code": "paid_no_amount", "text": "Paid, no amount", "tone": "grey", "diff": None}
-        left = line_left(con, ln, pay, as_at)
-        done = left == 0 and bool(pay and pay["paid_date"])
+        row = _row(con, R, eid, month, as_at, ln, pay)
         cur = ln["currency"]
         s = sums.setdefault(cur, {"budget": 0, "paid": 0, "diff": 0, "paid_by": 0})
         _add(s, "budget", ln["amount"])
         if paid is not None:
             _add(s, "paid", paid)
             _add(s, "diff", st["diff"])
-            _add(s, "paid_by", paid_by(con, pay, paid, as_at))  # paid against the budget by the balance date (Budget vs paid)
-        _add(in_balance if done else to_pay, cur, ln["amount"] if done else left)
-        out.append({**{k: ln[k] for k in ("id", "description", "details", "amount", "currency", "payment_id")},
-                    "paid": paid, "status": st, "to_pay": left, "in_balance": done,
-                    "due_date": pay["due_date"] if pay else None, "paid_date": pay["paid_date"] if pay else None})
-    linked = {ln["payment_id"] for ln in out if ln["payment_id"]}
-    row = lambda p: {k: p[k] for k in ("id", "description", "amount", "currency", "due_date", "paid_date")}
-    return {"lines": out, "totals": to_pay, "in_balance": in_balance, "sums": sums,
-            "payments": [{**row(p), "line_id": next((x["id"] for x in out if x["payment_id"] == p["id"]), None)} for p in pays.values()],
-            "not_in_budget": [row(p) for p in pays.values() if p["id"] not in linked]}
+            _add(s, "paid_by", money_paid(con, pay, as_at))  # paid against the budget by the balance date (Budget vs paid)
+        if not row["done"]:
+            _add(to_pay, cur, row["net"])
+        out.append({**row, **{k: ln[k] for k in ("id", "details", "amount", "payment_id")},
+                    "paid": paid, "status": st, "to_pay": row["net"], "in_balance": row["done"]})
+    # A payment on any stored line is counted through that line (payment_left reads the same one).
+    on_a_line = {r[0] for r in con.execute(
+        """SELECT l.payment_id FROM budget_lines l JOIN payments p ON p.id = l.payment_id
+           WHERE p.entity_id = ? AND p.month = ?""", (eid, month))}
+    unlined = [_payment_row(con, R, eid, month, as_at, p) for p in pays.values() if p["id"] not in on_a_line]
+    for r in unlined:
+        if not r["done"]:
+            _add(to_pay, r["currency"], r["net"])
+    brief = lambda p: {k: p[k] for k in ("id", "description", "amount", "currency", "due_date", "paid_date")}
+    return {"lines": out, "unlined": unlined, "totals": to_pay, "already_paid": already_paid(out + unlined), "sums": sums,
+            "double_counts": likely_twice(out, unlined),
+            "typed_and_unlined": bool(unlined) and any(not x["payment_id"] and (x["amount"] or 0) > 0 for x in out),
+            "section_names": SECTIONS,
+            "payments": [{**brief(p), "line_id": next((x["id"] for x in out if x["payment_id"] == p["id"]), None)} for p in pays.values()],
+            "not_in_budget": [brief(pays[r["payment_id"]]) for r in unlined]}
+
+
+def rows_as_at(con, eid, month, as_at):
+    """Every row the budget counts as at a date, and what is still to pay per currency: the stored budget's lines and the
+    payments with no line, or for a month with no stored budget its payments out."""
+    if header(con, eid, month):
+        v = view(con, eid, month, as_at)
+        return v["lines"] + v["unlined"], v["totals"]
+    to_pay, paid, totals = worked_out(con, eid, month, as_at)
+    return to_pay + paid, totals
+
+
+def holds_pay(rows):
+    """True when any of what is still to pay in ringgit is a person's pay (_row's pay_type), so a total of it, or a figure
+    worked out from that total, would give a person's pay: by itself, or less the other bills, whose amounts the Overview
+    shows (Due and overdue, Next up). Two such rows may be one person's, and nothing kept says whose they are, so one
+    is enough. A typed line with no type counts as other."""
+    return any(r["pay_type"] and r["currency"] == "MYR" and (r["net"] or 0) > 0 for r in rows)
+
+
+def in_order(R, section, rows):
+    """Rows of one part of the budget in the approval sheet's order: by payment type (TYPE_ORDER, then the other types as
+    Setup orders them, rows with no type last), then the stored lines as the budget orders them, then the payments with
+    no line by due date."""
+    first, setup = TYPE_ORDER[section], list(R.types)
+
+    def rank(category):
+        if category in first:
+            return (0, first.index(category))
+        if category in setup:
+            return (1, setup.index(category))
+        return (2, 0) if category else (3, 0)
+    return sorted(rows, key=lambda r: (rank(r["category"]), r["order"]))
+
+
+def sheet(con, eid, month, as_at=None):
+    """The budget as at a date (None: default_as_at) laid out for the approval sheet, from the same rows as the Budget
+    page (_row has their keys):
+      sections: {'top': rows, 'bottom': rows}, the ringgit rows of each part in the sheet's order (in_order); their net
+      adds up to section_totals, and the two together to totals['MYR'], what is still to pay in ringgit;
+      other: the rows in another currency, never in a ringgit figure, by currency and then in the sheet's order (their
+      totals are in totals, per currency);
+      already_paid: what was actually paid by then, per currency;
+      balance: the bank balance that counts at this date (None: none entered, or the one kept is for another date),
+      saved_balance and saved_as_at: the one kept with the stored budget and its date;
+      funds_to_request, requisition (fund_requisition) and bank (bank_account);
+      stored: whether the month has a stored budget (without one, every row is a payment)."""
+    R = rulebook.get(con)
+    hdr = header(con, eid, month)
+    as_at = as_at or default_as_at(hdr)
+    rows, totals = rows_as_at(con, eid, month, as_at)
+    sections = {s: in_order(R, s, [r for r in rows if r["currency"] == "MYR" and r["section"] == s]) for s in SECTIONS}
+    foreign = [r for r in rows if r["currency"] != "MYR"]
+    other = [r for cur in sorted({r["currency"] for r in foreign}) for s in SECTIONS
+             for r in in_order(R, s, [x for x in foreign if x["currency"] == cur and x["section"] == s])]
+    balance = balance_for(hdr, as_at)
+    return {"stored": bool(hdr), "as_at": as_at, "sections": sections,
+            "section_totals": {s: round(sum(r["net"] or 0 for r in sections[s]), 2) for s in SECTIONS},
+            "other": other, "totals": totals, "already_paid": already_paid(rows),
+            "balance": balance, "saved_balance": balance_of(hdr), "saved_as_at": hdr["as_at"] if hdr else None,
+            "funds_to_request": funds_to_request(totals, balance), "requisition": fund_requisition(hdr, totals, as_at),
+            "bank": bank_account(con, eid)}
 
 
 # ---------- setting up, and editing ----------
 
-def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None):
-    cur = con.execute(
-        """INSERT INTO budget_lines (entity_id, month, description, details, amount, currency, payment_id, payee_id, category, sort)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (eid, month, description, details, amount, currency, pay["id"] if pay else None,
-         pay["payee_id"] if pay else payee_id, pay["category"] if pay else category, sort))
+def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
+              gross=None, allowance=None, section=None):
+    vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,
+            "currency": currency, "payment_id": pay["id"] if pay else None,
+            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": pay["category"] if pay else category, "sort": sort}
+    if ready(con):
+        vals.update(gross=gross, allowance=allowance, section=section)
+    cur = con.execute(f"INSERT INTO budget_lines ({', '.join(vals)}) VALUES ({', '.join('?' * len(vals))})", tuple(vals.values()))
     return cur.lastrowid
 
 
 def _from_payment(con, eid, month, sort, p):
+    gross, allowance = _payee_figures(con, p["payee_id"])
     return _new_line(con, eid, month, sort, p["description"], p["bank_details"], db.budgeted_at(con, p, db.linked_total(con, p)),
-                     p["currency"], p)
+                     p["currency"], p, gross=gross, allowance=allowance)
 
 
 def _match(old, free, want):
@@ -237,12 +513,20 @@ def _match(old, free, want):
 def _copy(con, eid, month, prev):
     """The previous month's lines, with their amounts, details and order, each linked to this month's payment of the
     same payee (the one with the same description once the month names move on, if the payee has several), else to the
-    one whose description is the same then; no match stays unlinked."""
+    one whose description is the same then; no match stays unlinked. Each takes the gross and allowance of its recurring
+    payment (the matched payment's; the line's own when there is none or it was added by hand) when that has either, else
+    the previous line's (_own_figures: not when they are another recurring payment's), and keeps the line's own budget
+    section."""
     old = lines(con, eid, prev)
     match = _match(old, _out_payments(con, eid, month), lambda ln: next_month_text(ln["description"]).strip().lower())
     for i, ln in enumerate(old):
+        pay = match.get(ln["id"])
+        payee_id = (pay and pay["payee_id"]) or ln["payee_id"]
+        theirs = _payee_figures(con, payee_id)
+        gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
+        of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
         _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
-                  match.get(ln["id"]), ln["payee_id"], ln["category"])
+                  pay, of, ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
     return len(old)
 
 
@@ -253,10 +537,22 @@ def link_new(con, eid, month):
         return
     free = [p for p in _out_payments(con, eid, month)
             if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
-    open_ = [ln for ln in lines(con, eid, month) if not ln["payment_id"]]
-    for lid, p in _match(open_, free, lambda ln: ln["description"].strip().lower()).items():
-        con.execute("UPDATE budget_lines SET payment_id = ?, payee_id = ?, category = ? WHERE id = ?",
-                    (p["id"], p["payee_id"], p["category"], lid))
+    open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
+    for lid, p in _match(list(open_.values()), free, lambda ln: ln["description"].strip().lower()).items():
+        sets = {"payment_id": p["id"], "payee_id": _line_payee(con, open_[lid], p, figures(open_[lid])),
+                "category": p["category"], **_taken_on_link(con, open_[lid], p)}
+        con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
+
+
+def _taken_on_link(con, ln, p):
+    """What changes on a line's gross and allowance when it becomes linked to payment p: with neither of its own, or with
+    only what was carried from another recurring payment (_own_figures), it takes those of the payment's recurring
+    payment, empty where that has none. A payment added by hand has none to take or to say they are another's: nothing
+    changes."""
+    if _own_figures(con, ln, p["payee_id"]) != (None, None):
+        return {}
+    theirs = _payee_figures(con, p["payee_id"])
+    return {} if theirs == figures(ln) else dict(zip(("gross", "allowance"), theirs))
 
 
 def set_up(con, eid, month):
@@ -266,7 +562,10 @@ def set_up(con, eid, month):
         raise ValueError("This month's budget is already set up.")
     con.execute("INSERT INTO budgets (entity_id, month, set_up_at) VALUES (?, ?, ?)", (eid, month, db.now()))
     prev = db.shift_month(month, -1)
-    if header(con, eid, prev):
+    before = header(con, eid, prev)
+    if before:
+        if _column(before, "buffer_pct") is not None:  # the buffer carries on; the fund requisition is chosen each month
+            con.execute("UPDATE budgets SET buffer_pct = ? WHERE entity_id = ? AND month = ?", (before["buffer_pct"], eid, month))
         n, how = _copy(con, eid, month, prev), f"copied from {db.month_label(prev)}"
     else:
         for i, p in enumerate(_out_payments(con, eid, month)):
@@ -286,6 +585,28 @@ def _amount(v):
     if not math.isfinite(n) or n < 0:
         raise ValueError("Enter an amount of 0 or more.")
     return round(n, 2)
+
+
+def _figure(v, label):
+    """A line's gross or allowance from the page: None for empty, else an amount of 0 or more to the cent."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = math.nan if isinstance(v, bool) else float(v)
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not 0 <= n <= rules.MOST_BUDGET_FIGURE:  # not a number fails it too
+        raise ValueError(f"{label}: enter an amount of 0 or more, or leave it empty.")
+    return round(n, 2) + 0.0
+
+
+def _section(v):
+    """A line's own budget section: None (follow its payment type), 'top' or 'bottom'."""
+    if v in (None, ""):
+        return None
+    if not isinstance(v, str) or v not in SECTIONS:
+        raise ValueError("Section: follow the payment type, or choose " + " or ".join(SECTIONS.values()) + ".")
+    return v
 
 
 def _linkable(con, ln, pid):
@@ -326,6 +647,10 @@ def update_line(con, lid, fields):
     ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
     if not ln:
         raise LookupError("This line has already been removed.")
+    if fields.get("if_unlinked") and ln["payment_id"]:  # Link to line, pressed on a page that may be behind
+        if ln["payment_id"] == fields.get("payment_id"):
+            return  # already as asked: nothing is written again
+        raise ValueError("This line is on another payment now, so it was left as it is.")
     sets = {}
     if "description" in fields:
         sets["description"] = (fields["description"] or "").strip()
@@ -333,12 +658,27 @@ def update_line(con, lid, fields):
         sets["details"] = (fields["details"] or "").strip() or None
     if "amount" in fields:
         sets["amount"] = _amount(fields["amount"])
+    taken = {}
     if "payment_id" in fields:
         pid = fields["payment_id"] or None
         sets["payment_id"] = pid
         if pid:
             p = _linkable(con, ln, pid)
-            sets.update(payee_id=p["payee_id"], category=p["category"])
+            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)), category=p["category"])
+            if pid != ln["payment_id"]:
+                taken = _taken_on_link(con, ln, p)
+    if ready(con):
+        if "gross" in fields:
+            sets["gross"] = _figure(fields["gross"], "Gross")
+        if "allowance" in fields:
+            sets["allowance"] = _figure(fields["allowance"], "Allowance / Insurances")
+        if "section" in fields:
+            sets["section"] = _section(fields["section"])
+        # What the same change types wins over the recurring payment's. A line with no figures then takes neither; one
+        # losing another recurring payment's loses the one not typed too.
+        if figures(ln) != (None, None) or not {"gross", "allowance"} & set(sets):
+            for k, v in taken.items():
+                sets.setdefault(k, v)
     if sets:
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
         db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'} "
@@ -366,9 +706,31 @@ def update_header(con, eid, month, fields):
         sets["balance"] = None if fields["balance"] in (None, "") else _balance(fields["balance"])
     if "as_at" in fields:
         sets["as_at"] = fields["as_at"] or None
+    if ready(con):
+        if "buffer_pct" in fields:
+            sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
+                                                "Buffer: enter a percentage from 0 to 100, with at most 2 decimals, or leave it empty.")
+        if "requisition" in fields:
+            sets["requisition"] = _kept_as_typed(fields["requisition"], rules.MOST_BUDGET_FIGURE,
+                                                 "Fund requisition: enter an amount of 0 or more, with at most 2 decimals, "
+                                                 "or leave it empty to use the suggestion.")
     if sets:
         con.execute(f"UPDATE budgets SET {', '.join(k + ' = ?' for k in sets)} WHERE entity_id = ? AND month = ?",
                     (*sets.values(), eid, month))
+
+
+def _kept_as_typed(v, most, refusal):
+    """A figure the app keeps exactly as typed: None for empty; else 0 to most with at most 2 decimals. One it would have
+    to round or change is refused instead."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = math.nan if isinstance(v, bool) else float(v)
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not math.isfinite(n) or not 0 <= n <= most or round(n, 2) != n:
+        raise ValueError(refusal)
+    return n + 0.0  # -0 is 0
 
 
 def _balance(v):

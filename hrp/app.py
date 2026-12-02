@@ -15,7 +15,7 @@ from urllib.parse import quote
 import pyzipper
 from flask import Flask, abort, g, jsonify, make_response, request, send_file
 
-from . import (appsettings, audit, auditpack, auditread, books, booksexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
+from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budgetexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
                sqlimport, statements, statutory, bankrecpdf, formcode)
 from . import einvoicebook
@@ -351,11 +351,14 @@ def _budget(c, eid, month, as_at):
 
 @app.get("/api/budget")
 def budget():
-    """The month's stored budget when it has one (as at the date asked for, else the one kept with it), else the list worked
-    out from its payments, which can be set up (POST /api/budget/setup). The ringgit bank balance is read only from the
-    stored budget (balance: None while none is entered, and always for a month not set up); funds_to_request is what is
-    still to pay in ringgit less that balance, None while there is no balance (never worked out from a blank as 0). bank:
-    the company's own account the balance is for, from Setup (budget.bank_account), which names the bank on the page."""
+    """The month's stored budget when it has one (as at the date asked for, else the one kept with it; budget.view: its
+    lines and the payments with no line), else the list worked out from its payments (budget.worked_out), which can be set
+    up (POST /api/budget/setup). The ringgit bank balance is read only from the stored budget (balance: None while none
+    is entered, and always for a month not set up); funds_to_request is what is still to pay in ringgit less that
+    balance, None while there is no balance (never worked out from a blank as 0). requisition: the buffer, the typed fund
+    requisition, the suggestion and the figure used (budget.fund_requisition). already_paid: what was actually paid by the
+    balance date, per currency. bank: the company's own account the balance is for, from Setup (budget.bank_account),
+    which names the bank on the page."""
     eid, month = int(request.args["entity"]), month_from(request.args.get("month"))
     c = con()
     e = entity(c, eid)
@@ -369,9 +372,12 @@ def budget():
         # Funds to request only when the balance is for this date: a balance kept for another date is never set against
         # what is still to pay now (None, and the page says which date the balance is for).
         return jsonify({**out, "saved_as_at": hdr["as_at"], **v,
-                        "funds_to_request": stored.funds_to_request(v["totals"], stored.balance_for(hdr, as_at))})
+                        "funds_to_request": stored.funds_to_request(v["totals"], stored.balance_for(hdr, as_at)),
+                        "requisition": stored.fund_requisition(hdr, v["totals"], as_at)})
     to_pay, paid, totals = _budget(c, eid, month, as_at)
     return jsonify({**out, "saved_as_at": None, "to_pay": to_pay, "paid": paid, "totals": totals, "funds_to_request": None,
+                    "requisition": stored.fund_requisition(None, totals, as_at),
+                    "already_paid": stored.already_paid(to_pay + paid), "section_names": stored.SECTIONS,
                     "previous": bool(stored.header(c, eid, db.shift_month(month, -1)))})
 
 
@@ -1005,7 +1011,8 @@ def payees():
 
 
 PAYEE_FIELDS = ("name", "category", "desc_template", "amount", "amount_varies", "month_offset", "due_day", "bank_details",
-                "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id")
+                "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id",
+                "gross", "allowance")
 
 
 @app.post("/api/payees")
@@ -1015,7 +1022,8 @@ def save_payee():
     taken here for older callers."""
     b = _body()
     c = con()
-    vals = {k: b.get(k) for k in PAYEE_FIELDS if k in b and (k != "party_id" or partybook.ready(c))}
+    vals = {k: b.get(k) for k in PAYEE_FIELDS if k in b and (k != "party_id" or partybook.ready(c))
+            and (k not in ("gross", "allowance") or stored.ready(c))}
     if not isinstance(vals.get("name"), str) or not vals["name"].strip():
         return err("Give the payee a name.")
     vals.setdefault("desc_template", vals["name"].strip() + " - {M}")
@@ -1063,6 +1071,7 @@ def save_payee():
     new = c.execute("SELECT * FROM payees WHERE id = ?", (pid,)).fetchone()
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
+    changes += stored.fill_from_payee(c, old, new)  # gross and allowance onto its budget lines that have neither
     c.commit()
     return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept})
 
@@ -3127,13 +3136,13 @@ def export_month():
 @audited_read("budget export")
 def export_budget():
     """The month's budget as an Excel file: the stored budget, or the list worked out from the payments while none is set
-    up (reports.budget_workbook)."""
+    up, laid out as the approval sheet (budgetexcel.budget_workbook)."""
     c = con()
     e = _entity_arg(c)
     month = month_from(request.args.get("month"))
     as_at = day_from(request.args["as_at"]) if request.args.get("as_at") else None
     try:
-        wb = reports.budget_workbook(c, e, month, as_at)
+        wb = budgetexcel.budget_workbook(c, e, month, as_at)
     except LookupError as ex:
         return err(str(ex), 404)
     return send_file(io.BytesIO(reports.workbook_bytes(wb)), mimetype=XLSX, as_attachment=True,

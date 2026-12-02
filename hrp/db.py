@@ -379,7 +379,27 @@ MIGRATIONS = [
     #     sign-off it undid; and the key the printed forms' check is worked out with is kept apart (made on the first
     #     form printed, never copied into the audit trail or a setup file). Empty to begin with. Nothing else changes.
     lambda con: _recon_signoff(con),
+    # 42. What the budget's approval sheet needs: optional gross and allowance/insurances on recurring payments and budget
+    #     lines (shown only: they change no total), a line's own budget section, each budget's buffer percentage and fund
+    #     requisition, and on each money-out payment type the budget section its payments go in (salary, director
+    #     allowance, consultant fees and both claim types at the top, every other at the bottom). The new boxes are empty;
+    #     only the payment types are filled in. Nothing else in the records changes.
+    lambda con: _budget_sheet_columns(con),
 ]
+
+
+def _budget_sheet_columns(con):
+    for table, cols in (("payees", ("gross", "allowance")), ("budget_lines", ("gross", "allowance"))):
+        for col in cols:
+            add_column(con, table, col, "REAL")
+    add_column(con, "budget_lines", "section", "TEXT")
+    add_column(con, "budgets", "buffer_pct", "REAL")
+    add_column(con, "budgets", "requisition", "REAL")
+    add_column(con, "payment_types", "budget_section", "TEXT")
+    top = ", ".join("?" * len(rules.BUDGET_TOP))
+    con.execute(f"""UPDATE payment_types SET budget_section = CASE WHEN key IN ({top}) THEN 'top' ELSE 'bottom' END
+                    WHERE direction = 'out' AND budget_section IS NULL""", rules.BUDGET_TOP)
+    rulebook.forget(con)
 
 LINE_LINKS = """
 CREATE TABLE IF NOT EXISTS statement_line_payments (

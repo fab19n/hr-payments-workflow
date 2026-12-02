@@ -59,10 +59,12 @@ STAT_COLS = ("kind", "label", "payable_code", "employer_code", "due_day", "activ
 PARTY_COLS = ("kind", "name", "short_name", "sql_code", "tin", "brn", "match_words", "gl_code", "active", "sort",
               "notes") + PRINT_PARTY_COLS
 PAYEE_COLS = ("name", "category", "direction", "desc_template", "amount", "amount_varies", "month_offset", "due_day",
-              "bank_details", "reference", "match_words", "start_date", "end_date", "active", "sort", "notes")
+              "bank_details", "reference", "match_words", "start_date", "end_date", "active", "sort", "notes",
+              "gross", "allowance")  # update 42: shown on the budget only; a file without them leaves them empty
 ADVANCE_COLS = ("monthly_deduction", "start_month", "end_month", "note")
 NAME_COLS = ("company", "name", "confirmed_at", "confirmed_by")  # printed company names (updates 36 and 37)
-TYPE_COLS = {"payment_types": ("key", "label", "plural", "direction", "legal_due_offset", "legal_due_day", "active", "sort", "notes"),
+TYPE_COLS = {"payment_types": ("key", "label", "plural", "direction", "legal_due_offset", "legal_due_day", "active", "sort", "notes",
+                              "budget_section"),  # update 42: a file without it leaves the type's part as it is
              "doc_types": ("key", "label", "singular", "plural", "pack_order", "from_sql", "active", "sort", "notes")}
 WORD_COLS = {"guess_words": ("label", "words", "payment_type", "active", "sort", "notes"),
              "hint_words": ("label", "words", "payment_type", "active", "sort", "notes"),
@@ -473,7 +475,8 @@ class _Import:
                     if key in seen:
                         raise Refused("this key is in the file twice.")
                     seen.add(key)
-                    fields = {k: r[k] for k in cols if k in r and k not in ("active", "sort")}
+                    fields = {k: r[k] for k in cols if k in r and k not in ("active", "sort")
+                              and not (k == "budget_section" and r[k] is None)}  # empty: nothing to change
                     have = self.con.execute(f"SELECT id FROM {kind} WHERE key = ?", (key,)).fetchone()
                     if have:  # the app's own row (update 20): changed as Setup would, its system flag kept
                         rid = have[0]

@@ -138,44 +138,29 @@ def due(con, e, month, today):
 
 def funds(con, e, month, today):
     """Funds to request for the month: what is still to pay in ringgit less the bank balance kept with the stored budget,
-    on the budget's balance date (slice 8's rules: never worked out from a blank balance). bank: the label of the
-    company's own account the balance is for (budget.bank_account), never its number. When what is still to pay is pay alone
-    (only pay-type payments left: a salary, a director's allowance), no figure is given at all (pay_only: funds,
-    still_to_pay and the balance None), as the funds less the balance the Bank card shows would give that pay."""
+    on the budget's balance date (slice 8's rules: never worked out from a blank balance), counting what the Budget counts
+    (budget.rows_as_at: its lines and the payments with no line). bank: the label of the company's own account the balance
+    is for (budget.bank_account), never its number. While any pay is still to pay in ringgit (budget.holds_pay: a pay-type
+    row, a salary or a director's allowance, a salary line that lost its payment included), no figure is given at all
+    (pay_hidden: funds, still_to_pay and the balance None): still to pay, or the funds and the balance together, less the
+    other bills Due and overdue and Next up show, would give that pay."""
     eid = e["id"]
     if not _set_up(con, eid, month):
         return {"empty": NO_CHECKLIST, "set_up": False}
     hdr = budget.header(con, eid, month)
     as_at = budget.default_as_at(hdr)
-    totals = budget.view(con, eid, month, as_at)["totals"] if hdr else budget.worked_out(con, eid, month, as_at)[2]
+    rows, totals = budget.rows_as_at(con, eid, month, as_at)
     bal = budget.balance_for(hdr, as_at)
     acct = budget.bank_account(con, eid)["account"]
     out = {"set_up": True, "stored": bool(hdr), "as_at": as_at, "still_to_pay": round(totals.get("MYR") or 0, 2),
            "balance": bal, "funds": budget.funds_to_request(totals, bal), "bank": acct["label"] if acct else None}
     if bal is None:
         out["empty"] = "Enter the bank balance to see funds to request"
-    if _pay_only(con, e, month, as_at, bool(hdr)):
-        # The funds would be that pay less the balance, which the Bank card shows: no figure at all, only where to see it.
-        out.update({"still_to_pay": None, "balance": None, "funds": None, "pay_only": True,
-                    "empty": "Funds to request: salaries only, open the Budget"})
+    if budget.holds_pay(rows):
+        # Any of these figures would help give that pay away: none at all, only where to see them.
+        out.update({"still_to_pay": None, "balance": None, "funds": None, "pay_hidden": True,
+                    "empty": "Funds to request: salaries still to pay, open the Budget"})
     return out
-
-
-def _pay_only(con, e, month, as_at, stored):
-    """True when what is still to pay in ringgit for the month is made of pay-type payments alone (rulebook.pay_type)."""
-    R = rulebook.get(con)
-    pay = other = 0
-    for p in con.execute("SELECT * FROM payments WHERE entity_id = ? AND month = ? AND direction = 'out' AND currency = 'MYR'",
-                         (e["id"], month)).fetchall():
-        if (budget.payment_left(con, p, as_at) or 0) > 0:
-            if R.pay_type(p["category"], month, e["id"]):
-                pay += 1
-            else:
-                other += 1
-    if stored:  # a budget line of its own (no payment behind it) is never pay
-        other += con.execute("""SELECT COUNT(*) FROM budget_lines WHERE entity_id = ? AND month = ? AND payment_id IS NULL
-                                AND currency = 'MYR' AND COALESCE(amount, 0) > 0""", (e["id"], month)).fetchone()[0]
-    return bool(pay) and not other
 
 
 def unapproved(con, e, month, today):

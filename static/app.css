@@ -1019,6 +1019,12 @@ a.stat:hover { border-color: var(--accent-solid); background: var(--accent-soft)
 .ok-tick .glyph { width: 14px; height: 14px; }
 .bud-bal .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .bud-bal .banner .glyph { width: 18px; height: 18px; flex: none; }
+.bud-req { padding: 18px 22px; gap: 10px; }
+.bud-req h2 { font-size: 15px; }
+.bud-req-s { display: flex; flex-direction: column; gap: 6px; }
+.bud-req-k { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.bud-req-s b { display: flex; align-items: center; min-height: 44px; font-size: 18px; font-variant-numeric: tabular-nums; }
+.bud-req-s .note, .bud-req > .note { color: var(--muted); font-size: 13px; }
 .bud-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .stat.bud-stat { background: var(--surface); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bud-stat .t { color: var(--ink-2); font-weight: 500; font-size: 14px; }
@@ -1050,12 +1056,22 @@ a.stat:hover { border-color: var(--accent-solid); background: var(--accent-soft)
 .bud-all { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; font-weight: 600; }
 .bud-all input, .bud-tbl input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent-solid); }
 .bud-unlinked { padding: 10px 20px; background: var(--warn-wash); border-top: 1px solid var(--warn-line); border-bottom: 1px solid var(--warn-line); color: var(--warn); font-size: 13px; }
+.bud-unlinked + .bud-unlinked { border-top: 0; }
+.bud-twice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.bud-twice .glyph { width: 18px; height: 18px; flex: none; }
+.bud-twice span { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
 .bud-cur { border-top: 1px solid var(--line); }
 .bud-cur-h { padding: 10px 20px; font-weight: 600; background: var(--btn-off); }
 .bud-tbl { min-width: 1040px; font-size: 13px; }
 .bud-tbl td { vertical-align: top; }
 .bud-tbl td.bl-no { padding-top: 14px; }
 .bud-tbl .cell[data-f=description] { min-width: 16ch; }
+/* A line's part of the budget, gross and allowance, under its description: they wrap and take the column's width, so the table gets no wider. */
+.bl-sheet { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+.bl-sheet label { flex: 1 1 7rem; min-width: 0; display: grid; gap: 2px; align-content: start; font-size: 12px; color: var(--ink-2); }
+.bl-sheet label.bl-sec { flex-basis: 100%; }
+.bud-tbl .bl-sheet .cell { width: 100%; min-width: 0; }
+.bl-sheet input.num { text-align: right; }
 .bl-paid { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-variant-numeric: tabular-nums; }
 .bl-act { justify-content: flex-end; flex-wrap: nowrap; }
 .ghost.icon-only { width: 36px; padding: 0; justify-content: center; }

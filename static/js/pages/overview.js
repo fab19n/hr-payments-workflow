@@ -70,12 +70,11 @@ const OV_CARDS = {
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
       // No balance entered: the funds are not known, so no total is drawn while any company's are (unknown).
-      // Pay alone left to pay (pay_only): no figure, as it would show that pay; only where to see it.
-      if (c.funds == null) return c.pay_only ? { empty: c.empty, short: "Salaries only", unknown: true, why: "salaries only, open the Budget" }
+      // Pay still to pay (pay_hidden): no figure, as it would help give that pay away; only where to see it.
+      if (c.funds == null) return c.pay_hidden ? { empty: c.empty, short: "Salaries to pay", unknown: true, why: "salaries still to pay, open the Budget" }
         : { empty: c.empty, short: "Balance not entered", unknown: true };
       return { u: "RM", n: c.funds, head: money0(c.funds), line: money(c.funds), note: c.funds ? "to cover what's still to pay" : "the balance covers what's still to pay",
-        bit: c.pay_only ? `${c.code}: what is still to pay is pay alone, so it is not shown here.`
-          : `${c.code}: still to pay ${money(c.still_to_pay)}, less ${money(c.balance)} in ${c.bank || "the bank"} on ${shortDate(c.as_at)}.` };
+        bit: `${c.code}: still to pay ${money(c.still_to_pay)}, less ${money(c.balance)} in ${c.bank || "the bank"} on ${shortDate(c.as_at)}.` };
     },
     unknownWhy: "bank balance not entered", partial: "none",
     sum: L => ({ head: money0(L.reduce((s, x) => s + x.n, 0)), note: "to cover what's still to pay" }) },
