@@ -581,6 +581,19 @@ def keep_pay_type(con, pid):
         con.execute("UPDATE budget_lines SET category = ? WHERE id = ?", (p["category"], ln["id"]))
 
 
+def delete_payments(con, pids):
+    """The one way a payment is deleted (nothing else in hrp/ runs DELETE FROM payments; synthetic_tests/overview_pay_privacy_test
+    reads the code to make sure). A budget line keeps no payment once its payment is gone (budget_lines.payment_id is ON DELETE SET
+    NULL) and is then pay or not by its own stored type (is_pay_row), so each payment's line first takes the payment's type when that
+    is pay and its own is not (keep_pay_type): a pay amount, which data made before payments were retyped this way can hold on a type
+    that is not pay, never shows as a bill's once its payment is removed. In the caller's transaction: a deletion that fails or is
+    undone takes the line's change with it."""
+    pids = list(pids)
+    for pid in pids:
+        keep_pay_type(con, pid)
+    con.executemany("DELETE FROM payments WHERE id = ?", [(i,) for i in pids])
+
+
 def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
               gross=None, allowance=None, section=None):
     vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,

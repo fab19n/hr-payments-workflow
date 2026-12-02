@@ -18,6 +18,10 @@ checked to be exactly the bills' (the Budget's still to pay less the pay), the s
 A payment retyped to pay after its line was made makes its line pay, so the pay stays out of every figure when the payment is removed or
 the month is copied on; a line moved onto a pay payment becomes pay for good (a bill moved there by mistake is left out, a documented limit).
 
+A line left with a type that is not pay under a payment that is pay (what code before round 4 left) is put right whenever the payment is deleted, by
+each route that does it (Remove, Tidy up months, undoing the last bank line of a payment made from it, unlinking the SQL voucher a payment was made from,
+stopping the recurring payment it came from), through budget.delete_payments, the one place a payment is deleted (the test reads the code to check).
+
 A salary's line moved onto a bill's payment (or linked again after the payment was retyped, by the app's own link, or by next month's
 copy) stays a salary's, so the bill is pay to all three and no figure is the salary.
 
@@ -655,6 +659,117 @@ for eid in (PVA, PVB):
         check(f"a line left with a type that is not pay under a payment that is pay now ({'second' if eid == PVB else 'first'} company, {how.replace('legacy_', '')}): "
               f"it is a salary's line once copied on with its payment's type, or taken off its payment, and the card is the bill alone",
               cat_of(line) == "salary" and card == BILL and not found, (cat_of(line), card, sums, found))
+
+# ---------- a line left with a type that is not pay under a payment that is pay (data made before round 4), and every way a payment is deleted ----------
+# Rule: the pay stays out of the card, Due and overdue and Next up when its payment is deleted, by whichever route. budget_lines.payment_id is ON
+# DELETE SET NULL, so the line's stored type is all that is left of the payment, and budget.delete_payments (the one place a payment is deleted)
+# puts it right first. The state older code left is made by direct writes: the payment a salary, its line still 'other'.
+PRIOR = db.shift_month(M, -1)
+ctx = {}
+
+
+def legacy_world(eid, mon, cur="MYR", make=None):
+    """A person's pay (made by make(eid, mon, cur) when it is made another way than by hand, typed 'other') and a water bill on lines of a stored
+    budget for the month; then the payment a salary and its line 'other' by direct writes, as older code left it. Returns (payment, line)."""
+    wipe(PVA)
+    wipe(PVB)
+    sal = make(eid, mon, cur) if make else mpay(eid, mon, "Pay Aldous - test", "other", P1, 13, cur=cur)
+    mpay(eid, mon, "Water for A - test", "utility", BILL, 13, cur=cur)
+    if mon != M:
+        c.post(BASE + "/api/months/open", headers=H, json={"entity_id": eid, "month": mon})
+    j("post", "/api/budget/setup", json={"entity_id": eid, "month": mon})
+    j("post", "/api/budget/header", json={"entity_id": eid, "month": mon, "balance": 100, "as_at": f"{mon}-10"})
+    line = q("SELECT id FROM budget_lines WHERE payment_id = ?", (sal,))[0]["id"]
+    write("the state older code left: the payment a salary, its line not", ("UPDATE payments SET category = 'salary' WHERE id = ?", (sal,)),
+          ("UPDATE budget_lines SET category = 'other' WHERE id = ?", (line,)))
+    return sal, line
+
+
+def legacy_route(name, eid, cur, mon, go, make=None):
+    """The legacy state, then the payment deleted by the route go(payment, company); what the line, the card and every other figure show."""
+    sal, line = legacy_world(eid, mon, cur, make)
+    want_card = BILL if cur == "MYR" else 0   # the card gives ringgit only
+    state = (cat_of(line), q("SELECT category FROM payments WHERE id = ?", (sal,))[0]["category"])
+    linked = seen(eid, mon)
+    go(sal, eid)
+    gone = not q("SELECT 1 FROM payments WHERE id = ?", (sal,))
+    kept = q("SELECT category, payment_id, amount FROM budget_lines WHERE id = ?", (line,))
+    card, sums, found = seen(eid, mon)
+    check(f"a line of type 'other' under a payment that is a salary now, the payment deleted by {name}: the line becomes a salary's, so the card is the "
+          f"bill alone and no figure shown is the pay (the card less Due and overdue was the salary)",
+          state == ("other", "salary") and linked[0] == want_card and not linked[2] and gone
+          and kept == [{"category": "salary", "payment_id": None, "amount": P1}] and card == want_card and P1 not in sums.values() and not found,
+          (state, linked, gone, kept, card, sums, found))
+
+
+def tidy(sal, eid):
+    j("post", f"/api/entities/{eid}/first-month", json={"month": M})
+    j("post", "/api/months/tidy", json={"entity_id": eid, "reason": "test: the months before the first month tracked"})
+    write("no first month again", ("UPDATE entities SET first_month = NULL WHERE id = ?", (eid,)))
+
+
+def made_from_bank_line(eid, mon, cur):
+    """A payment made by 'Create payment and link' from a bank line of the pay's amount (on a statement with other lines beside it)."""
+    statement(eid)
+    sid = q("SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?", (eid,))[0]["id"]
+    ctx["line"] = write("a line to explain", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, payment_id, status) "
+                                              "VALUES (?, 9, ?, 'TRANSFER TEST', ?, 1, NULL, 'unmatched')", (sid, day(13), -P1)))[0]
+    j("post", f"/api/statement-lines/{ctx['line']}", json={"create_payment": {"description": "Pay Aldous - test", "category": "other"}})
+    return q("SELECT payment_id FROM statement_lines WHERE id = ?", (ctx["line"],))[0]["payment_id"]
+
+
+def made_from_voucher(eid, mon, cur):
+    """A payment made by 'Create payment' from an SQL voucher of the pay's amount."""
+    imp = write("an import", ("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'test.xlsx', ?, 1, 0)", (eid, db.now())))[0]
+    ctx["entry"] = write("a voucher", ("INSERT INTO sql_entries (import_id, entity_id, doc_no, doc_date, description, payee, amount, direction, doc_type, kind, "
+                                       "status) VALUES (?, ?, 'PV-R5-1', ?, 'Pay Aldous - test', 'Test payee', ?, 'out', 'PV', 'payment', 'unlinked')",
+                                       (imp, eid, day(13), P1)))[0]
+    j("post", f"/api/sql/entries/{ctx['entry']}", json={"create_payment": {"category": "other"}})
+    return q("SELECT payment_id FROM sql_entries WHERE id = ?", (ctx["entry"],))[0]["payment_id"]
+
+
+def recurring_pay(eid, mon, cur):
+    """A recurring payment whose payment for the month nobody has touched (typed a salary: what the payee plans)."""
+    ctx["payee"] = j("post", "/api/payees", json={"entity_id": eid, "name": "Aldous recurring r5 - test", "category": "salary", "amount": P1, "due_day": 28,
+                                                  "month_offset": 1, "account_id": ACCT[(CODE[eid], "MYR")]})["id"]
+    return q("SELECT id FROM payments WHERE payee_id = ? AND month = ?", (ctx["payee"], mon))[0]["id"]
+
+
+for eid, cur in ((PVA, "MYR"), (PVB, "MYR"), (PVA, "USD")):
+    where = f"{'second company' if eid == PVB else 'first company'}{', pay in dollars' if cur == 'USD' else ''}"
+    legacy_route(f"Remove ({where})", eid, cur, M, lambda sal, eid: j("delete", f"/api/payments/{sal}"))
+    legacy_route(f"Tidy up the months before the first month tracked ({where})", eid, cur, PRIOR, tidy)
+    if cur == "MYR":
+        legacy_route(f"undoing the last bank line of a payment made from it ({where})", eid, cur, M,
+                     lambda sal, eid: j("post", f"/api/statement-lines/{ctx['line']}", json={"payment_id": None}), make=made_from_bank_line)
+        legacy_route(f"unlinking the SQL voucher a payment was made from ({where})", eid, cur, M,
+                     lambda sal, eid: j("post", f"/api/sql/entries/{ctx['entry']}/unlink", json={}), make=made_from_voucher)
+        legacy_route(f"stopping the recurring payment it came from ({where})", eid, cur, M,
+                     lambda sal, eid: j("post", f"/api/payees/{ctx['payee']}/stop", json={"reason": "test: stopped"}), make=recurring_pay)
+
+# A deletion that fails leaves no half change: the line's new type goes back with the rest (a document still on the payment stops the delete, as it would
+# on a route that did not clear it first), nothing committed.
+sal, line = legacy_world(PVA, M)
+write("a document on the payment", ("INSERT INTO documents (payment_id, entity_id, month, doc_type, original_name, stored_path, sha256, size, uploaded_at) "
+                                            "VALUES (?, ?, ?, 'invoice', 'test.pdf', 'x', 'x', 1, ?)", (sal, PVA, M, db.now())))
+con = db.connect()
+con.arm("user", "test: a deletion that fails")
+try:
+    budget.delete_payments(con, [sal])
+    failed = None
+except sqlite3.IntegrityError as ex:
+    failed = str(ex)
+con.rollback()
+con.disarm()
+con.close()
+check("a deletion that fails leaves no half change: the payment stays and its line keeps the type it had",
+      failed is not None and q("SELECT category FROM payments WHERE id = ?", (sal,)) == [{"category": "salary"}] and cat_of(line) == "other", (failed, cat_of(line)))
+write("the document taken off again", ("DELETE FROM documents WHERE payment_id = ?", (sal,)))
+
+# Nothing deletes from payments but budget.delete_payments, so a route added later can't forget the line.
+hrp_dir = Path(budget.__file__).parent
+raw = {f.name: len(re.findall(r"""execute(?:many)?\(\s*f?["']DELETE\s+FROM\s+payments\b""", f.read_text(encoding="utf-8"), re.I)) for f in hrp_dir.glob("*.py")}
+check("no code in hrp/ deletes from payments but budget.delete_payments", {k: v for k, v in raw.items() if v} == {"budget.py": 1}, {k: v for k, v in raw.items() if v})
 
 # A typed line linked to a pay payment (it takes the payment's type), then the payment removed.
 wipe(PVA)
