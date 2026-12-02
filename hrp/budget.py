@@ -69,6 +69,38 @@ def _line_payee(con, ln, p, held):
     return ln["payee_id"] if held != (None, None) and held == _payee_figures(con, ln["payee_id"]) else None
 
 
+def carried_from(con, ln, pay):
+    """The name of the recurring payment a line's gross and allowance were carried from, when the page should say so (with
+    a Clear button), else None. All of these hold: the line holds either figure and they are the two its recurring payment
+    holds now (so the app carried them, and no person typed or changed them: _own_figures tells them apart the same way);
+    the line still counts as that recurring payment's; and its payment (pay) has no recurring payment of its own, or it has
+    no payment. The app can't know whose they should be there: a line moved from the wrong person's payment to one added by
+    hand keeps them (the same path as a payment deleted and added again by hand)."""
+    if not ready(con) or not ln["payee_id"] or figures(ln) == (None, None) or (pay is not None and pay["payee_id"]):
+        return None
+    if figures(ln) != _payee_figures(con, ln["payee_id"]):
+        return None
+    return con.execute("SELECT name FROM payees WHERE id = ?", (ln["payee_id"],)).fetchone()["name"]
+
+
+def clear_carried(con, ln):
+    """Clear, pressed beside the note carried_from asks for: empties the line's gross and allowance and takes the line off
+    that recurring payment, so that neither fill_from_payee (it fills the lines of a recurring payment), next month's copy
+    nor the app's own link (both take a recurring payment's figures for a line that is its) puts them back; a later link to
+    a payment of a recurring payment still takes that one's, as for any line with none. Only what carried_from says is
+    carried is cleared: figures a person has typed or changed since the page was read are left, with a message. Figures
+    already empty: nothing to do (a second press, or another tab's). Changes no payment and no total."""
+    if not ready(con) or figures(ln) == (None, None):
+        return
+    pay = con.execute("SELECT * FROM payments WHERE id = ?", (ln["payment_id"],)).fetchone() if ln["payment_id"] else None
+    name = carried_from(con, ln, pay)
+    if not name:
+        raise ValueError("The gross and allowance on this line were changed since this page was read, so they were left as they are.")
+    con.execute("UPDATE budget_lines SET gross = NULL, allowance = NULL, payee_id = NULL WHERE id = ?", (ln["id"],))
+    db.log(con, f"Budget {db.month_label(ln['month'])}: cleared the gross and allowance on {ln['description'] or 'a line'}, "
+                f"carried from {name}'s recurring payment")
+
+
 def fill_from_payee(con, old, new, today=None):
     """A recurring payment's gross and allowance, saved, fill the lines of it that have both blank, in the stored budgets
     of the app's current payroll month and later (a month marked as filed never changes). A figure on a line is never
@@ -392,8 +424,10 @@ def view(con, eid, month, as_at):
             _add(s, "paid_by", money_paid(con, pay, as_at))  # paid against the budget by the balance date (Budget vs paid)
         if not row["done"]:
             _add(to_pay, cur, row["net"])
+        carried = carried_from(con, ln, pay)  # only on a line the page must note; never an amount or bank detail
         out.append({**row, **{k: ln[k] for k in ("id", "details", "amount", "payment_id")},
-                    "paid": paid, "status": st, "to_pay": row["net"], "in_balance": row["done"]})
+                    "paid": paid, "status": st, "to_pay": row["net"], "in_balance": row["done"],
+                    **({"carried_from": carried} if carried else {})})
     # A payment on any stored line is counted through that line (payment_left reads the same one).
     on_a_line = {r[0] for r in con.execute(
         """SELECT l.payment_id FROM budget_lines l JOIN payments p ON p.id = l.payment_id
@@ -651,6 +685,8 @@ def update_line(con, lid, fields):
         if ln["payment_id"] == fields.get("payment_id"):
             return  # already as asked: nothing is written again
         raise ValueError("This line is on another payment now, so it was left as it is.")
+    if fields.get("clear_carried"):  # Clear, beside the note on carried figures: only that, whatever else was sent
+        return clear_carried(con, ln)
     sets = {}
     if "description" in fields:
         sets["description"] = (fields["description"] or "").strip()

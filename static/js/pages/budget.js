@@ -14,7 +14,8 @@
    (d.totals) and what was actually paid by the date (d.already_paid) over both. A line and a payment with no line that
    look like the same thing (d.double_counts) are warned of, with Link to line: nothing is linked by itself. Each line also has
    what the Excel (the approval sheet) needs: its part of the budget (Section) and its gross and allowance/insurances, which
-   are shown only. The Fund requisition card keeps a buffer and the person's own figure on the stored budget; the suggestion
+   are shown only; a line holding ones the app carried from a recurring payment, on a payment of none, says so (d.lines[].carried_from, the
+   server's) with a Clear button. The Fund requisition card keeps a buffer and the person's own figure on the stored budget; the suggestion
    and the figure used are the server's (d.requisition), never worked out here. */
 
 // A real day from the year 2000 on, as the server takes it; the date box can hold others while it is being typed in.
@@ -255,6 +256,8 @@ async function budgetDraw(page, main) {
       r => { BUD.shown[ds.add] = Math.max(BUD.shown[ds.add] ?? BUD_STEP, d.lines.filter(x => x.currency === ds.add).length); draw();
         document.querySelector?.(`tr[data-line="${r.result}"] [data-f="description"]`)?.focus(); },
       () => toast("Line added. Describe it and set its amount."));  // said also with the page left, or read again, before the answer
+    if (ds.clearCarried) return change(() => api(`/api/budget/lines/${ds.clearCarried}`, { method: "PATCH", json: { clear_carried: true } }), null,
+      () => toast("Gross and Allowance cleared"));  // only the two figures shown on the budget change: no total does
     if (ds.addPayment) return change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, () => toast("Added to the budget"));
     if (ds.budLink) {  // the pair the warning names, linked only while the line is still on no payment
       const [lid, pid] = ds.budLink.split(":");
@@ -413,10 +416,15 @@ function budgetLines(d) {
   // What the Excel (the approval sheet) needs of a line besides: its part of the budget, and its gross and allowance, shown
   // there only. They sit under the description, so the table gets no wider.
   const sheetBox = (x, no, f, id, label) => `<label><span>${label}</span><input class="cell num" id="bl-${id}-${x.id}" data-f="${f}" inputmode="decimal" autocomplete="off" value="${x[f] == null ? "" : esc(plainNum(x[f], x.currency))}" aria-label="${label}, line ${no}"></label>`;
+  // Gross and Allowance the app carried from a recurring payment onto a line that is on no payment of one (the server says so, in
+  // x.carried_from, only then): said under the boxes, with Clear. Typing in either box, or linking the line to a payment of a
+  // recurring payment, makes the server stop saying it.
+  const carriedNote = (x, no) => x.carried_from ? `<div class="note noprint bl-carried" id="bl-c-${x.id}">Gross and Allowance came from ${esc(x.carried_from)}'s recurring payment.
+          <button type="button" class="ghost small" data-clear-carried="${x.id}" aria-label="Clear Gross and Allowance, line ${no}">Clear</button></div>` : "";
   const sheetBoxes = (x, no) => `<div class="bl-sheet noprint">
           <label class="bl-sec"><span>Section</span><select class="cell" id="bl-s-${x.id}" data-f="section" aria-label="Section, line ${no}"><option value="">Follow the payment type (${esc(sectionName(x.type_section))})</option>${Object.entries(d.section_names || {}).map(([k, label]) =>
             `<option value="${esc(k)}"${k === x.section_override ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
-          ${sheetBox(x, no, "gross", "g", "Gross")}${sheetBox(x, no, "allowance", "w", "Allowance / Insurances")}</div>`;
+          ${sheetBox(x, no, "gross", "g", "Gross")}${sheetBox(x, no, "allowance", "w", "Allowance / Insurances")}</div>${carriedNote(x, no)}`;
   const row = (x, i) => {
     const no = i + 1, name = x.description || `line ${no}`;
     return `<tr data-line="${x.id}">
