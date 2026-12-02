@@ -536,17 +536,23 @@ def sheet(con, eid, month, as_at=None):
 # ---------- setting up, and editing ----------
 
 def _linked_category(con, eid, month, line_category, p):
-    """The type a line has once it is on payment p (the line's own, line_category, in the month it is in): the payment's, except
-    that a line made with a pay type (rulebook.pay_type) keeps it when p's own type is not pay. The line's amount is that
-    person's pay whatever it is linked to afterwards, so moving the line to a bill, linking it again to its own payment after
-    the payment was retyped, or copying it to a month where a bill matches it must not make it a bill's line: the Overview
-    would then give the pay figure as a bill's (budget.is_pay_payment goes by the line's type too). No payment: the line's."""
+    """The type a line has once it is on payment p (the line's own, line_category, in the month it is in): the payment's,
+    except that a line keeps its own type when that crosses the line between pay and not pay (rulebook.pay_type) the other way
+    from p's own. Two cases: a line made with a pay type stays pay when linked to a payment that is not pay (its amount is that
+    person's pay whatever it is linked to afterwards, so moving it to a bill, or linking it again after the payment was retyped,
+    or copying it to a month where a bill matches it must not make it a bill's line: the Overview would give the pay figure as
+    a bill's), and a line made with a type that is not pay stays so when linked to a payment that is pay (a bill's line moved
+    to a salary by mistake is still a bill's when it is moved back, so the bill is not left out of what is still to pay; that
+    payment is pay by its own type either way, see is_pay_payment). Types on the same side of the line follow the payment as
+    always. A line with no type (typed by hand) takes the payment's, so one first linked to a pay payment is pay for good:
+    nothing kept says whether its amount was that person's, and the privacy rule wins over the bill count. No payment: the
+    line's."""
     if p is None:
         return line_category
     own = p["category"]
     if line_category and line_category != own:
         R = rulebook.get(con)
-        if R.pay_type(line_category, month, eid) and not (own and R.pay_type(own, p["month"], eid)):
+        if bool(R.pay_type(line_category, month, eid)) != bool(own and R.pay_type(own, p["month"], eid)):
             return line_category
     return own
 
