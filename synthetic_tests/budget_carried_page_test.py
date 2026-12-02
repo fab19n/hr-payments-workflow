@@ -160,10 +160,10 @@ async function fetch(path, init = {}) {
     return { ok: r.status < 400, status: r.status, json: async () => r.body };
   } finally { NET.busy--; }
 }
-const els = {}, docListeners = {}, marks = [];
+const els = {}, docListeners = {}, marks = [], FOCUS = [];  // FOCUS: the ids of the elements the page gave the focus to
 const el = id => els[id] ||= { id, innerHTML: "", value: "", checked: false, hidden: id === "drawer", textContent: "", dataset: {}, listeners: {},
   classList: { add() {}, remove() {}, contains() { return false; } }, addEventListener(t, f) { (this.listeners[t] ||= []).push(f); },
-  querySelectorAll() { return []; }, querySelector() { return null; }, setAttribute() {}, removeAttribute() {}, focus() {}, remove() {} };
+  querySelectorAll() { return []; }, querySelector() { return null; }, setAttribute() {}, removeAttribute() {}, focus() { FOCUS.push(id); }, remove() {} };
 const document = { querySelector: s => /^#[\w-]+$/.test(s) ? el(s.slice(1)) : null, querySelectorAll: () => [], getElementById: () => null,
   activeElement: null, addEventListener(t, f) { (docListeners[t] ||= []).push(f); } };
 const ctx = vm.createContext({ document, fetch, FormData: class {}, console, setTimeout, clearTimeout, URLSearchParams, CSS: { escape: s => s },
@@ -173,10 +173,10 @@ const idle = async () => { for (let calm = 0; calm < 4;) { await sleep(15); calm
 const fire = async (id, type, target, more = {}) => { const all = (el(id).listeners[type] || []).map(f => f({ target, preventDefault() {}, ...more })); await Promise.all(all); await idle(); };
 const html = () => el("bud").innerHTML;
 const toast = () => el("toast").textContent || "";
-const clear = () => { NET.sent.length = 0; marks.length = 0; NET.asked = 0; el("toast").textContent = ""; };
+const clear = () => { NET.sent.length = 0; marks.length = 0; FOCUS.length = 0; NET.asked = 0; el("toast").textContent = ""; };
 const lineBox = (line, f, id, value) => fire("bud", "change", { id, value, dataset: { f }, closest: s => s === "tr[data-line]" ? { dataset: { line: String(line) } } : null });
-const press = (ds, id = "") => fire("bud", "click", { id, dataset: ds, closest() { return this; } });
-const state_ = () => ({ sent: NET.sent.slice(), html: html(), toast: toast(), asked: NET.asked });
+const press = (ds, id = "") => fire("bud", "click", { id, dataset: ds, closest() { return this; }, isConnected: false });  // the button is no longer on the page by the time its answer is in
+const state_ = () => ({ sent: NET.sent.slice(), html: html(), toast: toast(), asked: NET.asked, focus: FOCUS.slice() });
 const out = {};
 const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { out[name] = { error: String(e && e.stack || e).slice(0, 600) }; } };
 (async () => {
@@ -323,6 +323,10 @@ check("...and in the records the two figures are empty and the line is no longer
       figs(L_CLEAR) == (None, None) and stored(L_CLEAR)["payee_id"] is None and done.get(L_CLEAR, {}).get("gross") is None, stored(L_CLEAR))
 
 
+check("after a saved Clear the focus goes to that line's Gross box, the button it was on being gone (a keyboard user keeps their place)",
+      c.get("focus") == [f"bl-g-{L_CLEAR}"] and f'data-clear-carried="{L_CLEAR}"' not in c.get("html", ""), c.get("focus"))
+
+
 def figures_on_page(page):
     """Every figure the page gives outside the lines' own Gross and Allowance boxes (the cards, Budget vs paid, the totals)."""
     cut = re.sub(r'<div class="bl-sheet noprint">[\s\S]*?</div>(<div class="note noprint bl-carried"[\s\S]*?</div>)?', "", page or "")
@@ -347,11 +351,17 @@ s = get("stale", default={})
 check("a Clear the server refuses (the figures were typed since) says why, changes nothing and shows what is there now",
       "changed since this page was read" in s.get("toast", "") and figs(L_STALE) == (4999, 130) and stored(L_STALE)["payee_id"] == R_W
       and len(s.get("sent", [])) == 1 and box(s.get("html"), L_STALE, "gross") == "4,999.00" and note(s.get("html"), L_STALE) == "", (s.get("toast"), s.get("sent")))
+check("...and after a Clear the server refuses the same, as the page was drawn again without that button",
+      s.get("focus") == [f"bl-g-{L_STALE}"], s.get("focus"))
 lo = get("lost", default={})
 check("a Clear whose answer is lost says it isn't known whether it was saved, never that nothing was changed, and the page reads again",
       "It isn't known whether it was saved" in lo.get("toast", "") and "Nothing was changed" not in lo.get("toast", "") and len(lo.get("sent", [])) == 1
       and figs(L_LOST) == (None, None) and note(lo.get("html"), L_LOST) == "", (lo.get("toast"), lo.get("sent")))
+check("...and after one whose answer is lost, which the page reads again",
+      lo.get("focus") == [f"bl-g-{L_LOST}"], lo.get("focus"))
 un = get("unread", default={})
+check("a Clear saved while the page can't be read leaves the focus alone: the page is not drawn again, so the button is still there",
+      un.get("focus") == [] and f'data-clear-carried="{L_UNREAD}"' in un.get("html", ""), (un.get("focus"), un.get("toast")))
 check("a Clear saved while the page can't be read says it was saved, and the records show it",
       "It was saved, but this page could not reload" in un.get("toast", "") + un.get("html", "") and figs(L_UNREAD) == (None, None)
       and stored(L_UNREAD)["payee_id"] is None, (un.get("toast"), stored(L_UNREAD)))

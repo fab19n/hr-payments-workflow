@@ -85,8 +85,11 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    until you confirm the amount in the payment. The Overview's card **Still to pay, excluding pay** shows only the part of
    that figure that is not pay (everything except a salary or a director's allowance: bills, statutory payments, claims,
    consultant fees and other payments), always, and says the full figure, with pay, is on the Budget page. The card gives no
-   pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay; the Bank card's money out
-   is a known exception (for a statement whose only payment out is one salary, it is that pay).
+   pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay, with two exceptions: a
+   budget line typed by hand has no payment type, so it counts as other and is in the card (a person's pay typed into one is
+   in the card's figure, as in the Budget's), and the Bank card's money out (for a statement whose only payment out is one
+   salary, it is that pay). A line made from a salary or a director's allowance stays pay when it is moved to a payment of
+   another type, so the card, Due and overdue and Next up leave out that payment too.
 3. **AISB / AI** – work through the checklist; click a payment to enter the paid date, bank ref, SQL PV no. and upload its documents.
    Pick or drop several files at once; each is kept as its own document (several transfer slips for one payment, say).
    Replace asks first. Each **＋** on a checklist item uploads that document; a checklist document can also be removed

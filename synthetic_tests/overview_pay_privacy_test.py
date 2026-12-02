@@ -15,6 +15,9 @@ the page adds them. Then every sum or difference of one, two or three of them is
 left of one, or the pay of one person (a salary and an allowance together), or anyone's. The card's figure is also
 checked to be exactly the bills' (the Budget's still to pay less the pay), the same whatever state the pay is in.
 
+A salary's line moved onto a bill's payment (or linked again after the payment was retyped, by the app's own link, or by next month's
+copy) stays a salary's, so the bill is pay to all three and no figure is the salary.
+
 The check is shown to find what it is for: the card as it was (the total with pay) less the bill Due and overdue shows
 is the salary, and a statement whose only payment out is a salary shows it as the Bank card's money out (older than this
 change, kept as a known limit).
@@ -456,6 +459,102 @@ with db.connect() as con:
     check("...(the salary's documents put back as they were)",
           [(x["from_month"], x["to_month"], json.dumps(x["docs"])) for x in rulebook.get(con).sets if x["payment_type"] == "salary" and x["entity_id"] is None]
           == [(salary_set["from_month"], salary_set["to_month"], with_slip)])
+
+# ---------- a line made with pay, linked to a payment that is not pay ----------
+# A line keeps the type it was made with (a pay type) when it is linked to a payment of another type: its amount stays that person's
+# pay, so the payment is pay to the card, Due and overdue and Next up alike (budget.is_pay_payment goes by the line's type too). Before,
+# the line took the payment's type, so the salary's figure was a bill's: the card gave it, Due and overdue showed it as a bill and Next up
+# named the bill with it, and the card less the bill's own amount was the salary.
+def pay_line_case(how):
+    """PVA with a salary on a line, a bill and an old bill; then the salary's line is moved onto the bill's payment (how: 'moved', its own
+    line deleted first), and, for 'gone', that payment deleted afterwards. Returns the line, the bill's payment and what is found."""
+    wipe(PVA)
+    pay(PVA, "Old bill - test", "utility", 10.1, 2, paid=2)
+    sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+    bill = pay(PVA, "Water for A - test", "utility", BILL, 13)
+    j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+    j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+    statement(PVA)
+    on = {r["payment_id"]: r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,))}
+    j("post", "/api/budget/lines/delete", json={"ids": [on[bill]]})
+    j("patch", f"/api/budget/lines/{on[sal]}", json={"payment_id": bill})
+    if how == "gone":
+        j("delete", f"/api/payments/{bill}")
+    found = {}
+    with db.connect() as con:
+        for today in DAYS:
+            for scope in (None, PVA):
+                hit = leaks(figures(con, today, scope), {P1, round(P1 + BILL, 2), PB, round(P1 + PB, 2)})
+                if hit:
+                    found[f"{today.day} {'all' if scope is None else 'PVA'}"] = hit[:2]
+    return on[sal], bill, found
+
+
+for how in ("moved", "gone"):
+    line_id, bill_id, found = pay_line_case(how)
+    with db.connect() as con:
+        card = ov.card(con, "funds", M, PVA, DAYS[0])["companies"][0]["bills_to_pay"]
+        due = ov.card(con, "due", M, PVA, DAYS[0])["companies"][0]["soon"]
+        rows = nextup.items(con, DAYS[0], PVA)
+    check(f"a salary's line moved onto a bill's payment{' and that payment deleted' if how == 'gone' else ''}: the line stays a salary's, "
+          f"and no figure shown is the salary (the card gave it, and the card less the bill was it)",
+          q("SELECT category FROM budget_lines WHERE id = ?", (line_id,))[0]["category"] == "salary" and card == 0 and not found,
+          (q("SELECT category FROM budget_lines WHERE id = ?", (line_id,)), card, found))
+    if how == "moved":
+        check("...the payment is pay to Due and overdue and Next up too, as the salary's own payment is: both counted with no amount, and neither named",
+              due["pay_n"] == 2 and due["sums"] == {} and not any("Water" in r["text"] or f"{P1:,.2f}" in r["text"] for r in rows), (due, [r["text"] for r in rows]))
+
+# Linked again to its own payment after that was retyped (the page's Payment box sends the same payment again): the line keeps its type.
+wipe(PVA)
+pay(PVA, "Old bill - test", "utility", 10.1, 2, paid=2)
+sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+j("patch", f"/api/payments/{sal}", json={"category": "other"})
+line_id = next(r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,)) if r["payment_id"] == sal)
+j("patch", f"/api/budget/lines/{line_id}", json={"payment_id": sal})
+with db.connect() as con:
+    card = ov.card(con, "funds", M, PVA, DAYS[0])["companies"][0]["bills_to_pay"]
+    figs = figures(con, DAYS[0], PVA)
+check("a retyped salary linked again to its own payment (the same payment sent again): the line keeps the type it was made with, and the card is the bill alone",
+      q("SELECT category FROM budget_lines WHERE id = ?", (line_id,))[0]["category"] == "salary" and card == BILL
+      and not leaks(figs, {P1, round(P1 + BILL, 2), PB, round(P1 + PB, 2)}), (q("SELECT category FROM budget_lines WHERE id = ?", (line_id,)), card, figs))
+
+# The app's own link (a payment added after the line lost its own) and next month's copy do the same.
+wipe(PVA)
+pay(PVA, "Old bill - test", "utility", 10.1, 2, paid=2)
+sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+line_id = next(r["id"] for r in q("SELECT id, payment_id FROM budget_lines WHERE entity_id = ?", (PVA,)) if r["payment_id"] == sal)
+j("delete", f"/api/payments/{sal}")  # the salary's line stays, with no payment
+claim = pay(PVA, "Pay Aldous - test", "claim", 20.2, 13)  # a payment added since, of a type that is not pay, with the line's words
+con = db.connect()
+con.arm("user", "test: the app links the month's lines to payments added since")
+budget.link_new(con, PVA, M)
+con.commit()
+con.disarm()
+con.close()
+with db.connect() as con:
+    card = ov.card(con, "funds", M, PVA, DAYS[0])["companies"][0]["bills_to_pay"]
+    figs = figures(con, DAYS[0], PVA)
+mine = q("SELECT category, payment_id FROM budget_lines WHERE id = ?", (line_id,))[0]
+check("the app's own link of a salary's line to a payment of another type added later: the line stays a salary's, and no figure shown is the salary",
+      mine == {"category": "salary", "payment_id": claim} and card == BILL and not leaks(figs, {P1, round(P1 + BILL, 2), PB, round(P1 + PB, 2)}), (mine, card, figs))
+NEXT = db.shift_month(M, 1)
+pay_next = j("post", "/api/payments", json={"entity_id": PVA, "month": NEXT, "description": "Pay Aldous - test", "category": "claim", "amount": 20.2,
+                                            "account_id": ACCT[("PVA", "MYR")], "due_date": f"{NEXT}-13"})["id"]
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": NEXT})
+copied = q("SELECT category, payment_id FROM budget_lines WHERE entity_id = ? AND month = ? AND amount = ?", (PVA, NEXT, P1))
+with db.connect() as con:
+    rows, _ = budget.rows_as_at(con, PVA, NEXT, f"{NEXT}-10")
+    left = budget.to_pay_without_pay(con, PVA, rows)
+check("next month's copy of a salary's line matched to a payment of another type: the copy stays a salary's, and its figure is not in the card (only the two bills copied are)",
+      copied == [{"category": "salary", "payment_id": pay_next}] and left == round(10.1 + BILL, 2), (copied, left))  # the two bills copied
 
 # ---------- the same rule with the card as it was (the check finds what it is for) ----------
 left, full = build("unlined", "unpaid", "unlined")

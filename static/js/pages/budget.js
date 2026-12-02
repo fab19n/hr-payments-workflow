@@ -256,8 +256,13 @@ async function budgetDraw(page, main) {
       r => { BUD.shown[ds.add] = Math.max(BUD.shown[ds.add] ?? BUD_STEP, d.lines.filter(x => x.currency === ds.add).length); draw();
         document.querySelector?.(`tr[data-line="${r.result}"] [data-f="description"]`)?.focus(); },
       () => toast("Line added. Describe it and set its amount."));  // said also with the page left, or read again, before the answer
-    if (ds.clearCarried) return change(() => api(`/api/budget/lines/${ds.clearCarried}`, { method: "PATCH", json: { clear_carried: true } }), null,
-      () => toast("Gross and Allowance cleared"));  // only the two figures shown on the budget change: no total does
+    if (ds.clearCarried) {  // only the two figures shown on the budget change: no total does
+      // The page drawn again takes the note, and the Clear pressed in it, away: the focus goes to the line's Gross box, as after Add
+      // and the Paid toggle, whether the Clear was saved or refused (a button still there, the page not drawn again, keeps it).
+      const focusGross = () => document.querySelector?.(`#bl-g-${ds.clearCarried}`)?.focus?.({ preventScroll: true });
+      return change(() => api(`/api/budget/lines/${ds.clearCarried}`, { method: "PATCH", json: { clear_carried: true } }), focusGross,
+        () => toast("Gross and Allowance cleared")).then(saved => { if (!saved && t.isConnected === false) focusGross(); });
+    }
     if (ds.addPayment) return change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, () => toast("Added to the budget"));
     if (ds.budLink) {  // the pair the warning names, linked only while the line is still on no payment
       const [lid, pid] = ds.budLink.split(":");

@@ -535,11 +535,28 @@ def sheet(con, eid, month, as_at=None):
 
 # ---------- setting up, and editing ----------
 
+def _linked_category(con, eid, month, line_category, p):
+    """The type a line has once it is on payment p (the line's own, line_category, in the month it is in): the payment's, except
+    that a line made with a pay type (rulebook.pay_type) keeps it when p's own type is not pay. The line's amount is that
+    person's pay whatever it is linked to afterwards, so moving the line to a bill, linking it again to its own payment after
+    the payment was retyped, or copying it to a month where a bill matches it must not make it a bill's line: the Overview
+    would then give the pay figure as a bill's (budget.is_pay_payment goes by the line's type too). No payment: the line's."""
+    if p is None:
+        return line_category
+    own = p["category"]
+    if line_category and line_category != own:
+        R = rulebook.get(con)
+        if R.pay_type(line_category, month, eid) and not (own and R.pay_type(own, p["month"], eid)):
+            return line_category
+    return own
+
+
 def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
               gross=None, allowance=None, section=None):
     vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,
             "currency": currency, "payment_id": pay["id"] if pay else None,
-            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": pay["category"] if pay else category, "sort": sort}
+            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": _linked_category(con, eid, month, category, pay),
+            "sort": sort}
     if ready(con):
         vals.update(gross=gross, allowance=allowance, section=section)
     cur = con.execute(f"INSERT INTO budget_lines ({', '.join(vals)}) VALUES ({', '.join('?' * len(vals))})", tuple(vals.values()))
@@ -600,7 +617,7 @@ def link_new(con, eid, month):
     open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
     for lid, p in _match(list(open_.values()), free, lambda ln: ln["description"].strip().lower()).items():
         sets = {"payment_id": p["id"], "payee_id": _line_payee(con, open_[lid], p, figures(open_[lid])),
-                "category": p["category"], **_taken_on_link(con, open_[lid], p)}
+                "category": _linked_category(con, eid, month, open_[lid]["category"], p), **_taken_on_link(con, open_[lid], p)}
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
 
 
@@ -726,7 +743,8 @@ def update_line(con, lid, fields):
         sets["payment_id"] = pid
         if pid:
             p = _linkable(con, ln, pid)
-            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)), category=p["category"])
+            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)),
+                        category=_linked_category(con, ln["entity_id"], ln["month"], ln["category"], p))
             if pid != ln["payment_id"]:
                 taken = _taken_on_link(con, ln, p)
     if ready(con):
