@@ -113,7 +113,7 @@ def due(con, e, month, today):
     fall due in the next 7 days, each counted with what is still to pay per currency (as the Budget page has it as at
     today). Every open month counts (not filed, not before tracking). link_month: the month of the oldest of them, which
     the card's link opens (the register's Not paid tab until To pay comes with slice 11). A payment of a pay type (a salary, a
-    director's allowance: rulebook.pay_type) is counted but never added to the amounts (pay_n), so no amount shown can be one
+    director's allowance: budget.is_pay_payment, by its own type or its budget line's) is counted but never added to the amounts (pay_n), so no amount shown can be one
     person's pay."""
     iso, ahead = today.isoformat(), (today + timedelta(days=DUE_AHEAD)).isoformat()
     R = rulebook.get(con)
@@ -127,7 +127,7 @@ def due(con, e, month, today):
         box = over if p["due_date"] < iso else soon
         box["n"] += 1
         first = first or p["month"]
-        if R.pay_type(p["category"], p["month"], e["id"]):
+        if budget.is_pay_payment(con, R, p):
             box["pay_n"] += 1
             continue
         left = budget.payment_left(con, p, iso)
@@ -139,8 +139,10 @@ def due(con, e, month, today):
 def funds(con, e, month, today):
     """Still to pay for the month, excluding pay: what is still to pay in ringgit as the Budget counts it (budget.rows_as_at,
     its lines and the payments with no line), on the budget's balance date (else today), less every row that is a person's
-    pay (budget.to_pay_without_pay: a pay-type payment, a salary line that lost its payment, a payment with no line of a pay
-    type), so bills_to_pay is bills and statutory payments only. Always given for a month that is set up, whatever pay is
+    pay (budget.to_pay_without_pay: a payment that is pay by budget.is_pay_payment, the rule Due and overdue and Next up use too, and a
+    salary line that lost its payment), so bills_to_pay is everything still to pay except pay: bills and statutory payments,
+    and claims and consultant fees too, as only a type whose documents ask for a payslip is pay. Always given for a month
+    that is set up, whatever pay is
     still to pay. Nothing worked out with pay is here (no total, no funds to request or shortfall, no bank balance): any
     of them less the other bills Due and overdue and Next up show would give that pay. The Budget page has the full
     figures. A month not set up says so."""

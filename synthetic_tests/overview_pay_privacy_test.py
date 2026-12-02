@@ -377,6 +377,86 @@ with db.connect() as con:
     check("...(the salary's documents put back as they were)",
           json.dumps(next(x for x in rulebook.get(con).sets if x["payment_type"] == "salary" and x["entity_id"] is None)["docs"]) == with_slip)
 
+# ---------- a payment's type edited after the month was set up ----------
+# The line keeps the type it was made with. The card, Due and overdue and Next up must all leave out exactly the same payments
+# (budget.is_pay_payment: its own type, or the type its line was made with), or their figure less the card's is the pay: a salary
+# retyped to a type that is not pay (the card left it out through its line's old type, while Due and overdue and Next up still
+# added it up), and a bill retyped to pay.
+def retyped(first, second, kind, forbidden):
+    """PVA with a salary and a bill on lines in a stored budget, then each given a new type (first: the salary's, second: the bill's)."""
+    wipe(PVA)
+    pay(PVA, "Old bill - test", "utility", 10.1, 2, paid=2)
+    sal = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+    bill = pay(PVA, "Water for A - test", "utility", BILL, 13)
+    j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+    j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+    statement(PVA)
+    for pid, cat in ((sal, first), (bill, second)):
+        if cat:
+            j("patch", f"/api/payments/{pid}", json={"category": cat})
+    stored = {r["payment_id"]: r["category"] for r in q("SELECT payment_id, category FROM budget_lines WHERE entity_id = ?", (PVA,))}
+    assert stored[sal] == "salary" and stored[bill] == "utility", (kind, stored)  # the lines keep the types they were made with
+    found, got = {}, None
+    with db.connect() as con:
+        for today in DAYS:
+            for scope in (None, PVA):
+                hit = leaks(figures(con, today, scope), forbidden)
+                if hit:
+                    found[f"{today.day} {'all' if scope is None else 'PVA'}"] = hit[:2]
+        got = ov.card(con, "funds", M, PVA, DAYS[0])["companies"][0]["bills_to_pay"]
+        due = ov.card(con, "due", M, PVA, DAYS[0])["companies"][0]["soon"]
+    return got, due, found
+
+
+got, due, found = retyped("other", None, "salary retyped to other", {P1, PB, round(P1 + PB, 2)})
+check("a salary on a line retyped to 'other' after set-up: its line was made with a salary, so it stays pay in Due and overdue (counted, no amount) and in the card, which is the bill alone",
+      due["pay_n"] == 1 and due["sums"] == {"MYR": BILL} and got == BILL, (due, got))
+check("...and no sum or difference of up to three figures shown is that salary (the card less Due and overdue or Next up was the salary)",
+      not found, found)
+got, due, found = retyped(None, "director", "bill retyped to pay", {P1, BILL, round(P1 + BILL, 2), PB, round(P1 + PB, 2)})
+check("a bill on a line retyped to a pay type after set-up: Due and overdue counts it as pay (no amount), and the card leaves it out, so the card is 0",
+      due["pay_n"] == 2 and due["sums"] == {} and got == 0, (due, got))
+check("...and no sum or difference of up to three figures shown is the salary, that bill or both", not found, found)
+got, due, found = retyped("other", "director", "both retyped", {P1, BILL, round(P1 + BILL, 2), PB, round(BILL + PB, 2)})
+check("a salary retyped to 'other' and a bill retyped to pay at once: both are pay to Due and overdue and to the card, which gives 0 and no amount",
+      due["pay_n"] == 2 and due["sums"] == {} and got == 0 and not found, (due, got, found))
+rows = nextup.items(db.connect(), DAYS[0], PVA)
+check("...and Next up has no amount or name for either (one row counting both payments, no amount)",
+      not any(r["amount"] for r in rows if r["rule"] == 5) and not any("Aldous" in r["text"] or "Water" in r["text"] for r in rows if r["rule"] == 5)
+      and any(r["rule"] == 5 and "(2 payments)" in r["text"] for r in rows), [r["text"] for r in rows])
+
+# ---------- the other way round: a payment in a month where its type is not pay, on the line of a month where it is ----------
+# The salary's documents asked for no payslip before this month; this month's line was made with a salary. Due and overdue and the card
+# must both count the payment as pay (its line was made with pay), not one of them.
+write("the salary's documents asked for no payslip before this month",
+      ("UPDATE required_sets SET from_month = ? WHERE payment_type = 'salary' AND entity_id IS NULL AND to_month IS NULL", (M,)),
+      ("INSERT INTO required_sets (payment_type, entity_id, from_month, to_month, docs) VALUES ('salary', NULL, ?, ?, ?)", (salary_set["from_month"], M, without_slip)))
+wipe(PVA)
+pay(PVA, "Old bill - test", "utility", 10.1, 2, paid=2)
+back_pay = pay(PVA, "Pay Aldous - test", "salary", P1, 13)
+pay(PVA, "Water for A - test", "utility", BILL, 13)
+j("post", "/api/budget/setup", json={"entity_id": PVA, "month": M})
+j("post", "/api/budget/header", json={"entity_id": PVA, "month": M, "balance": 100, "as_at": AT})
+statement(PVA)
+write("the salary payment moved to the month before, still on this month's line", ("UPDATE payments SET month = ? WHERE id = ?", (PREV, back_pay)))
+with db.connect() as con:
+    R = rulebook.get(con)
+    pay_row = con.execute("SELECT * FROM payments WHERE id = ?", (back_pay,)).fetchone()
+    due = ov.card(con, "due", M, PVA, DAYS[0])["companies"][0]
+    card = ov.card(con, "funds", M, PVA, DAYS[0])["companies"][0]
+    figs = figures(con, DAYS[0], PVA)
+check("a payment whose own month's rule says it is not pay, on a line made with a salary: pay to Due and overdue and the card (budget.is_pay_payment)",
+      not R.pay_type("salary", PREV, PVA) and R.pay_type("salary", M, PVA) and budget.is_pay_payment(con, R, pay_row)
+      and (due["overdue"]["pay_n"], due["soon"]["pay_n"]) == (0, 1) and due["soon"]["sums"] == {"MYR": BILL} and card["bills_to_pay"] == BILL
+      and not leaks(figs, {P1, round(P1 + BILL, 2), PB, round(P1 + PB, 2)}), (due, card, figs))
+write("the salary's documents as they were",
+      ("DELETE FROM required_sets WHERE payment_type = 'salary' AND entity_id IS NULL AND to_month = ?", (M,)),
+      ("UPDATE required_sets SET from_month = ? WHERE payment_type = 'salary' AND entity_id IS NULL AND to_month IS NULL", (salary_set["from_month"],)))
+with db.connect() as con:
+    check("...(the salary's documents put back as they were)",
+          [(x["from_month"], x["to_month"], json.dumps(x["docs"])) for x in rulebook.get(con).sets if x["payment_type"] == "salary" and x["entity_id"] is None]
+          == [(salary_set["from_month"], salary_set["to_month"], with_slip)])
+
 # ---------- the same rule with the card as it was (the check finds what it is for) ----------
 left, full = build("unlined", "unpaid", "unlined")
 forbidden = subset_sums(full + [PB]) | subset_sums(left + [PB])

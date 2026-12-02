@@ -455,21 +455,34 @@ def rows_as_at(con, eid, month, as_at):
     return to_pay + paid, totals
 
 
-def is_pay_row(con, R, eid, r):
-    """True when a row (_row) is a person's pay: a pay type by its type or the type its line was made with (_row's
-    pay_type, so a salary line that lost its payment is pay), or its payment's own type in the payment's own payroll month,
-    which is the rule Due and overdue and Next up use for the amounts they show. A typed line with no type counts as
-    other: nothing kept says it is pay."""
-    if r["pay_type"]:
+def is_pay_payment(con, R, p):
+    """True when a payment (a payments row) is a person's pay for the Overview: its own type is a pay type in its own payroll
+    month (rulebook.pay_type), or the stored budget line it is on was made with a pay type (a line keeps the type it was
+    made with when its payment's type is edited afterwards, so a salary given another type stays pay). The one rule every
+    figure on the Overview goes by: the Still to pay card (is_pay_row), Due and overdue and Next up leave out the amount and
+    the name of exactly these payments, so no figure of one less a figure of another is a person's pay."""
+    if R.pay_type(p["category"], p["month"], p["entity_id"]):
         return True
-    p = con.execute("SELECT category, month FROM payments WHERE id = ?", (r["payment_id"],)).fetchone() if r["payment_id"] else None
-    return bool(p and R.pay_type(p["category"], p["month"], eid))
+    ln = con.execute("SELECT category, month FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()
+    return bool(ln and ln["category"] and R.pay_type(ln["category"], ln["month"], p["entity_id"]))
+
+
+def is_pay_row(con, R, eid, r):
+    """True when a row (_row) is a person's pay for the Overview: a row with a payment is pay by is_pay_payment, the rule
+    Due and overdue and Next up use for the amounts they show; a row with no payment (a typed line, or a line that lost its
+    payment) by the type its line was made with (_row's pay_type, so a salary line that lost its payment is pay). A typed
+    line with no type counts as other: nothing kept says it is pay."""
+    if not r["payment_id"]:
+        return bool(r["pay_type"])
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (r["payment_id"],)).fetchone()
+    return bool(p and is_pay_payment(con, R, p))
 
 
 def to_pay_without_pay(con, eid, rows):
     """What is still to pay in ringgit as at the date the rows were worked out for (_row's net), with every row that is a
-    person's pay (is_pay_row) left out: the bills and statutory payments only. The one figure of what is still to pay the
-    Overview gives, as the total with pay, or the funds to request worked out from it, less the other bills the Overview
+    person's pay (is_pay_row) left out: everything else still to pay, bills, statutory payments, claims and consultant fees
+    among it (only a payment type whose documents ask for a payslip is pay). The one figure of what is still to pay the
+    Overview gives, as the total with pay, or the funds to request worked out from it, less the other amounts the Overview
     shows (Due and overdue, Next up) would be one person's pay (the Budget page, which a person opens on purpose, and its
     prints keep the full figures)."""
     R = rulebook.get(con)

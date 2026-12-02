@@ -83,8 +83,10 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    balance and are listed under **Already paid**. A payment made in several transfers counts the ones after that date. An
    estimate whose bank lines so far add up to less (the fund requisition paid in tranches) is budgeted at the estimate
    until you confirm the amount in the payment. The Overview's card **Still to pay, excluding pay** shows only the part of
-   that figure that is not pay (bills and statutory payments), always, and says the full figure, with pay, is on the Budget
-   page: no figure on the Overview is one person's pay, even by taking one figure from another.
+   that figure that is not pay (everything except a salary or a director's allowance: bills, statutory payments, claims,
+   consultant fees and other payments), always, and says the full figure, with pay, is on the Budget page. The card gives no
+   pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay; the Bank card's money out
+   is a known exception (for a statement whose only payment out is one salary, it is that pay).
 3. **AISB / AI** – work through the checklist; click a payment to enter the paid date, bank ref, SQL PV no. and upload its documents.
    Pick or drop several files at once; each is kept as its own document (several transfer slips for one payment, say).
    Replace asks first. Each **＋** on a checklist item uploads that document; a checklist document can also be removed

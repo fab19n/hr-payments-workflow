@@ -64,18 +64,18 @@ const OV_CARDS = {
     },
     // the counts added up, and the amounts per currency (never one currency into another; pay is counted, never in them)
     sum: L => dueWords(L.reduce((s, x) => s + x.n, 0), L.reduce((s, x) => s + x.n2, 0), addSums(L.map(x => x.over)), addSums(L.map(x => x.due)), 7) },
-  // The route is still funds. Only the part that is not pay (the server's bills_to_pay): never a total with pay, a shortfall, funds
+  // The route is still funds. Only the part that is not pay (the server's bills_to_pay: everything still to pay except pay, claims and consultant fees too): never a total with pay, a shortfall, funds
   // to request or the balance, as any of them less what Due and overdue and Next up show would give one person's pay. The pointer
   // (ovCalm) says the full figure is on the Budget page. A company with its month not set up is as it was.
   funds: { title: "Still to pay, excluding pay", glyph: "budget", tone: "brand", follows: true, empty: "No checklist for this month yet", open: "Open Budget", where: ", Payments, Budget",
     href: c => ovHref("budget", c.entity_id), pointer: true,
-    src: () => `From the Budget: what is still to pay for ${monthName(state.month)} in bills and statutory payments only. Pay (salaries, allowances) is left out of it: the full figure, with pay, is on the Budget page.`,
+    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out. Bills, statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay, is on the Budget page.`,
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
-      return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "bills and statutory payments only",
-        bit: `${c.code}: ${money(c.bills_to_pay)} still to pay in bills and statutory payments, excluding pay, on ${shortDate(c.as_at)}.` };
+      return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "everything still to pay except pay",
+        bit: `${c.code}: ${money(c.bills_to_pay)} still to pay, excluding pay, on ${shortDate(c.as_at)}.` };
     },
-    sum: L => ({ head: money0(L.reduce((s, x) => s + x.n, 0)), note: "bills and statutory payments only" }) },
+    sum: L => ({ head: money0(L.reduce((s, x) => s + x.n, 0)), note: "everything still to pay except pay" }) },
   unapproved: { title: "Paid without approval on file", glyph: "approval", tone: "bad", follows: true, hidden: true },
   bank: { title: "Bank", glyph: "bank", tone: "brand", follows: true, empty: () => `No statement imported for ${monthName(state.month)}`, open: "Open bank", where: ", Accounting, Bank and reconciliation",
     href: c => ovHref("bank", c.entity_id),

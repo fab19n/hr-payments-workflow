@@ -10,8 +10,8 @@ budget. It checks:
   - a line and a payment with no line that look like the same thing are warned of, nothing is linked by itself, Link to
     line counts them once, and Add to budget still works;
   - the Overview and Next up agree with the Budget, and the Overview never gives a figure that is one person's pay,
-    not even less the other bills it shows: the funds card gives only what is still to pay in bills and statutory
-    payments, always, whatever pay is still to pay (a payment with no line, a line with or without its payment, a
+    not even less the other bills it shows: the funds card gives only what is still to pay except pay
+    (bills, statutory payments, claims and the like), always, whatever pay is still to pay (a payment with no line, a line with or without its payment, a
     salary part paid, a month not set up), another currency's pay never being in it;
   - the page (its script run in Node): the rows marked in the tables, the figures, Already paid, the warnings, Link to
     line, and both print views.

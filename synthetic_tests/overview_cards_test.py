@@ -548,9 +548,9 @@ check("Customers overdue shows the balances from before tracking apart, labelled
       "RM 2,700" in X["cards"]["customers"]["html"] and "Before tracking RM 4,000" in X["cards"]["customers"]["html"] and "2 balances over 30 days" in X["cards"]["customers"]["html"],
       X["cards"]["customers"]["html"])
 fx_html = X["cards"]["funds"]["html"]
-check("Still to pay excluding pay, one company: titled as excluding pay, its figure, the words bills and statutory payments only, and where it comes from",
-      ">Still to pay, excluding pay</h3>" in fx_html and 'class="ovh ' in fx_html and "bills and statutory payments only" in fx_html
-      and "in bills and statutory payments, excluding pay, on 20 Nov" in fx_html and "Funds to request" not in fx_html and "Shortfall" not in fx_html
+check("Still to pay excluding pay, one company: titled as excluding pay, its figure, the words everything still to pay except pay (never 'bills and statutory payments only': claims and consultant fees count), and where it comes from",
+      ">Still to pay, excluding pay</h3>" in fx_html and 'class="ovh ' in fx_html and "everything still to pay except pay" in fx_html
+      and "still to pay, excluding pay, on 20 Nov" in fx_html and "bills and statutory payments only" not in fx_html and "claims, consultant fees" in fx_html and "Funds to request" not in fx_html and "Shortfall" not in fx_html
       and not ({f"{SALARY:,.2f}", f"{SALARY:,.0f}"} & {m for m in re.findall(r"[\d,]+(?:\.\d\d)?", fx_html)}), fx_html)
 ptr = re.search(r'The full figure, with pay, is on the <a class="link" id="ov-pointer-funds" href="(#[^"]+)">Budget page</a>\.', fx_html)
 own = re.search(r'id="ov-link-funds" href="(#[^"]+)"', fx_html)
@@ -612,13 +612,13 @@ def head(h):
 
 
 check("Still to pay excluding pay with All companies: the companies' bills added up, each company's line kept",
-      head(t["funds_known"]) == ("RM 7,000", "bills and statutory payments only")
+      head(t["funds_known"]) == ("RM 7,000", "everything still to pay except pay")
       and '<span class="ovco">AAA</span><b class="">RM 5,000.00</b>' in t["funds_known"] and '<span class="ovco">BBB</span><b class="">RM 2,000.00</b>' in t["funds_known"],
       head(t["funds_known"]))
 check("...a company whose month is not set up is not added as 0: the figure of the one that is, naming it, and the other's line says so",
-      head(t["funds_notset"]) == ("RM 5,000", "AAA · bills and statutory payments only") and '<span class="ovco">BBB</span><b class="muted">Not set up</b>' in t["funds_notset"], head(t["funds_notset"]))
+      head(t["funds_notset"]) == ("RM 5,000", "AAA · everything still to pay except pay") and '<span class="ovco">BBB</span><b class="muted">Not set up</b>' in t["funds_notset"], head(t["funds_notset"]))
 check("...one company: the exact figure on its line and head, with the pointer to the Budget page; a month not set up: only its words, no pointer",
-      head(t["funds_one"]) == ("RM 1,235", "bills and statutory payments only") and "ov-pointer-funds" in t["funds_one"] and "No checklist for this month yet" in t["funds_none"]
+      head(t["funds_one"]) == ("RM 1,235", "everything still to pay except pay") and "ov-pointer-funds" in t["funds_one"] and "No checklist for this month yet" in t["funds_none"]
       and "ov-pointer-funds" not in t["funds_none"] and "The full figure" not in t["funds_none"], (head(t["funds_one"]), t["funds_none"][-300:]))
 check("Bank: each currency totalled on its own, never one label over two currencies",
       head(t["bank_mixed"]) == ("RM 80,000", "in RM 100 · out RM 50 · also USD 17,480") and "MYR+USD" not in t["bank_mixed"], head(t["bank_mixed"]))
