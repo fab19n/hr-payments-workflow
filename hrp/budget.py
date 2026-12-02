@@ -455,12 +455,25 @@ def rows_as_at(con, eid, month, as_at):
     return to_pay + paid, totals
 
 
-def holds_pay(rows):
-    """True when any of what is still to pay in ringgit is a person's pay (_row's pay_type), so a total of it, or a figure
-    worked out from that total, would give a person's pay: by itself, or less the other bills, whose amounts the Overview
-    shows (Due and overdue, Next up). Two such rows may be one person's, and nothing kept says whose they are, so one
-    is enough. A typed line with no type counts as other."""
-    return any(r["pay_type"] and r["currency"] == "MYR" and (r["net"] or 0) > 0 for r in rows)
+def is_pay_row(con, R, eid, r):
+    """True when a row (_row) is a person's pay: a pay type by its type or the type its line was made with (_row's
+    pay_type, so a salary line that lost its payment is pay), or its payment's own type in the payment's own payroll month,
+    which is the rule Due and overdue and Next up use for the amounts they show. A typed line with no type counts as
+    other: nothing kept says it is pay."""
+    if r["pay_type"]:
+        return True
+    p = con.execute("SELECT category, month FROM payments WHERE id = ?", (r["payment_id"],)).fetchone() if r["payment_id"] else None
+    return bool(p and R.pay_type(p["category"], p["month"], eid))
+
+
+def to_pay_without_pay(con, eid, rows):
+    """What is still to pay in ringgit as at the date the rows were worked out for (_row's net), with every row that is a
+    person's pay (is_pay_row) left out: the bills and statutory payments only. The one figure of what is still to pay the
+    Overview gives, as the total with pay, or the funds to request worked out from it, less the other bills the Overview
+    shows (Due and overdue, Next up) would be one person's pay (the Budget page, which a person opens on purpose, and its
+    prints keep the full figures)."""
+    R = rulebook.get(con)
+    return round(sum(r["net"] or 0 for r in rows if r["currency"] == "MYR" and not is_pay_row(con, R, eid, r)), 2)
 
 
 def in_order(R, section, rows):
