@@ -160,10 +160,19 @@ async function budgetDraw(page, main) {
   let opener = null, saving = false;
   // A button that saves is pressed once: pressed again while its save is under way (a double click), nothing more is sent.
   // The page drawn again replaces it; one left on show (refused, or Cancel in a question) can be pressed again.
+  // A button left on show gets the focus back when it had it and it went nowhere meanwhile (a disabled button can't take it
+  // back from a question's Cancel or keep it through a refusal).
   const once = async (btn, run) => {
     if (btn.disabled) return;
+    const had = document.activeElement === btn;
     btn.disabled = true; btn.setAttribute?.("aria-busy", "true");
-    try { return await run(); } finally { if (btn.isConnected !== false) { btn.disabled = false; btn.removeAttribute?.("aria-busy"); } }
+    try { return await run(); } finally {
+      if (btn.isConnected !== false) {
+        btn.disabled = false; btn.removeAttribute?.("aria-busy");
+        const now = document.activeElement;
+        if (had && (!now || now === document.body)) btn.focus?.({ preventScroll: true });
+      }
+    }
   };
 
   // The balance: saved on the stored budget when you leave the box or press Enter (once: Enter then the box's change while
@@ -427,7 +436,8 @@ function budgetPage(d, here, R) {
       <div class="note">${!d.stored ? "The figures below follow the date." : d.closed_at ? "The month is filed: changing the date only shows the budget as at that day." : d.balance != null && d.saved_as_at
         ? "The balance saves when you leave its box or press Enter. Changing the date shows the budget as at that day; the balance keeps its own date."
         : "Both boxes save when you leave them or press Enter, and the figures below follow the date."} A payment paid on or before the date is already out of the balance, so it is not counted as still to pay.</div>
-      ${noDate ? `<div class="banner warn" role="status">${icon("calendar")}<span>Enter the date this balance was taken. Until then the budget is as at today, ${esc(shortDate(d.today))}.</span></div>` : ""}
+      ${noDate ? `<div class="banner warn" role="status">${icon("calendar")}<span>${d.closed_at ? `No date was kept with this balance, so the budget is as at today, ${esc(shortDate(d.today))}.`
+        : `Enter the date this balance was taken. Until then the budget is as at today, ${esc(shortDate(d.today))}.`}</span></div>` : ""}
       ${f.other ? `<div class="banner warn" role="status">${icon("calendar")}<span>As at ${eff === d.today ? "today, " : ""}${esc(shortDate(eff))}${here ? ", as Next up counts it" : ""}. The balance you entered is as at ${esc(shortDate(d.saved_as_at))}.</span>
         <button type="button" class="link" data-saved-balance="1">Use ${esc(shortDate(d.saved_as_at))}</button></div>` : ""}
     </section>`;

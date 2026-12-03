@@ -123,7 +123,7 @@ const el = id => els[id] ||= { id, innerHTML: "", value: "", checked: false, hid
 const document = { querySelector: s => /^#[\w-]+$/.test(s) ? el(s.slice(1)) : null, querySelectorAll: () => [], getElementById: () => null,
   activeElement: null, addEventListener(t, f) { (docListeners[t] ||= []).push(f); } };
 const ctx = vm.createContext({ document, fetch, FormData: class {}, console, setTimeout, clearTimeout, URLSearchParams, CSS: { escape: s => s },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, window: { print() {} }, noteMark: (id, m) => { if (m) marks.push([id, m]); }, noteAsk: (m, o) => { NET.asked++; NET.askText = (o && o.title || "") + " | " + m; } });
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, window: { print() {} }, noteMark: (id, m) => { if (m) marks.push([id, m]); }, noteAsk: (m, o) => { NET.asked++; NET.askText = (o && o.title || "") + " | " + m; document.activeElement = null; } });  // the question box takes the focus
 const run = code => vm.runInContext(code, ctx);
 const idle = async () => { for (let calm = 0; calm < 4;) { await sleep(15); calm = NET.busy ? 0 : calm + 1; } };
 const fire = async (id, type, target, more = {}) => { const all = (el(id).listeners[type] || []).map(f => f({ target, preventDefault() {}, ...more })); await Promise.all(all); await idle(); };
@@ -138,7 +138,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
 (async () => {
   run(fs.readFileSync(appPath, "utf8"));
   run("markField = (id, m) => noteMark(id, m)");
-  run("ask = async (m, o) => { noteAsk(m, o); return true; }");  // a confirmation box: said yes to
+  run("ask = async (m, o) => { noteAsk(m, o); return globalThis.askYes !== false; }");  // a confirmation box: said yes to, unless askYes is false
   await idle();
   const show = async entity => {
     run(`state.view = "budget"; state.entity = ${entity}; state.month = "${FX.month}"; state.day = dayKey(); state.addr = { all: false, id: null, params: {} }; state.asAt = null`);
@@ -159,6 +159,11 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   // Add line and Set up budget pressed twice
   await tryit("addTwice", async () => { await show(FX.QPD); clear(); await twice({ add: "MYR" }); return state_(); });
   await tryit("setupTwice", async () => { await show(FX.QPE); clear(); await twice({}, "bud-setup"); return state_(); });
+  // Delete budget, then Cancel in its question: nothing sent, and the focus back on the button (the question left it nowhere)
+  await tryit("cancel", async () => { await show(FX.QPC); clear(); run("askYes = false");
+    const t = { id: "bud-delbudget", dataset: {}, disabled: false, closest() { return this; }, isConnected: true, setAttribute() {}, removeAttribute() {}, focus() { FOCUS.push("bud-delbudget"); } };
+    document.activeElement = t; await Promise.all((el("bud").listeners.click || []).map(f => f({ target: t, preventDefault() {} }))); await idle();
+    run("askYes = true"); return { ...state_(), disabled: t.disabled }; });
   // Delete budget
   await tryit("delete", async () => { await show(FX.QPC); clear(); await press({}, "bud-delbudget"); await idle(); return state_(); });
   process.stdout.write("@@OUT " + JSON.stringify(out) + "\n");
@@ -258,6 +263,9 @@ check("the date box left empty gets the last date back, says a date is needed, a
 check("Add line pressed twice while saving adds one line", len(posts("addTwice", path="/api/budget/lines")) == 1, posts("addTwice"))
 check("Set up budget pressed twice while saving sends once, with no refusal shown",
       len(posts("setupTwice", path="/api/budget/setup")) == 1 and "already set up" not in get("setupTwice", "toast"), (posts("setupTwice"), get("setupTwice", "toast")))
+check("Cancel in Delete budget's question sends nothing, and gives the focus back to the button, enabled again",
+      get("cancel", "asked") == 1 and posts("cancel") == [] and get("cancel", "focus", default=[])[-1:] == ["bud-delbudget"] and get("cancel", "disabled") is False,
+      (posts("cancel"), get("cancel", "focus"), get("cancel", "disabled")))
 check("Delete budget asks first, naming the lines and the balance that go",
       get("delete", "asked") == 1 and f"Delete {LABEL}'s budget?" in get("delete", "askText")
       and ("Its line," if C_LINES == 1 else f"Its {C_LINES} lines,") in get("delete", "askText") and "RM 8,000.00" in get("delete", "askText"), get("delete", "askText"))

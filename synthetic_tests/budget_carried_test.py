@@ -320,15 +320,17 @@ check("a change of its figures makes the line's, now unlike them, count as typed
 # ---------- a month marked as filed ----------
 fl = wrongly_linked("Filed - sample")
 ok(fl, payment_id=hand_payment(ZKA, "Hand nine - sample"))
+blank_filed = new_line("Filed blank - sample")
+write("a blank line of Odalys's in the month about to be filed", ("UPDATE budget_lines SET payee_id = ? WHERE id = ?", (R_A, blank_filed)))
+fl_figs = figs(fl)
 j("post", "/api/months/close", json={"entity_id": ZKA, "month": M, "closed": True})
 check("a month marked as filed still shows the note", noted(fl) == "Fenwick Ardley - sample", line_by(fl))
-ok(fl, clear_carried=True)
-check("...and Clear works there as typing in the boxes does", figs(fl) == (None, None) and noted(fl) is None, row(fl))
-blank_filed = new_line("Filed blank - sample")
-write("a blank line of Odalys's in the filed month", ("UPDATE budget_lines SET payee_id = ? WHERE id = ?", (R_A, blank_filed)))
+r = patch(fl, clear_carried=True)
+check("...but its Clear is refused, as any change to a filed month's budget is, and the figures stay",
+      r.status_code == 400 and "is filed" in (r.get_json() or {}).get("error", "") and figs(fl) == fl_figs, (r.status_code, row(fl)))
 call("post", "/api/payees", json={"id": R_A, "entity_id": ZKA, "name": "Odalys Mintern - sample", "category": "salary", "gross": 5500, "allowance": 215})
 check("...and a change of a recurring payment's figures still never fills a line of a filed month",
-      figs(blank_filed) == (None, None) and figs(fl) == (None, None), (row(blank_filed), row(fl)))
+      figs(blank_filed) == (None, None) and figs(fl) == fl_figs, (row(blank_filed), row(fl)))
 j("post", "/api/months/close", json={"entity_id": ZKA, "month": M, "closed": False})
 call("post", "/api/payees", json={"id": R_A, "entity_id": ZKA, "name": "Odalys Mintern - sample", "category": "salary", "gross": 5600, "allowance": 216})
 check("...though one of an open month, of the recurring payment, is filled as before", figs(blank_filed) == (5600, 216), row(blank_filed))

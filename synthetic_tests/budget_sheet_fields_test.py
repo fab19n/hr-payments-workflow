@@ -521,12 +521,14 @@ check("...a line a person cleared stays cleared when the recurring payment is sa
       figs(line_of(M, P_CON)) == (None, None), line_of(M, P_CON))
 save_payee(P_CON, gross=1100)
 check("...and takes the new ones when they change", figs(line_of(M, P_CON)) == (1100, 50), line_of(M, P_CON))
-j("post", "/api/months/close", json={"entity_id": QXS, "month": M, "closed": True})
 patch(line_of(M, P_CON)["id"], gross=None, allowance=None)
+j("post", "/api/months/close", json={"entity_id": QXS, "month": M, "closed": True})
+refused = patch(line_of(M, P_CON)["id"], gross=5)
 patch(line_of(NEXT, P_CON)["id"], gross=None, allowance=None)
 save_payee(P_CON, gross=1200)
 check("...a month marked as filed is left as it is, a later open one is filled",
       figs(line_of(M, P_CON)) == (None, None) and figs(line_of(NEXT, P_CON)) == (1200, 50), (line_of(M, P_CON), line_of(NEXT, P_CON)))
+check("...and a filed month's line can't be changed by hand either", refused.status_code == 400, refused.status_code)
 j("post", "/api/months/close", json={"entity_id": QXS, "month": M, "closed": False})
 
 # ---------- information only ----------
