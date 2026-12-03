@@ -53,7 +53,8 @@ const budgetOther = d => !!(d.stored && d.balance != null && d.saved_as_at && d.
 // What the page keeps while it is open on one company and month: how many lines show per currency, the lines picked.
 // picked: {key, at}, a date chosen while the page was being read, for a budget not set up (its date is kept nowhere).
 // carried: a fund requisition box whose typed, unsaved text was put back after the page was drawn again.
-const BUD = { key: null, printing: null, shown: {}, sel: new Set(), paidOpen: true, tick: null, visible: new Set(), picked: null, carried: null };
+// askDate: {n, text}, a new balance typed while the one kept is for an earlier day, waiting for which day it is as at (not saved yet).
+const BUD = { key: null, printing: null, shown: {}, sel: new Set(), paidOpen: true, tick: null, visible: new Set(), picked: null, carried: null, askDate: null };
 const BUD_STEP = 25;
 
 // The Fund requisition card's two boxes, each kept on the stored budget: what its save sends (post), where the server's
@@ -88,7 +89,7 @@ async function budgetDraw(page, main) {
   let here = state.asAt;
   const asked = here, key = `${state.entity}:${state.month}`;
   if (BUD.key !== key) Object.assign(BUD, { key, shown: {}, sel: new Set(), paidOpen: true, visible: new Set() });
-  BUD.printing = null; BUD.tick = null; BUD.picked = null; BUD.carried = null;
+  BUD.printing = null; BUD.tick = null; BUD.picked = null; BUD.carried = null; BUD.askDate = null;
   const load = asAt => api(`/api/budget?entity=${state.entity}&month=${state.month}${asAt ? "&as_at=" + asAt : ""}`);
   let d = await page.read(load(here));
   // A balance this browser kept before slice 8 goes across to the stored budget once (core/legacy.js). It is a change made while
@@ -166,14 +167,40 @@ async function budgetDraw(page, main) {
     if (Number.isNaN(n)) { markField("bud-bal", "Enter an amount such as 10,000.00"); return; }
     markField("bud-bal", "");
     const other = budgetOther(d), was = other ? null : d.balance;
-    if (n === was) return;
-    // The date goes with the balance: the one kept with it; else a date typed in the date box (the page's date when it is
-    // at another date than the one kept); never today filled in unasked, so the "Enter the date" note stays until one is.
+    if (n === was) { if (BUD.askDate) { BUD.askDate = null; draw(); } return; }
+    // A new figure for a balance kept for another day than today: which day it is as at is asked, never assumed (kept as the
+    // old day, the money paid since would be counted again). The question stays until Save balance or Cancel.
+    if (n != null && !other && d.balance != null && d.saved_as_at && d.saved_as_at < d.today) {
+      if (BUD.askDate?.n === n) return;  // already asked for this figure (Enter, then the box's change)
+      // Asked already for another figure: the question's words follow, and the page isn't drawn again, so a press on Save balance
+      // that made the box send its change first still lands on the button, with the day picked kept.
+      const h = BUD.askDate && $("#bud-ask-h");
+      BUD.askDate = { n, text: box.value };
+      if (h) { h.textContent = budgetAskWords(d, n); return; }
+      BUD.tick = null;
+      draw();
+      return $(R.inRange(d.today) ? "#bud-ask-today" : "#bud-ask-saved")?.focus?.({ preventScroll: true });
+    }
+    // The date goes with the balance: the one kept with it (today's); else a date typed in the date box (the page's date when
+    // it is at another date than the one kept); never today filled in unasked, so the "Enter the date" note stays until one is.
     const dateBox = $("#bud-date")?.value;
     const at = !other && d.saved_as_at ? d.saved_as_at : R.inRange(dateBox) ? dateBox : null;
-    BUD.tick = null; saving = true;
-    try { await change(() => header({ balance: n, ...(at ? { as_at: at } : {}) }), null, () => { if (shown()) BUD.tick = "bal"; }); }
-    finally { saving = false; }
+    await sendBalance(n, at);
+  };
+  const sendBalance = async (n, at) => {
+    BUD.tick = null; BUD.askDate = null; saving = true;
+    try {
+      await change(async () => { await header({ balance: n, ...(at ? { as_at: at } : {}) }); if (at) d.as_at = at; }, null,
+        () => { if (shown()) BUD.tick = "bal"; });
+    } finally { saving = false; }
+  };
+  // Save balance, in the question: the figure in the box as at the day picked.
+  const answerDate = async () => {
+    const n = budgetAmount($("#bud-bal")?.value);
+    if (n == null || Number.isNaN(n)) return markField("bud-bal", "Enter an amount such as 10,000.00");
+    const pick = $("#bud-ask-today")?.checked ? "today" : $("#bud-ask-saved")?.checked ? "saved" : null;
+    if (saving || !pick) return;
+    await sendBalance(n, pick === "today" ? d.today : d.saved_as_at);
   };
   const saveDate = async () => {
     const v = $("#bud-date")?.value || "";
@@ -182,7 +209,10 @@ async function budgetDraw(page, main) {
       return;
     }
     markField("bud-date", "");
-    if (!d.stored) {  // nothing to keep: the list follows the date; while the page is being read again, its own draw reads for it
+    // Nothing to keep (no stored budget), or a balance kept with its own date, which a date alone never moves: the list follows
+    // the date (with the balance kept for its own day, the page then says so, with Use <date>); while the page is being read
+    // again, its own draw reads for it.
+    if (!d.stored || (d.balance != null && d.saved_as_at)) {
       if (!pageWhole()) { BUD.picked = { key: `${d.entity.id}:${d.month}`, at: v }; return; }
       try { await refresh(v); } catch (e) { toast(e.message, true); }
       return;
@@ -250,6 +280,8 @@ async function budgetDraw(page, main) {
     if (t.id === "bud-print-back") { BUD.printing = null; draw(); return $(`#${opener || "bud-print"}`)?.focus?.({ preventScroll: true }); }
     if (t.id === "bud-print-go") return window.print();
     if (t.id === "bud-setup") return setUpBudget(d);
+    if (t.id === "bud-ask-save") return answerDate();
+    if (t.id === "bud-ask-cancel") { BUD.askDate = null; draw(); return $("#bud-bal")?.focus?.({ preventScroll: true }); }
     if (ds.budMore) { BUD.shown[ds.budMore] = (BUD.shown[ds.budMore] ?? BUD_STEP) + BUD_STEP; return draw(); }
     if (ds.budPaid) { BUD.paidOpen = !BUD.paidOpen; draw(); return $("#bud-paid-btn")?.focus?.({ preventScroll: true }); }
     if (ds.add) return change(() => api("/api/budget/lines", { json: { entity_id: eid, month, currency: ds.add } }),
@@ -309,11 +341,14 @@ function budgetHead(d, actions) {
 
 // The figures the page and its print share: what the balance is, what is still to pay, the funds to request.
 // A balance kept for another date than the page's is left out, here and in the print alike (budgetOther).
+// The balance question's words, for a new figure n.
+const budgetAskWords = (d, n) => `The balance kept is as at ${shortDate(d.saved_as_at)}. Is ${money(n)} as at:`;
+
 function budgetFigures(d) {
   const other = budgetOther(d);
   const balance = other ? null : d.balance, funds = other ? null : d.funds_to_request;
   const toPay = d.totals.MYR || 0;
-  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && x.net != null) : d.to_pay.filter(p => p.currency === "MYR");
+  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && x.net != null && !x.payment_removed) : d.to_pay.filter(p => p.currency === "MYR");
   const paid = d.already_paid?.MYR || { total: 0, count: 0, unknown: 0 };  // the money actually paid by the date
   const noBal = balance == null || funds == null;
   const short = noBal ? null : funds > 0.005;
@@ -328,6 +363,15 @@ function budgetPage(d, here, R) {
   // A stored budget with no date kept shows an empty date box: today is never filled in unasked.
   const dateVal = d.stored && !d.saved_as_at && !here ? "" : eff;
   const tick = w => BUD.tick === w ? `<span class="ok-tick" id="bud-tick-${w}">${icon("check")}Saved</span>` : "";
+  // A new balance for one kept as at an earlier day: as at today, or a correction of that day's figure (not saved until asked).
+  const ask = d.stored && BUD.askDate, todayOk = R.inRange(d.today);
+  const askBox = ask ? `<div class="bud-ask" id="bud-ask" role="group" aria-labelledby="bud-ask-h">
+        <b id="bud-ask-h">${esc(budgetAskWords(d, ask.n))}</b>
+        <label><input type="radio" name="bud-ask-at" id="bud-ask-today" value="today"${todayOk ? " checked" : " disabled"}> Today, ${esc(shortDate(d.today))}</label>
+        <label><input type="radio" name="bud-ask-at" id="bud-ask-saved" value="saved"${todayOk ? "" : " checked"}> ${esc(shortDate(d.saved_as_at))} (correcting that day's figure)</label>
+        ${todayOk ? "" : `<span class="note">Today is outside the dates this budget takes. For another day, choose it in the date box first, then enter the balance.</span>`}
+        <div class="row tight"><button type="button" class="btn small" id="bud-ask-save">Save balance</button><button type="button" class="ghost small" id="bud-ask-cancel">Cancel</button>
+          <span class="note">Not saved yet.</span></div></div>` : "";
   const notSet = !d.stored ? `<section class="banner warn noprint bud-notset">${icon("alert")}<div><b>Not set up yet</b>
       <div class="note">This list is worked out from the month's payments and can't be edited. ${d.previous ? `Setting it up copies ${esc(monthName(shiftMonth(d.month, -1)).split(" ")[0])}'s budget with its amounts, so each line can then be changed, added to and deleted.`
         : "Setting it up makes a line for each payment out, which you can then change, add to and delete."} The bank balance is kept with the budget, so it is entered once the budget is set up.</div></div>
@@ -340,10 +384,13 @@ function budgetPage(d, here, R) {
           <input id="bud-date" type="date" min="${R.first}" max="${R.last}" value="${esc(dateVal)}"></div>
         <div class="field bud-f"><label for="bud-bal">Bank balance (RM)${tick("bal")}</label>
           <input id="bud-bal" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="${f.balance == null ? "Not entered" : "10,000.00"}"
-            value="${f.balance == null ? "" : esc(plainNum(f.balance, "MYR"))}"${d.stored ? "" : ` disabled aria-describedby="bud-bal-why"`}>
+            value="${ask ? esc(ask.text) : f.balance == null ? "" : esc(plainNum(f.balance, "MYR"))}"${d.stored ? "" : ` disabled aria-describedby="bud-bal-why"`}>
           ${d.stored ? "" : `<span class="note" id="bud-bal-why">Set up the budget to enter the balance: it is kept with the budget.</span>`}</div>
       </div>
-      <div class="note">${d.stored ? "Both boxes save when you leave them or press Enter, and the figures below follow the date." : "The figures below follow the date."} A payment paid on or before the date is already out of the balance, so it is not counted as still to pay.</div>
+      ${askBox}
+      <div class="note">${!d.stored ? "The figures below follow the date." : d.balance != null && d.saved_as_at
+        ? "The balance saves when you leave its box or press Enter. Changing the date shows the budget as at that day; the balance keeps its own date."
+        : "Both boxes save when you leave them or press Enter, and the figures below follow the date."} A payment paid on or before the date is already out of the balance, so it is not counted as still to pay.</div>
       ${noDate ? `<div class="banner warn" role="status">${icon("calendar")}<span>Enter the date this balance was taken. Until then the budget is as at today, ${esc(shortDate(d.today))}.</span></div>` : ""}
       ${f.other ? `<div class="banner warn" role="status">${icon("calendar")}<span>As at ${eff === d.today ? "today, " : ""}${esc(shortDate(eff))}${here ? ", as Next up counts it" : ""}. The balance you entered is as at ${esc(shortDate(d.saved_as_at))}.</span>
         <button type="button" class="link" data-saved-balance="1">Use ${esc(shortDate(d.saved_as_at))}</button></div>` : ""}
@@ -367,7 +414,7 @@ function budgetPage(d, here, R) {
     </div>`;
   const reqCard = d.stored ? budgetRequisition(d, f) : "";
   const bvp = d.stored ? (() => {
-    const s = d.sums.MYR || { budget: 0, paid_by: 0 }, usd = d.lines.filter(x => x.currency !== "MYR");
+    const s = d.sums.MYR || { budget: 0, paid_by: 0 }, usd = d.lines.filter(x => x.currency !== "MYR" && !x.payment_removed);
     const extra = Object.entries(usd.reduce((a, x) => (a[x.currency] = (a[x.currency] || 0) + (x.amount || 0), a), {})).map(([c, n]) => money(n, c)).join(", ");
     const items = [["Budgeted", money(s.budget) + (extra ? ` (and ${extra})` : "")], ["Paid against the budget", money(s.paid_by || 0)], ["Still to pay", money(f.toPay)]];
     if (!f.noBal) items.push(["Funds to request", f.short ? money(f.funds) : "None: covered by the balance"]);
@@ -435,7 +482,8 @@ function budgetLines(d) {
     return `<tr data-line="${x.id}">
       <td class="noprint"><input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}></td><td class="bl-no">${no}</td>
       <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}">
-        ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${sheetBoxes(x, no)}</td>
+        ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${x.payment_removed
+          ? `<div class="note">Its payment was removed, so this line is not counted. Link it to a payment or delete it.</div>` : ""}${sheetBoxes(x, no)}</td>
       <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"></td>
       <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"></td>
       <td><div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
@@ -460,6 +508,9 @@ function budgetLines(d) {
   const table = cur => {
     const list = d.lines.filter(x => x.currency === cur), sums = d.sums[cur] || { budget: 0, paid: 0, diff: 0 };
     const extra = (d.unlined || []).filter(x => x.currency === cur);
+    // Paid is set against the budget of the paid lines only, so while a line with an amount is still unpaid the row says that
+    // instead of Matched, Under or Over.
+    const unpaid = list.filter(x => x.status.code === "not_paid" && (x.amount || 0) > 0).length;
     const n = BUD.shown[cur] ?? BUD_STEP, vis = list.slice(0, n);  // each currency's table pages on its own
     vis.forEach(x => BUD.visible.add(x.id));
     return `<div class="bud-cur"><div class="bud-cur-h">${curTitle(cur)}${cur === "MYR" ? "" : ", not in the shortfall"}</div>
@@ -468,20 +519,21 @@ function budgetLines(d) {
       ${vis.map((x, i) => row(x, i)).join("") || (extra.length ? "" : `<tr><td class="noprint"></td><td colspan="7" class="muted">No lines.</td></tr>`)}
       ${extra.map(noLine).join("")}
       <tr class="tot"><td class="noprint"></td><td></td><td>${extra.length ? "TOTAL of the lines" : "TOTAL"}</td><td></td><td class="num">${plainNum(sums.budget, cur)}</td>
-      <td><div class="bl-paid"><span>${list.some(x => x.paid != null) ? plainNum(sums.paid, cur) : "—"}</span>${list.some(x => x.paid != null) ? diffPill(sums.diff, cur) : ""}</div></td><td class="noprint"></td><td class="noprint"></td></tr>${extra.length
+      <td><div class="bl-paid"><span>${list.some(x => x.paid != null) ? plainNum(sums.paid, cur) : "—"}</span>${unpaid
+        ? `<span class="pill grey">${unpaid} line${unpaid === 1 ? "" : "s"} not paid yet</span>` : list.some(x => x.paid != null) ? diffPill(sums.diff, cur) : ""}</div></td><td class="noprint"></td><td class="noprint"></td></tr>${extra.length
         ? `<tr class="tot bud-still"><td class="noprint"></td><td></td><td colspan="6">Still to pay, with the payments that have no line: ${money(d.totals[cur] || 0, cur)}</td></tr>` : ""}</tbody></table></div>
       ${manyRows({ shown: vis.length, total: list.length > BUD_STEP ? list.length : 0, what: cur === "MYR" ? "lines" : `${esc(cur)} lines`, attr: "data-bud-more", value: cur })}</div>`;
   };
   const tables = shown.map(table).join("");  // first, so the lines shown are known for Select all
   const picked = [...sel].filter(id => BUD.visible.has(id)).length;
-  const unlinked = d.lines.filter(x => !x.payment_id).length;
+  const unlinked = d.lines.filter(x => !x.payment_id && !x.payment_removed).length;
   const nib = d.not_in_budget;
   return `<section class="card bud-lines" aria-labelledby="bud-lines-h">
       <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed. Section, Gross and Allowance / Insurances are for the Excel: gross and allowance are only shown there and change no total.</div></div>
         <div class="row tight"><label class="bud-all"><input type="checkbox" id="bud-all"${BUD.visible.size && picked === BUD.visible.size ? " checked" : ""}> Select all</label>
           <button type="button" class="ghost small" id="bud-delsel"${picked ? "" : " disabled"}>Delete selected${picked ? ` (${picked})` : ""}</button>
           ${addCurs.map(cur => `<button type="button" class="btn small" data-add="${esc(cur)}" aria-label="Add a blank line${addCurs.length > 1 ? ` in ${cur === "MYR" ? "ringgit" : esc(cur)}` : ""}">${icon("plus")}Add line${addCurs.length > 1 ? ` (${curHead(cur)})` : ""}</button>`).join("")}</div></div>
-      ${unlinked ? `<div class="bud-unlinked noprint">${unlinked} line${unlinked === 1 ? " is" : "s are"} not linked to a payment, so ${unlinked === 1 ? "it shows" : "they show"} Not paid yet. Link them in the Payment column or delete the ones you do not need.</div>` : ""}
+      ${unlinked ? `<div class="bud-unlinked noprint">${unlinked} line${unlinked === 1 ? " is" : "s are"} not linked to a payment, so ${unlinked === 1 ? "it shows Not paid yet and counts" : "they show Not paid yet and count"} in full in Still to pay. Link them in the Payment column or delete the ones you do not need.</div>` : ""}
       ${d.typed_and_unlined ? `<div class="bud-unlinked bud-counted noprint">Payments with no budget line are counted. If a typed line already covers one, link them or reduce the typed line.</div>` : ""}
       ${(d.double_counts || []).map(x => { const line = x.line_description || "New line";
         return `<div class="bud-unlinked bud-twice noprint">${icon("alert")}<span>Likely counted twice (${esc(x.why)}): the line “${esc(line)}” (${money(x.line_amount, x.currency)}) and the payment “${esc(x.payment_description)}” (${money(x.payment_amount, x.currency)}), which has no line.</span>
@@ -547,13 +599,13 @@ function budgetPrint(d, kind) {
   const stillToPay = fund || !d.stored;
   const noLine = (d.stored && d.unlined) || [];
   const noLineName = p => `${p.description}${p.unpaid_estimate ? " (EST)" : ""} (no budget line)`;
-  const picked = cur => d.stored && !fund ? [...d.lines.filter(x => x.currency === cur).map(x => [x.description, x.details || "", x.amount || 0, x.due_date]),
+  const picked = cur => d.stored && !fund ? [...d.lines.filter(x => x.currency === cur && !x.payment_removed).map(x => [x.description, x.details || "", x.amount || 0, x.due_date]),
       ...noLine.filter(p => p.currency === cur).map(p => [noLineName(p), p.bank_details || "", p.budgeted, p.due_date])]
     : d.stored ? [...d.lines.filter(x => x.currency === cur && !x.in_balance && x.to_pay > 0).map(x => [x.description, x.details || "", x.to_pay, x.due_date]),
       ...noLine.filter(p => p.currency === cur && !p.done && p.net > 0).map(p => [noLineName(p), p.bank_details || "", p.net, p.due_date])]
     : d.to_pay.filter(p => p.currency === cur).map(p => [p.description + (p.amount_is_estimate || p.estimate != null ? " (EST)" : ""), p.bank_details || "", p.to_pay || 0, p.due_date]);
   const lines = cur => picked(cur).map((r, i) => [i + 1, ...r]);
-  const curs = [...new Set(["MYR", ...(d.stored ? [...d.lines, ...noLine] : d.to_pay).map(x => x.currency)])].filter(c => c === "MYR" || !fund);
+  const curs = [...new Set(["MYR", ...(d.stored ? [...d.lines.filter(x => !x.payment_removed), ...noLine] : d.to_pay).map(x => x.currency)])].filter(c => c === "MYR" || !fund);
   const tables = curs.map(cur => {
     const rows = lines(cur);
     if (!rows.length && cur !== "MYR") return "";

@@ -8,6 +8,7 @@ stored budget each of its payments out. The Budget page and its prints, the Exce
 these rows or the rules behind them (line_left, db.still_to_pay, payment_left), so they can't disagree. A payment on a
 line is counted once, through the line."""
 import calendar
+import json
 import math
 import re
 from datetime import date
@@ -17,6 +18,7 @@ from . import db, rulebook, rules
 
 MATCHED = 0.01  # paid within this of the budget is 'Matched'
 SHEET_SINCE = 42  # the update that added what the approval sheet needs: gross, allowance, section, buffer, requisition
+MARKS_SINCE = 43  # the update that added a line's payment_removed and linked_auto marks
 # The two parts of the budget a money-out row goes in: by its payment type (Setup › Payment types), or the line's own choice.
 SECTIONS = rules.BUDGET_SECTIONS
 # The order of the payment types inside each part of the approval sheet; every other type follows in Setup's order, and
@@ -31,6 +33,16 @@ def ready(con):
     """True once the records have what the approval sheet needs (update 42). Below it (a test that stops short of it)
     budgets are kept as before: nothing reads or writes the new columns."""
     return con.execute("PRAGMA user_version").fetchone()[0] >= SHEET_SINCE
+
+
+def marks(con):
+    """True once budget lines can hold the payment_removed and linked_auto marks (update 43)."""
+    return con.execute("PRAGMA user_version").fetchone()[0] >= MARKS_SINCE
+
+
+def removed(ln):
+    """True for a line whose payment was deleted (the line stays, not counted, until it is linked again or deleted)."""
+    return bool(_column(ln, "payment_removed"))
 
 
 def _column(row, name):
@@ -247,17 +259,31 @@ def status(budget, paid, currency):
 
 def line_left(con, line, pay, as_at):
     """What of a line is still to pay from a bank balance taken on as_at: nothing once its payment was paid by then (with
-    bank lines linked, those dated by then are taken off the budget instead), else the budget. None for a blank amount."""
+    bank lines linked, those dated by then are taken off the budget instead, so a payment sent in parts keeps the rest of
+    its line; but nothing once the payment itself has nothing left by then, its amount confirmed at what the bank lines
+    paid), else the budget. A line whose payment was deleted (removed) counts nothing. None for a blank amount."""
     if line["amount"] is None:
         return None
     if not pay:
-        return line["amount"]
+        return 0 if removed(line) else line["amount"]
     if db.linked_total(con, pay) is None:
         return 0 if pay["paid_date"] and pay["paid_date"] <= as_at else line["amount"]
+    if _amount_settled(con, pay) and db.still_to_pay(con, pay, as_at) == 0:
+        return 0
     by_then = sum(-r[0] for r in con.execute(
         f"SELECT amount FROM {db.line_links(con)} WHERE payment_id = ? AND txn_date <= ?", (pay["id"], as_at)))
     left = round(line["amount"] - by_then, 2)
     return left if left > MATCHED else 0
+
+
+def _amount_settled(con, pay):
+    """True when a payment's amount says what it comes to: typed or confirmed by a person, recorded by an SQL voucher, or a
+    note accepts the difference. Not while it is only what the bank lines linked so far add up to (a blank amount, an
+    estimate, or a payment made from a bank line, filled in by statements.take_line_total): more may still be sent, so its
+    line keeps the rest (line_left)."""
+    if pay["difference_note"] or pay["planned_is_estimate"] is None:
+        return True
+    return con.execute("SELECT 1 FROM sql_entries WHERE payment_id = ?", (pay["id"],)).fetchone() is not None
 
 
 def money_paid(con, pay, as_at):
@@ -299,6 +325,7 @@ def _row(con, R, eid, month, as_at, ln, pay):
       in_paid when something was paid by then;
       due_date, paid_date, and date: the paid date once done, else the due date (None for a typed line with no payment);
       unpaid_estimate: a payment with no line, not done, whose amount is still an estimate;
+      payment_removed: a line whose payment was deleted, which counts nothing (line_left) until linked again;
       pay_type: a person's pay (rulebook.pay_type of its type, or of the type the line was made with, so a salary line
       that lost its link is still pay);
       order: its place among rows of its type: the stored lines as the budget orders them, then payments by due date."""
@@ -326,6 +353,7 @@ def _row(con, R, eid, month, as_at, ln, pay):
             "due_date": due, "paid_date": paid_date, "date": paid_date if done else due,
             "unpaid_estimate": bool(ln is None and not done and (pay["amount_is_estimate"]
                                                                  or db.open_estimate(con, pay, found) is not None)),
+            "payment_removed": ln is not None and removed(ln),
             "pay_type": any(k and R.pay_type(k, month, eid) for k in (category, None if ln is None else ln["category"])),
             "order": [1, due or "", pay["id"]] if ln is None else [0, ln["sort"], ln["id"]]}
 
@@ -367,7 +395,7 @@ def likely_twice(line_rows, unlined):
     free, taken, out = list(unlined), set(), []
     for why, test in tests:
         for ln in line_rows:
-            if ln["payment_id"] or ln["line_id"] in taken or not (ln["budgeted"] or 0) > 0:
+            if ln["payment_id"] or ln["payment_removed"] or ln["line_id"] in taken or not (ln["budgeted"] or 0) > 0:
                 continue
             p = next((p for p in free if p["currency"] == ln["currency"] and test(ln, p)), None)
             if p:
@@ -414,10 +442,13 @@ def view(con, eid, month, as_at):
         st = status(ln["amount"], paid, ln["currency"])
         if paid is None and pay and pay["paid_date"]:
             st = {"code": "paid_no_amount", "text": "Paid, no amount", "tone": "grey", "diff": None}
+        if not pay and removed(ln):
+            st = {"code": "payment_removed", "text": "Payment removed: not counted", "tone": "grey", "diff": None}
         row = _row(con, R, eid, month, as_at, ln, pay)
         cur = ln["currency"]
         s = sums.setdefault(cur, {"budget": 0, "paid": 0, "diff": 0, "paid_by": 0})
-        _add(s, "budget", ln["amount"])
+        if not row["payment_removed"]:  # a line not counted is not budgeted either
+            _add(s, "budget", ln["amount"])
         if paid is not None:
             _add(s, "paid", paid)
             _add(s, "diff", st["diff"])
@@ -439,7 +470,8 @@ def view(con, eid, month, as_at):
     brief = lambda p: {k: p[k] for k in ("id", "description", "amount", "currency", "due_date", "paid_date")}
     return {"lines": out, "unlined": unlined, "totals": to_pay, "already_paid": already_paid(out + unlined), "sums": sums,
             "double_counts": likely_twice(out, unlined),
-            "typed_and_unlined": bool(unlined) and any(not x["payment_id"] and (x["amount"] or 0) > 0 for x in out),
+            "typed_and_unlined": bool(unlined) and any(not x["payment_id"] and not x["payment_removed"] and (x["amount"] or 0) > 0
+                                                       for x in out),
             "section_names": SECTIONS,
             "payments": [{**brief(p), "line_id": next((x["id"] for x in out if x["payment_id"] == p["id"]), None)} for p in pays.values()],
             "not_in_budget": [brief(pays[r["payment_id"]]) for r in unlined]}
@@ -520,6 +552,7 @@ def sheet(con, eid, month, as_at=None):
     hdr = header(con, eid, month)
     as_at = as_at or default_as_at(hdr)
     rows, totals = rows_as_at(con, eid, month, as_at)
+    rows = [r for r in rows if not r["payment_removed"]]  # a line whose payment was deleted counts nothing: not on the sheet
     sections = {s: in_order(R, s, [r for r in rows if r["currency"] == "MYR" and r["section"] == s]) for s in SECTIONS}
     foreign = [r for r in rows if r["currency"] != "MYR"]
     other = [r for cur in sorted({r["currency"] for r in foreign}) for s in SECTIONS
@@ -591,7 +624,32 @@ def delete_payments(con, pids):
     pids = list(pids)
     for pid in pids:
         keep_pay_type(con, pid)
+        _mark_payment_gone(con, pid)
     con.executemany("DELETE FROM payments WHERE id = ?", [(i,) for i in pids])
+
+
+def _mark_payment_gone(con, pid):
+    """Before payment pid is deleted: its line is marked payment_removed (it stays, counting nothing, and says so), except
+    a line the app linked to it by itself (linked_auto, link_payment), which goes back to how it was before: unlinked and
+    counted, as the Undo of a payment added by hand expects."""
+    if not marks(con):
+        return
+    ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
+    if not ln:
+        return
+    if ln["linked_auto"] == pid:
+        # Its type and recurring payment as they were before the link; but a pay type it has now stays (keep_pay_type, just
+        # run, may have given it the payment's): its amount is then never shown as a bill's.
+        was = json.loads(ln["linked_auto_was"] or "{}")
+        R = rulebook.get(con)
+        pay_now = bool(ln["category"]) and R.pay_type(ln["category"], ln["month"], ln["entity_id"])
+        pay_was = bool(was.get("category")) and R.pay_type(was["category"], ln["month"], ln["entity_id"])
+        category = ln["category"] if pay_now and not pay_was else was.get("category", ln["category"])
+        con.execute("""UPDATE budget_lines SET linked_auto = NULL, linked_auto_was = NULL, payment_removed = NULL, category = ?,
+                       payee_id = ? WHERE id = ?""", (category, was.get("payee_id", ln["payee_id"]), ln["id"]))
+    else:
+        con.execute("UPDATE budget_lines SET payment_removed = ?, linked_auto = NULL, linked_auto_was = NULL WHERE id = ?",
+                    (db.now(), ln["id"]))
 
 
 def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
@@ -612,15 +670,21 @@ def _from_payment(con, eid, month, sort, p):
                      p["currency"], p, gross=gross, allowance=allowance)
 
 
+def _match_tests(want):
+    """The tests _match and link_payment pair a line and a payment by, strongest first: same payee and same description,
+    then the same payee, then the same description (want(line) is the description to look for)."""
+    words = lambda p: (p["description"] or "").strip().lower()
+    return (lambda p, ln: ln["payee_id"] and p["payee_id"] == ln["payee_id"] and words(p) == want(ln),
+            lambda p, ln: ln["payee_id"] and p["payee_id"] == ln["payee_id"],
+            lambda p, ln: bool(want(ln)) and words(p) == want(ln))
+
+
 def _match(old, free, want):
     """Pairs lines with payments of the same currency: same payee and same description first, then the same payee, then
     the same description (want(line) is the description to look for). Returns {line id: payment}."""
     match = {}
     same = lambda p, ln: p["currency"] == ln["currency"]
-    tests = (lambda p, ln: ln["payee_id"] and p["payee_id"] == ln["payee_id"] and p["description"].strip().lower() == want(ln),
-             lambda p, ln: ln["payee_id"] and p["payee_id"] == ln["payee_id"],
-             lambda p, ln: p["description"].strip().lower() == want(ln))
-    for test in tests:
+    for test in _match_tests(want):
         for ln in old:
             if ln["id"] not in match:
                 p = next((p for p in free if same(p, ln) and test(p, ln)), None)
@@ -645,8 +709,10 @@ def _copy(con, eid, month, prev):
         theirs = _payee_figures(con, payee_id)
         gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
         of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
-        _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
-                  pay, of, _carried_category(con, ln), gross=gross, allowance=allowance, section=_column(ln, "section"))
+        lid = _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
+                        pay, of, _carried_category(con, ln), gross=gross, allowance=allowance, section=_column(ln, "section"))
+        if not pay and removed(ln):  # its payment was removed and none matches now: it still counts nothing
+            con.execute("UPDATE budget_lines SET payment_removed = ? WHERE id = ?", (ln["payment_removed"], lid))
     return len(old)
 
 
@@ -658,10 +724,47 @@ def link_new(con, eid, month):
     free = [p for p in _out_payments(con, eid, month)
             if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
     open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
-    for lid, p in _match(list(open_.values()), free, lambda ln: ln["description"].strip().lower()).items():
-        sets = {"payment_id": p["id"], "payee_id": _line_payee(con, open_[lid], p, figures(open_[lid])),
-                "category": _linked_category(con, eid, month, open_[lid]["category"], p), **_taken_on_link(con, open_[lid], p)}
-        con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
+    for lid, p in _match(list(open_.values()), free, _words).items():
+        _link(con, open_[lid], p)
+
+
+def _words(ln):
+    return (ln["description"] or "").strip().lower()
+
+
+def _link(con, ln, p, auto=False):
+    """Links stored line ln (on no payment) to payment p, as set up and month opening do; auto: the app did it by itself for
+    a payment just added (link_payment), so deleting that payment puts the line back unlinked (_mark_payment_gone)."""
+    sets = {"payment_id": p["id"], "payee_id": _line_payee(con, ln, p, figures(ln)),
+            "category": _linked_category(con, ln["entity_id"], ln["month"], ln["category"], p), **_taken_on_link(con, ln, p)}
+    if marks(con):
+        was = json.dumps({"category": ln["category"], "payee_id": ln["payee_id"]}) if auto else None
+        sets.update(payment_removed=None, linked_auto=p["id"] if auto else None, linked_auto_was=was)
+    con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), ln["id"]))
+
+
+def link_payment(con, pid):
+    """A payment out just added by hand, from a bank line or from SQL, linked to the one line of its month's stored budget it
+    matches (same currency; by the tests month opening uses, strongest first: _match_tests) when that line is on no payment.
+    Two or more lines matching the strongest test that finds any: none is linked (the page's Link to line stays). Returns the
+    line's description ('' for a line with none) when it linked one, else None."""
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+    if not p or p["direction"] != "out" or not header(con, p["entity_id"], p["month"]):
+        return None
+    if con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone():
+        return None
+    open_ = [ln for ln in lines(con, p["entity_id"], p["month"]) if not ln["payment_id"] and ln["currency"] == p["currency"]]
+    for test in _match_tests(_words):
+        found = [ln for ln in open_ if test(p, ln)]
+        if len(found) > 1:
+            return None
+        if found:
+            ln = found[0]
+            _link(con, ln, p, auto=True)
+            db.log(con, f"Budget {db.month_label(ln['month'])}: linked {ln['description'] or 'a line'} to the payment just added "
+                        f"({p['description']})")
+            return ln["description"] or ""
+    return None
 
 
 def _taken_on_link(con, ln, p):
@@ -787,6 +890,8 @@ def update_line(con, lid, fields):
             keep_pay_type(con, ln["payment_id"])  # a pay amount stays pay when it leaves its payment
             ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
         sets["payment_id"] = pid
+        if marks(con) and pid != ln["payment_id"]:  # linked or unlinked by hand: neither mark holds any more
+            sets.update(payment_removed=None, linked_auto=None, linked_auto_was=None)
         if pid:
             p = _linkable(con, ln, pid)
             sets.update(payee_id=_line_payee(con, ln, p, figures(ln)),
@@ -808,7 +913,7 @@ def update_line(con, lid, fields):
     if sets:
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
         db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'} "
-                    f"({', '.join(k.replace('_id', '') for k in sets)})")
+                    f"({', '.join(k.replace('_id', '') for k in sets if k not in ('payment_removed', 'linked_auto', 'linked_auto_was'))})")
 
 
 def delete_lines(con, ids):

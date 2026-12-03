@@ -385,7 +385,19 @@ MIGRATIONS = [
     #     allowance, consultant fees and both claim types at the top, every other at the bottom). The new boxes are empty;
     #     only the payment types are filled in. Nothing else in the records changes.
     lambda con: _budget_sheet_columns(con),
+    # 43. Two marks on budget lines: payment_removed (when the line's payment was deleted: the line stays, is not counted
+    #     and says so, until it is linked again or deleted) and linked_auto (the id of the payment the app linked an
+    #     unlinked line to by itself, when that payment was added by hand, from a bank line or from SQL: deleting that
+    #     payment, as its Undo does, puts the line back as it was, unlinked and counted), with linked_auto_was (the line's
+    #     type and recurring payment before that link, so they are put back too). All empty to begin with.
+    lambda con: _budget_line_marks(con),
 ]
+
+
+def _budget_line_marks(con):
+    add_column(con, "budget_lines", "payment_removed", "TEXT")
+    add_column(con, "budget_lines", "linked_auto", "INTEGER")
+    add_column(con, "budget_lines", "linked_auto_was", "TEXT")
 
 
 def _budget_sheet_columns(con):

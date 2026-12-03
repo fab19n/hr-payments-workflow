@@ -767,7 +767,9 @@ async function npSave() {
   const id = r.id;
   if (here()) await closeDrawer(true);  // its own dialog only: one opened since keeps what is typed in it
   state.mark = { pay: x => x.id === id };
-  toast(npFromOverview() ? `Payment added to ${e.code}'s ${monthName(state.month)}` : "Payment added", false, { undo: async () => {
+  // The app links it to the one budget line it matches, when that is on no payment (r.budget_line: the line's description).
+  const onLine = r.budget_line == null ? "" : ` and linked to the budget line ${r.budget_line ? `"${r.budget_line}"` : "with no description"}`;
+  toast((npFromOverview() ? `Payment added to ${e.code}'s ${monthName(state.month)}` : "Payment added") + onLine, false, { undo: async () => {
     await api(`/api/payments/${id}`, { method: "DELETE", json: {} });
     toast("Undone. The payment is taken off again; the undo is a new entry in the audit trail.");
     await afterSaved(render);
