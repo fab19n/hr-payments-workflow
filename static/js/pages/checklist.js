@@ -125,7 +125,7 @@ async function checklistDraw(page, main) {
   const actions = d.set_up && !ro ? `<button class="btn" data-close-month="1">${icon("pack")}Mark month as filed</button>` : "";
   const head = pageHead(d, { glyph: "checklist", title: "Monthly checklist", links, actions });
   const filed = ro ? `<div class="banner ok filed" role="status">${icon("verified")}<div><b>${esc(d.label)} was filed on ${shortDate(d.closed_at)}</b>
-      <span>This month is marked as filed, so nothing in it counts as to do on the Overview. Payments, documents and the checklist are read-only until you reopen it.</span></div>
+      <span>This month is marked as filed, so nothing in it counts as to do on the Overview. Payments, documents, the checklist and the budget are read-only until you reopen it.</span></div>
       <button class="ghost small noprint" data-reopen-month="1">Reopen</button></div>` : "";
   const setUp = d.set_up ? "" : notSetUp(e, d.month, 0);
   if (!d.set_up && !d.tasks.length) { main.innerHTML = head + setUp; return; }

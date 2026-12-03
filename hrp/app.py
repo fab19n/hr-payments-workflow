@@ -358,7 +358,8 @@ def budget():
     balance, None while there is no balance (never worked out from a blank as 0). requisition: the buffer, the typed fund
     requisition, the suggestion and the figure used (budget.fund_requisition). already_paid: what was actually paid by the
     balance date, per currency. bank: the company's own account the balance is for, from Setup (budget.bank_account),
-    which names the bank on the page."""
+    which names the bank on the page. closed_at: when the month was marked as filed, else None; its budget is then read only
+    (budget.filed)."""
     eid, month = int(request.args["entity"]), month_from(request.args.get("month"))
     c = con()
     e = entity(c, eid)
@@ -366,7 +367,8 @@ def budget():
     as_at = day_from(request.args["as_at"]) if request.args.get("as_at") else stored.default_as_at(hdr)
     balance = stored.balance_of(hdr)
     out = {"entity": dict(e), "month": month, "label": db.month_label(month), "set_up": _set_up(c, eid, month), "as_at": as_at,
-           "stored": bool(hdr), "balance": balance, "bank": stored.bank_account(c, eid), "today": date.today().isoformat()}
+           "stored": bool(hdr), "balance": balance, "bank": stored.bank_account(c, eid), "today": date.today().isoformat(),
+           "closed_at": stored.filed(c, eid, month)}
     if hdr:
         v = stored.view(c, eid, month, as_at)
         # Funds to request only when the balance is for this date: a balance kept for another date is never set against
@@ -428,6 +430,17 @@ def budget_header():
     if b.get("as_at") and not iso_day(b["as_at"]):
         return err("That isn't a date. Dates are written like 2026-10-20.")
     return _budget_call(lambda c: stored.update_header(c, eid, month, b))
+
+
+@app.post("/api/budget/delete")
+def budget_delete():
+    """Deletes the month's stored budget (budget.delete_budget); lines: how many lines the page asking showed."""
+    b = _body()
+    eid, month = _budget_key(b)
+    seen = b.get("lines")
+    if seen is not None and (not isinstance(seen, int) or isinstance(seen, bool)):
+        return err("Read the budget again, then delete it.")
+    return _budget_call(lambda c: stored.delete_budget(c, eid, month, seen))
 
 
 @app.post("/api/budget/lines")

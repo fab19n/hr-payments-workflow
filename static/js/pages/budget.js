@@ -158,11 +158,27 @@ async function budgetDraw(page, main) {
   const remove = async (ids, title, text, list) => (await ask(text, { title, yes: ids.length === 1 ? "Delete line" : `Delete ${ids.length} lines`, no: "Cancel", danger: true, tone: "bad", glyph: "trash",
     list, note: "The payments themselves are not changed. Each deleted line keeps its History." })) && change(() => api("/api/budget/lines/delete", { json: { ids } }));
   let opener = null, saving = false;
+  // A button that saves is pressed once: pressed again while its save is under way (a double click), nothing more is sent.
+  // The page drawn again replaces it; one left on show (refused, or Cancel in a question) can be pressed again.
+  // A button left on show gets the focus back when it had it and it went nowhere meanwhile (a disabled button can't take it
+  // back from a question's Cancel or keep it through a refusal).
+  const once = async (btn, run) => {
+    if (btn.disabled) return;
+    const had = document.activeElement === btn;
+    btn.disabled = true; btn.setAttribute?.("aria-busy", "true");
+    try { return await run(); } finally {
+      if (btn.isConnected !== false) {
+        btn.disabled = false; btn.removeAttribute?.("aria-busy");
+        const now = document.activeElement;
+        if (had && (!now || now === document.body)) btn.focus?.({ preventScroll: true });
+      }
+    }
+  };
 
   // The balance: saved on the stored budget when you leave the box or press Enter (once: Enter then the box's change while
   // the save is under way send it one time). Blank is "not entered", never 0. "Saved" shows only once the server took it.
   const saveBalance = async () => {
-    const box = $("#bud-bal"); if (!box || !d.stored || saving) return;
+    const box = $("#bud-bal"); if (!box || !d.stored || d.closed_at || saving) return;
     const n = budgetAmount(box.value);
     if (Number.isNaN(n)) { markField("bud-bal", "Enter an amount such as 10,000.00"); return; }
     markField("bud-bal", "");
@@ -209,10 +225,11 @@ async function budgetDraw(page, main) {
       return;
     }
     markField("bud-date", "");
-    // Nothing to keep (no stored budget), or a balance kept with its own date, which a date alone never moves: the list follows
+    // Nothing to keep (no stored budget, or a filed month's, which never changes), or a balance kept with its own date, which a
+    // date alone never moves: the list follows
     // the date (with the balance kept for its own day, the page then says so, with Use <date>); while the page is being read
     // again, its own draw reads for it.
-    if (!d.stored || (d.balance != null && d.saved_as_at)) {
+    if (!d.stored || d.closed_at || (d.balance != null && d.saved_as_at)) {
       if (!pageWhole()) { BUD.picked = { key: `${d.entity.id}:${d.month}`, at: v }; return; }
       try { await refresh(v); } catch (e) { toast(e.message, true); }
       return;
@@ -226,7 +243,7 @@ async function budgetDraw(page, main) {
   // on the reading on show (budgetHeld), so a figure typed back is still sent when the page couldn't be read again.
   const saveReq = async id => {
     const el = $("#" + id), f = BUD_REQ[id];
-    if (!el || !d.stored) return;
+    if (!el || !d.stored || d.closed_at) return;
     if (BUD.carried === id) BUD.carried = null;  // its text is dealt with here: leaving the box doesn't send it again
     const n = budgetAmount(el.value);
     if (Number.isNaN(n) || n < 0 || n > f.most) { markField(id, f.bad); return; }
@@ -258,6 +275,15 @@ async function budgetDraw(page, main) {
     change(() => api(`/api/budget/lines/${tr.dataset.line}`, { method: "PATCH", json: { [t.dataset.f]: v } }));
   });
   box.addEventListener("focusout", e => {
+    // The date box left empty: a date is needed, so the last one is put back and nothing is saved or read again. Only on leaving
+    // the box: emptied while a new date is typed in, it is left to the typing.
+    if (e.target.id === "bud-date") {
+      const back = e.target.defaultValue ?? e.target.getAttribute?.("value");
+      if (!redrawing && !e.target.value && back && document.activeElement !== e.target) {
+        e.target.value = back; markField("bud-date", "A date is needed, so the last one was put back.");
+      }
+      return;
+    }
     // The window left (another window or tab) sends this too, with the box still the one in focus: the box wasn't left, so
     // a figure that may be half typed isn't saved. It stays carried until the box itself is left.
     if (redrawing || !e.target.id || BUD.carried !== e.target.id || document.activeElement === e.target) return;
@@ -265,7 +291,7 @@ async function budgetDraw(page, main) {
     return saveReq(e.target.id);
   });
   const typedIn = ["bud-bal", "bud-date", ...Object.keys(BUD_REQ)];
-  box.addEventListener("input", e => { if (typedIn.includes(e.target.id)) { BUD.tick = null; for (const w of ["bal", "date", "pct", "reqfig"]) $("#bud-tick-" + w)?.remove?.(); } });
+  box.addEventListener("input", e => { if (e.target.id === "bud-date" && e.target.value) markField("bud-date", ""); if (typedIn.includes(e.target.id)) { BUD.tick = null; for (const w of ["bal", "date", "pct", "reqfig"]) $("#bud-tick-" + w)?.remove?.(); } });
   box.addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
     if (e.target.id === "bud-bal") { e.preventDefault(); return saveBalance(); }
@@ -279,15 +305,16 @@ async function budgetDraw(page, main) {
     if (ds.budPrint) { opener = t.id; BUD.printing = ds.budPrint; return draw(); }
     if (t.id === "bud-print-back") { BUD.printing = null; draw(); return $(`#${opener || "bud-print"}`)?.focus?.({ preventScroll: true }); }
     if (t.id === "bud-print-go") return window.print();
-    if (t.id === "bud-setup") return setUpBudget(d);
+    if (t.id === "bud-setup") return once(t, () => setUpBudget(d));
+    if (t.id === "bud-delbudget") return once(t, () => deleteBudget(d));
     if (t.id === "bud-ask-save") return answerDate();
     if (t.id === "bud-ask-cancel") { BUD.askDate = null; draw(); return $("#bud-bal")?.focus?.({ preventScroll: true }); }
     if (ds.budMore) { BUD.shown[ds.budMore] = (BUD.shown[ds.budMore] ?? BUD_STEP) + BUD_STEP; return draw(); }
     if (ds.budPaid) { BUD.paidOpen = !BUD.paidOpen; draw(); return $("#bud-paid-btn")?.focus?.({ preventScroll: true }); }
-    if (ds.add) return change(() => api("/api/budget/lines", { json: { entity_id: eid, month, currency: ds.add } }),
+    if (ds.add) return once(t, () => change(() => api("/api/budget/lines", { json: { entity_id: eid, month, currency: ds.add } }),
       r => { BUD.shown[ds.add] = Math.max(BUD.shown[ds.add] ?? BUD_STEP, d.lines.filter(x => x.currency === ds.add).length); draw();
         document.querySelector?.(`tr[data-line="${r.result}"] [data-f="description"]`)?.focus(); },
-      () => toast("Line added. Describe it and set its amount."));  // said also with the page left, or read again, before the answer
+      () => toast("Line added. Describe it and set its amount.")));  // said also with the page left, or read again, before the answer
     if (ds.clearCarried) {  // only the two figures shown on the budget change: no total does
       // The page drawn again takes the note, and the Clear pressed in it, away: the focus goes to the line's Gross box, as after Add
       // and the Paid toggle, whether the Clear was saved or refused (a button still there, the page not drawn again, keeps it).
@@ -295,11 +322,11 @@ async function budgetDraw(page, main) {
       return change(() => api(`/api/budget/lines/${ds.clearCarried}`, { method: "PATCH", json: { clear_carried: true } }), focusGross,
         () => toast("Gross and Allowance cleared")).then(saved => { if (!saved && t.isConnected === false) focusGross(); });
     }
-    if (ds.addPayment) return change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, () => toast("Added to the budget"));
+    if (ds.addPayment) return once(t, () => change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, () => toast("Added to the budget")));
     if (ds.budLink) {  // the pair the warning names, linked only while the line is still on no payment
       const [lid, pid] = ds.budLink.split(":");
-      return change(() => api(`/api/budget/lines/${lid}`, { method: "PATCH", json: { payment_id: +pid, if_unlinked: true } }), null,
-        () => toast("Linked: the payment is counted once, through the line."));
+      return once(t, () => change(() => api(`/api/budget/lines/${lid}`, { method: "PATCH", json: { payment_id: +pid, if_unlinked: true } }), null,
+        () => toast("Linked: the payment is counted once, through the line.")));
     }
     if (ds.del) {
       const x = d.lines.find(l => l.id === +ds.del);
@@ -314,6 +341,20 @@ async function budgetDraw(page, main) {
         gone.map(x => ({ glyph: "trash", tone: "muted", text: `${x.description || "New line"} · ${money(x.amount || 0, x.currency)}` })));
     }
   });
+}
+
+// Delete budget: asked first, naming what goes. The lines the page shows are sent, so a budget changed in another tab since is
+// left as it is (the server refuses). Then the page is drawn again, with Set up budget.
+async function deleteBudget(d) {
+  const n = d.lines.length;
+  const bal = d.balance == null ? "" : `, the bank balance ${money(d.balance)}${d.saved_as_at ? ` as at ${shortDate(d.saved_as_at)}` : ""}`;
+  const text = `Its ${n === 1 ? "line" : `${n} lines`}${bal} and the fund requisition go. The payments are not changed, and History keeps a note. Set up budget makes it again.`;
+  if (!(await ask(text, { title: `Delete ${d.label}'s budget?`, yes: "Delete budget", no: "Cancel", danger: true, tone: "bad", glyph: "trash" }))) return;
+  try {
+    const r = await api("/api/budget/delete", { json: { entity_id: d.entity.id, month: d.month, lines: n } });
+    toast(`Budget deleted: ${r.result} line${r.result === 1 ? "" : "s"} removed`);
+  } catch (e) { return toast(changeError(e), true); }
+  await afterSaved(render);
 }
 
 async function setUpBudget(d) {
@@ -372,10 +413,14 @@ function budgetPage(d, here, R) {
         ${todayOk ? "" : `<span class="note">Today is outside the dates this budget takes. For another day, choose it in the date box first, then enter the balance.</span>`}
         <div class="row tight"><button type="button" class="btn small" id="bud-ask-save">Save balance</button><button type="button" class="ghost small" id="bud-ask-cancel">Cancel</button>
           <span class="note">Not saved yet.</span></div></div>` : "";
+  // A filed month: the budget is read only (the server refuses any change) until the month is reopened on the Monthly checklist.
+  const filedBanner = d.closed_at ? `<div class="banner ok filed noprint" role="status" id="bud-filed">${icon("verified")}<div><b>${esc(d.label)} was filed on ${shortDate(d.closed_at)}</b>
+      <span>Its budget is read-only until the month is reopened. Excel and Print still work.</span></div>
+      <a class="link" href="#/${code}/${d.month}/payments/checklist">Open the Monthly checklist to reopen</a></div>` : "";
   const notSet = !d.stored ? `<section class="banner warn noprint bud-notset">${icon("alert")}<div><b>Not set up yet</b>
       <div class="note">This list is worked out from the month's payments and can't be edited. ${d.previous ? `Setting it up copies ${esc(monthName(shiftMonth(d.month, -1)).split(" ")[0])}'s budget with its amounts, so each line can then be changed, added to and deleted.`
-        : "Setting it up makes a line for each payment out, which you can then change, add to and delete."} The bank balance is kept with the budget, so it is entered once the budget is set up.</div></div>
-      <button type="button" class="btn" id="bud-setup">Set up budget</button></section>` : "";
+        : "Setting it up makes a line for each payment out, which you can then change, add to and delete."} The bank balance is kept with the budget, so it is entered once the budget is set up.${d.closed_at ? " The month is filed, so its budget can be set up only once it is reopened." : ""}</div></div>
+      ${d.closed_at ? "" : `<button type="button" class="btn" id="bud-setup">Set up budget</button>`}</section>` : "";
   const monthCard = d.set_up ? "" : notSetUp(d.entity, d.month, held(d));
   const balBox = `<section class="card noprint bud-bal" aria-labelledby="bud-bal-h">
       <div class="bud-bal-row">
@@ -384,14 +429,15 @@ function budgetPage(d, here, R) {
           <input id="bud-date" type="date" min="${R.first}" max="${R.last}" value="${esc(dateVal)}"></div>
         <div class="field bud-f"><label for="bud-bal">Bank balance (RM)${tick("bal")}</label>
           <input id="bud-bal" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="${f.balance == null ? "Not entered" : "10,000.00"}"
-            value="${ask ? esc(ask.text) : f.balance == null ? "" : esc(plainNum(f.balance, "MYR"))}"${d.stored ? "" : ` disabled aria-describedby="bud-bal-why"`}>
+            value="${ask ? esc(ask.text) : f.balance == null ? "" : esc(plainNum(f.balance, "MYR"))}"${!d.stored ? ` disabled aria-describedby="bud-bal-why"` : d.closed_at ? " disabled" : ""}>
           ${d.stored ? "" : `<span class="note" id="bud-bal-why">Set up the budget to enter the balance: it is kept with the budget.</span>`}</div>
       </div>
       ${askBox}
-      <div class="note">${!d.stored ? "The figures below follow the date." : d.balance != null && d.saved_as_at
+      <div class="note">${!d.stored ? "The figures below follow the date." : d.closed_at ? "The month is filed: changing the date only shows the budget as at that day." : d.balance != null && d.saved_as_at
         ? "The balance saves when you leave its box or press Enter. Changing the date shows the budget as at that day; the balance keeps its own date."
         : "Both boxes save when you leave them or press Enter, and the figures below follow the date."} A payment paid on or before the date is already out of the balance, so it is not counted as still to pay.</div>
-      ${noDate ? `<div class="banner warn" role="status">${icon("calendar")}<span>Enter the date this balance was taken. Until then the budget is as at today, ${esc(shortDate(d.today))}.</span></div>` : ""}
+      ${noDate ? `<div class="banner warn" role="status">${icon("calendar")}<span>${d.closed_at ? `No date was kept with this balance, so the budget is as at today, ${esc(shortDate(d.today))}.`
+        : `Enter the date this balance was taken. Until then the budget is as at today, ${esc(shortDate(d.today))}.`}</span></div>` : ""}
       ${f.other ? `<div class="banner warn" role="status">${icon("calendar")}<span>As at ${eff === d.today ? "today, " : ""}${esc(shortDate(eff))}${here ? ", as Next up counts it" : ""}. The balance you entered is as at ${esc(shortDate(d.saved_as_at))}.</span>
         <button type="button" class="link" data-saved-balance="1">Use ${esc(shortDate(d.saved_as_at))}</button></div>` : ""}
     </section>`;
@@ -423,7 +469,7 @@ function budgetPage(d, here, R) {
       <span class="note small">Paid counts the payments on budget lines paid on or before ${esc(shortDate(eff))}. Already paid (in the balance) also counts paid payments that have no line, listed under Paid but not in the budget.${d.unlined?.length ? " Budgeted counts the lines only; Still to pay and Funds to request count the payments with no line too." : ""}</span></section>`;
   })() : "";
   const main = d.stored ? budgetLines(d) : budgetWorked(d);
-  return `${budgetHead(d, true)}${monthCard}${notSet}${balBox}${cards}${reqCard}${bvp}
+  return `${budgetHead(d, true)}${filedBanner}${monthCard}${notSet}${balBox}${cards}${reqCard}${bvp}
     <div class="bud-split"><div class="bud-main">${main}</div>
       <div class="bud-side noprint">${budgetPaidList(d)}
         <section class="card bud-help">${icon("help")}<p>An estimate whose bank lines so far add up to less (a fund requisition paid in tranches) is budgeted at the estimate until you confirm the amount in the payment.</p></section></div></div>`;
@@ -440,10 +486,10 @@ function budgetRequisition(d, f) {
   return `<section class="card noprint bud-req" aria-labelledby="bud-req-h"><h2 id="bud-req-h">Fund requisition</h2>
       <div class="bud-bal-row">
         <div class="field bud-f"><label for="bud-pct">Buffer %${tick("pct")}</label>
-          <input id="bud-pct" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="None" value="${pct == null ? "" : esc(String(pct))}"></div>
+          <input id="bud-pct" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="None" value="${pct == null ? "" : esc(String(pct))}"${d.closed_at ? " disabled" : ""}></div>
         <div class="bud-f bud-req-s"><span class="bud-req-k">Suggested</span><b id="bud-suggested">${r.suggested == null ? "Not worked out" : `RM ${plainNum(r.suggested, "MYR")}`}</b>${why ? `<span class="note">${why}</span>` : ""}</div>
         <div class="field bud-f"><label for="bud-reqfig">Your figure (RM)${tick("reqfig")}</label>
-          <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${own == null ? "" : esc(plainNum(own, "MYR"))}" aria-describedby="bud-reqfig-hint">
+          <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${own == null ? "" : esc(plainNum(own, "MYR"))}" aria-describedby="bud-reqfig-hint"${d.closed_at ? " disabled" : ""}>
           <span class="note" id="bud-reqfig-hint">Empty uses the suggestion</span></div>
       </div>
       <div id="bud-req-used">Fund requisition on the Excel: ${used}</div>
@@ -455,6 +501,8 @@ const budgetPhone = () => desktopNote("Budget", "The budget is a wide grid of fi
 
 // The stored budget's lines: one table per currency, every figure a box that saves when you leave it.
 function budgetLines(d) {
+  // A filed month's lines are shown read only: no box takes a change, and nothing adds, deletes or links a line; History stays.
+  const ro = !!d.closed_at, dis = ro ? " disabled" : "";
   const sel = BUD.sel;
   for (const id of [...sel]) if (!d.lines.some(x => x.id === id)) sel.delete(id);
   // Ringgit, the company's account currencies, and any line's own (an account stopped since keeps its lines shown).
@@ -467,31 +515,31 @@ function budgetLines(d) {
   const sectionName = k => d.section_names?.[k] || k;
   // What the Excel (the approval sheet) needs of a line besides: its part of the budget, and its gross and allowance, shown
   // there only. They sit under the description, so the table gets no wider.
-  const sheetBox = (x, no, f, id, label) => `<label><span>${label}</span><input class="cell num" id="bl-${id}-${x.id}" data-f="${f}" inputmode="decimal" autocomplete="off" value="${x[f] == null ? "" : esc(plainNum(x[f], x.currency))}" aria-label="${label}, line ${no}"></label>`;
+  const sheetBox = (x, no, f, id, label) => `<label><span>${label}</span><input class="cell num" id="bl-${id}-${x.id}" data-f="${f}" inputmode="decimal" autocomplete="off" value="${x[f] == null ? "" : esc(plainNum(x[f], x.currency))}" aria-label="${label}, line ${no}"${dis}></label>`;
   // Gross and Allowance the app carried from a recurring payment onto a line that is on no payment of one (the server says so, in
   // x.carried_from, only then): said under the boxes, with Clear. Typing in either box, or linking the line to a payment of a
   // recurring payment, makes the server stop saying it.
   const carriedNote = (x, no) => x.carried_from ? `<div class="note noprint bl-carried" id="bl-c-${x.id}">Gross and Allowance came from ${esc(x.carried_from)}'s recurring payment.
-          <button type="button" class="ghost small" data-clear-carried="${x.id}" aria-label="Clear Gross and Allowance, line ${no}">Clear</button></div>` : "";
+          ${ro ? "" : `<button type="button" class="ghost small" data-clear-carried="${x.id}" aria-label="Clear Gross and Allowance, line ${no}">Clear</button>`}</div>` : "";
   const sheetBoxes = (x, no) => `<div class="bl-sheet noprint">
-          <label class="bl-sec"><span>Section</span><select class="cell" id="bl-s-${x.id}" data-f="section" aria-label="Section, line ${no}"><option value="">Follow the payment type (${esc(sectionName(x.type_section))})</option>${Object.entries(d.section_names || {}).map(([k, label]) =>
+          <label class="bl-sec"><span>Section</span><select class="cell" id="bl-s-${x.id}" data-f="section" aria-label="Section, line ${no}"${dis}><option value="">Follow the payment type (${esc(sectionName(x.type_section))})</option>${Object.entries(d.section_names || {}).map(([k, label]) =>
             `<option value="${esc(k)}"${k === x.section_override ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
           ${sheetBox(x, no, "gross", "g", "Gross")}${sheetBox(x, no, "allowance", "w", "Allowance / Insurances")}</div>${carriedNote(x, no)}`;
   const row = (x, i) => {
     const no = i + 1, name = x.description || `line ${no}`;
     return `<tr data-line="${x.id}">
-      <td class="noprint"><input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}></td><td class="bl-no">${no}</td>
-      <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}">
+      <td class="noprint">${ro ? "" : `<input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}>`}</td><td class="bl-no">${no}</td>
+      <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}"${dis}>
         ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${x.payment_removed
           ? `<div class="note">Its payment was removed, so this line is not counted. Link it to a payment or delete it.</div>` : ""}${sheetBoxes(x, no)}</td>
-      <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"></td>
-      <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"></td>
+      <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"${dis}></td>
+      <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"${dis}></td>
       <td><div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
-      <td class="bl-pay noprint"><select class="cell" data-f="payment_id" aria-label="Linked payment, line ${no}"><option value="">Not linked</option>${d.payments.filter(p => p.currency === x.currency && (!p.line_id || p.line_id === x.id)).map(p =>
+      <td class="bl-pay noprint"><select class="cell" data-f="payment_id" aria-label="Linked payment, line ${no}"${dis}><option value="">Not linked</option>${d.payments.filter(p => p.currency === x.currency && (!p.line_id || p.line_id === x.id)).map(p =>
         `<option value="${p.id}"${p.id === x.payment_id ? " selected" : ""}>${esc(p.description)} · ${plainNum(p.amount, p.currency)} · ${p.paid_date ? "paid " + shortDate(p.paid_date) : "due " + shortDate(p.due_date)}</option>`).join("")}</select>
         <div class="note">${x.due_date ? fmtDate(x.due_date) : ""}</div></td>
       <td class="noprint"><div class="row tight bl-act"><button type="button" class="ghost small" data-hist-open="budget_lines:${x.id}" data-hist-title="${esc(x.description || `Line ${no}`)}" aria-label="History of line ${no}, ${esc(name)}">${icon("history")}History</button>
-        <button type="button" class="ghost small icon-only" data-del="${x.id}" aria-label="Delete line ${no}, ${esc(name)}" title="Delete line">${icon("trash")}</button></div></td></tr>`;
+        ${ro ? "" : `<button type="button" class="ghost small icon-only" data-del="${x.id}" aria-label="Delete line ${no}, ${esc(name)}" title="Delete line">${icon("trash")}</button>`}</div></td></tr>`;
   };
   // A payment with no line: counted, marked, and changed only once it is added to the budget.
   const noLine = p => `<tr class="bud-noline" data-unlined="${p.payment_id}">
@@ -504,7 +552,7 @@ function budgetLines(d) {
       <td class="num">—</td>
       <td><div class="bl-paid"><b>${!p.in_paid ? "—" : p.paid_by == null ? "No amount recorded" : plainNum(p.paid_by, p.currency)}</b></div></td>
       <td class="bl-pay noprint"><div class="note">${p.due_date ? fmtDate(p.due_date) : ""}</div></td>
-      <td class="noprint"><button type="button" class="ghost small" data-add-payment="${p.payment_id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button></td></tr>`;
+      <td class="noprint">${ro ? "" : `<button type="button" class="ghost small" data-add-payment="${p.payment_id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button>`}</td></tr>`;
   const table = cur => {
     const list = d.lines.filter(x => x.currency === cur), sums = d.sums[cur] || { budget: 0, paid: 0, diff: 0 };
     const extra = (d.unlined || []).filter(x => x.currency === cur);
@@ -529,23 +577,25 @@ function budgetLines(d) {
   const unlinked = d.lines.filter(x => !x.payment_id && !x.payment_removed).length;
   const nib = d.not_in_budget;
   return `<section class="card bud-lines" aria-labelledby="bud-lines-h">
-      <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed. Section, Gross and Allowance / Insurances are for the Excel: gross and allowance are only shown there and change no total.</div></div>
-        <div class="row tight"><label class="bud-all"><input type="checkbox" id="bud-all"${BUD.visible.size && picked === BUD.visible.size ? " checked" : ""}> Select all</label>
+      <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">${ro ? "The month is filed, so these lines can't change." : "Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed."} Section, Gross and Allowance / Insurances are for the Excel: gross and allowance are only shown there and change no total.</div></div>
+        ${ro ? "" : `<div class="row tight"><label class="bud-all"><input type="checkbox" id="bud-all"${BUD.visible.size && picked === BUD.visible.size ? " checked" : ""}> Select all</label>
           <button type="button" class="ghost small" id="bud-delsel"${picked ? "" : " disabled"}>Delete selected${picked ? ` (${picked})` : ""}</button>
-          ${addCurs.map(cur => `<button type="button" class="btn small" data-add="${esc(cur)}" aria-label="Add a blank line${addCurs.length > 1 ? ` in ${cur === "MYR" ? "ringgit" : esc(cur)}` : ""}">${icon("plus")}Add line${addCurs.length > 1 ? ` (${curHead(cur)})` : ""}</button>`).join("")}</div></div>
-      ${unlinked ? `<div class="bud-unlinked noprint">${unlinked} line${unlinked === 1 ? " is" : "s are"} not linked to a payment, so ${unlinked === 1 ? "it shows Not paid yet and counts" : "they show Not paid yet and count"} in full in Still to pay. Link them in the Payment column or delete the ones you do not need.</div>` : ""}
+          ${addCurs.map(cur => `<button type="button" class="btn small" data-add="${esc(cur)}" aria-label="Add a blank line${addCurs.length > 1 ? ` in ${cur === "MYR" ? "ringgit" : esc(cur)}` : ""}">${icon("plus")}Add line${addCurs.length > 1 ? ` (${curHead(cur)})` : ""}</button>`).join("")}</div>`}</div>
+      ${unlinked ? `<div class="bud-unlinked noprint">${unlinked} line${unlinked === 1 ? " is" : "s are"} not linked to a payment, so ${unlinked === 1 ? "it shows Not paid yet and counts" : "they show Not paid yet and count"} in full in Still to pay.${ro ? "" : " Link them in the Payment column or delete the ones you do not need."}</div>` : ""}
       ${d.typed_and_unlined ? `<div class="bud-unlinked bud-counted noprint">Payments with no budget line are counted. If a typed line already covers one, link them or reduce the typed line.</div>` : ""}
       ${(d.double_counts || []).map(x => { const line = x.line_description || "New line";
         return `<div class="bud-unlinked bud-twice noprint">${icon("alert")}<span>Likely counted twice (${esc(x.why)}): the line “${esc(line)}” (${money(x.line_amount, x.currency)}) and the payment “${esc(x.payment_description)}” (${money(x.payment_amount, x.currency)}), which has no line.</span>
-        <button type="button" class="ghost small" data-bud-link="${x.line_id}:${x.payment_id}" aria-label="Link the payment ${esc(x.payment_description)} to the line ${esc(line)}">Link to line</button></div>`; }).join("")}
+        ${ro ? "" : `<button type="button" class="ghost small" data-bud-link="${x.line_id}:${x.payment_id}" aria-label="Link the payment ${esc(x.payment_description)} to the line ${esc(line)}">Link to line</button>`}</div>`; }).join("")}
       ${budgetPhone()}
       ${tables}
       <div class="bud-foot noprint">${icon("printer")}<span>Print budget puts these tables in light colours, without the sidebar, the buttons and the Payment picker. The paid figures and status are not printed; each line's due date is.</span></div>
+      ${ro ? "" : `<div class="bud-delete noprint"><button type="button" class="ghost small danger" id="bud-delbudget">${icon("trash")}Delete budget</button>
+        <span class="note">Removes the lines, the balance and the fund requisition, so the budget can be set up again. The payments are not changed.</span></div>`}
     </section>
     <section class="card noprint bud-nib" aria-labelledby="bud-nib-h"><div class="bud-sec-h">${icon("alert")}<h2 id="bud-nib-h">Paid but not in the budget</h2></div>
       ${nib.length ? `<div class="note">This month's payments with no budget line, paid or still to pay. They are counted, and each shows in its table above.</div><div class="tbl-wrap"><table><thead><tr><th>Description</th><th class="num">Amount</th><th>Paid on</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
         ${nib.map(p => `<tr><td>${esc(p.description)}</td><td class="num">${money(p.amount, p.currency)}</td><td>${p.paid_date ? fmtDate(p.paid_date) : "Not paid yet"}</td>
-        <td class="num"><button type="button" class="ghost small" data-add-payment="${p.id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button></td></tr>`).join("")}</tbody></table></div>`
+        <td class="num">${ro ? "" : `<button type="button" class="ghost small" data-add-payment="${p.id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button>`}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="note">Every payment for this month is on a line.</div>`}</section>
     ${(() => { const ch = budgetChart(d); return ch ? `<section class="card noprint bud-chart" aria-labelledby="bud-chart-h"><div class="bud-sec-h">${icon("chart")}<h2 id="bud-chart-h">Budget against paid</h2></div>${ch}</section>` : ""; })()}`;
 }

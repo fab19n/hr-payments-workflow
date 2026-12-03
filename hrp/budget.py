@@ -719,7 +719,7 @@ def _copy(con, eid, month, prev):
 def link_new(con, eid, month):
     """Links the month's lines that have no payment to payments added since (the recurring ones when the month is opened),
     as set up does. Does nothing without a stored budget."""
-    if not header(con, eid, month):
+    if not header(con, eid, month) or filed(con, eid, month):
         return
     free = [p for p in _out_payments(con, eid, month)
             if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
@@ -749,7 +749,7 @@ def link_payment(con, pid):
     Two or more lines matching the strongest test that finds any: none is linked (the page's Link to line stays). Returns the
     line's description ('' for a line with none) when it linked one, else None."""
     p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
-    if not p or p["direction"] != "out" or not header(con, p["entity_id"], p["month"]):
+    if not p or p["direction"] != "out" or not header(con, p["entity_id"], p["month"]) or filed(con, p["entity_id"], p["month"]):
         return None
     if con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone():
         return None
@@ -778,9 +778,24 @@ def _taken_on_link(con, ln, p):
     return {} if theirs == figures(ln) else dict(zip(("gross", "allowance"), theirs))
 
 
+def filed(con, eid, month):
+    """When the month is marked as filed (its date), else None: its stored budget then never changes, until the month is
+    reopened (the Monthly checklist's Reopen)."""
+    return db.closed_at(con, eid, month)
+
+
+def _open(con, eid, month):
+    """Refuses (ValueError) a change to the budget of a month marked as filed: lines, balance, date, buffer, fund
+    requisition, setting it up and deleting it alike. The app's own links leave such a month alone too."""
+    if filed(con, eid, month):
+        raise ValueError(f"{db.month_label(month)} is filed, so its budget can't change. Reopen the month on the Monthly "
+                         "checklist to change it.")
+
+
 def set_up(con, eid, month):
     """Stores the month's budget: a copy of the month before's when that has one, else a line for each payment out of
     the month. Returns how many lines."""
+    _open(con, eid, month)
     if header(con, eid, month):
         raise ValueError("This month's budget is already set up.")
     con.execute("INSERT INTO budgets (entity_id, month, set_up_at) VALUES (?, ?, ?)", (eid, month, db.now()))
@@ -846,6 +861,7 @@ def _linkable(con, ln, pid):
 
 def add_line(con, eid, month, fields):
     """A new line at the end: blank, or made from one of the month's payments (payment_id) not on a line yet."""
+    _open(con, eid, month)
     if not header(con, eid, month):
         raise ValueError("Set up this month's budget first.")
     top = con.execute("SELECT COALESCE(MAX(sort), -1) FROM budget_lines WHERE entity_id = ? AND month = ?", (eid, month)).fetchone()[0]
@@ -870,6 +886,7 @@ def update_line(con, lid, fields):
     ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
     if not ln:
         raise LookupError("This line has already been removed.")
+    _open(con, ln["entity_id"], ln["month"])
     if fields.get("if_unlinked") and ln["payment_id"]:  # Link to line, pressed on a page that may be behind
         if ln["payment_id"] == fields.get("payment_id"):
             return  # already as asked: nothing is written again
@@ -917,11 +934,13 @@ def update_line(con, lid, fields):
 
 
 def delete_lines(con, ids):
-    """Removes lines from the budget (their payments are not touched). Returns how many were removed."""
+    """Removes lines from the budget (their payments are not touched). Returns how many were removed. A line of a filed
+    month among them: none is removed."""
     n = 0
     for lid in ids:
         ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
         if ln:
+            _open(con, ln["entity_id"], ln["month"])
             con.execute("DELETE FROM budget_lines WHERE id = ?", (lid,))
             n += 1
     if n:
@@ -930,13 +949,19 @@ def delete_lines(con, ids):
 
 
 def update_header(con, eid, month, fields):
-    if not header(con, eid, month):
+    """Saves the bank balance, its date, the buffer and the fund requisition sent (fields), and notes in History what each
+    was and is now. A date is never cleared: an empty one is refused, so the balance keeps the date it is for."""
+    _open(con, eid, month)
+    was = header(con, eid, month)
+    if not was:
         raise ValueError("Set up this month's budget first.")
     sets = {}
     if "balance" in fields:
         sets["balance"] = None if fields["balance"] in (None, "") else _balance(fields["balance"])
     if "as_at" in fields:
-        sets["as_at"] = fields["as_at"] or None
+        if not fields["as_at"]:
+            raise ValueError("A date is needed: the balance keeps the date it is for.")
+        sets["as_at"] = fields["as_at"]
     if ready(con):
         if "buffer_pct" in fields:
             sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
@@ -948,6 +973,40 @@ def update_header(con, eid, month, fields):
     if sets:
         con.execute(f"UPDATE budgets SET {', '.join(k + ' = ?' for k in sets)} WHERE entity_id = ? AND month = ?",
                     (*sets.values(), eid, month))
+        said = [f"{HEADER_WORDS[k][0]} {HEADER_WORDS[k][1](_column(was, k))} → {HEADER_WORDS[k][1](v)}"
+                for k, v in sets.items() if _column(was, k) != v]
+        if said:
+            db.log(con, f"Budget {db.month_label(month)}: changed the " + "; the ".join(said))
+
+
+# What History calls each figure kept with the budget, and how it writes one (None: not entered).
+HEADER_WORDS = {
+    "balance": ("bank balance", lambda v: "not entered" if v is None else db.money(v)),
+    "as_at": ("balance date", lambda v: "none" if not v else db.day_label(v)),
+    "buffer_pct": ("buffer", lambda v: "none" if v is None else f"{v:g}%"),
+    "requisition": ("fund requisition", lambda v: "the suggestion" if v is None else db.money(v)),
+}
+
+
+def delete_budget(con, eid, month, lines_seen=None):
+    """Deletes the month's stored budget: its lines, its bank balance and date, its buffer and fund requisition. The
+    payments are never touched, and Set up budget can make it again. lines_seen: how many lines the page asking showed;
+    when the budget has another number now (changed in another tab), nothing is deleted. A filed month's is refused.
+    Returns how many lines went."""
+    _open(con, eid, month)
+    hdr = header(con, eid, month)
+    if not hdr:
+        raise ValueError("This month's budget isn't set up, so there is nothing to delete.")
+    n = con.execute("SELECT COUNT(*) FROM budget_lines WHERE entity_id = ? AND month = ?", (eid, month)).fetchone()[0]
+    if lines_seen is not None and lines_seen != n:
+        raise ValueError(f"The budget has changed since this page was read (it now has {n} line{'' if n == 1 else 's'}), "
+                         "so nothing was deleted. Look at it again first.")
+    con.execute("DELETE FROM budget_lines WHERE entity_id = ? AND month = ?", (eid, month))
+    con.execute("DELETE FROM budgets WHERE entity_id = ? AND month = ?", (eid, month))
+    bal = "" if hdr["balance"] is None else f", with the bank balance {db.money(hdr['balance'])}" + (
+        f" as at {db.day_label(hdr['as_at'])}" if hdr["as_at"] else "")
+    db.log(con, f"Budget for {db.month_label(month)} deleted: {n} line{'' if n == 1 else 's'}{bal}. The payments are unchanged.")
+    return n
 
 
 def _kept_as_typed(v, most, refusal):
