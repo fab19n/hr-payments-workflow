@@ -144,7 +144,9 @@ bank_line(QLA, 600, 5, P_PART)  # part of 1,000: the rest is still to be sent
 v = view(QLA, day(10))
 x = line_of(v, L_LAMP)
 check("a line paid by bank below its amount, the payment's amount confirmed at what was paid, has nothing left to pay",
-      x["to_pay"] == 0 and x["status"]["text"] == "Under by RM 100.00", x)
+      x["to_pay"] == 0 and x["status"]["text"] == "Settled RM 100.00 under", x)  # the wording of the budget leftovers fix
+check("...while a line still waiting for the rest of its payment says what it is under by",
+      line_of(v, L_PART)["status"]["text"] == "Under by RM 400.00", line_of(v, L_PART)["status"])
 check("...and Still to pay no longer counts the 100 already settled", v["totals"].get("MYR") == 400, v["totals"])
 check("a payment sent in parts (its amount not yet paid in full) keeps the rest of its line", line_of(v, L_PART)["to_pay"] == 400,
       line_of(v, L_PART))

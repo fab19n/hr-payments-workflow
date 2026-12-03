@@ -84,10 +84,13 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    estimate whose bank lines so far add up to less (the fund requisition paid in tranches) is budgeted at the estimate
    until you confirm the amount in the payment; once the payment has nothing left to pay and its amount is settled (typed
    or confirmed, recorded by SQL, or its difference noted, not only what the bank lines so far add up to), its budget line
-   has nothing left either, even when the line's own amount is higher. A new balance typed while the one kept is for an earlier day
+   has nothing left either, even when the line's own amount is higher, and says "Settled RM 100.00 under". A payment whose
+   amount is only what its bank lines add up to, under its line's, offers the same Confirm tick in its window, which ends the
+   rest of the line. A new balance typed while the one kept is for an earlier day
    is saved only once you say whether it is as at today or a correction of that day's figure; changing the date alone shows
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
-   removed: not counted", until it is linked again or deleted; a payment added by hand, from a bank line or from SQL is
+   removed: not counted", until it is linked again or deleted (lines that lost their payment before this was in place are
+   marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); a payment added by hand, from a bank line or from SQL is
    linked by itself to the one budget line it matches (same description, or same recurring payment when it is that
    recurring payment's one payment of the month; same currency) when that line is on no payment, and undoing the payment
    puts the line back as it was. **Set up budget** in a month after one with a budget copies its lines: a month in a line's
@@ -97,7 +100,8 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    line left; a line whose recurring payment now pays in another currency follows it, at the payment's amount, and History
    says so. The Budget page is wider than the others; when the window is too narrow for both, Already paid and the help note go under the lines. The table's TOTAL says how many lines are
    not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
-   and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. History notes each
+   and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. No new payment can be
+   added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why). History notes each
    change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
    **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
    a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
@@ -279,7 +283,7 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,

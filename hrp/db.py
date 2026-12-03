@@ -391,7 +391,52 @@ MIGRATIONS = [
     #     payment, as its Undo does, puts the line back as it was, unlinked and counted), with linked_auto_was (the line's
     #     type and recurring payment before that link, so they are put back too). All empty to begin with.
     lambda con: _budget_line_marks(con),
+    # 44. A budget line whose payment was deleted before update 43 lost its link with no mark, so it still counted in full.
+    #     The audit trail shows which: the line's last change of payment took it from a payment to none, before update 43,
+    #     and that payment is gone. Each is marked payment_removed as at that change, and History notes them per budget. A
+    #     month marked as filed is left as it is (its budget is locked); lines never linked, or unlinked by hand from a
+    #     payment that still exists, are not touched. Nothing else changes.
+    lambda con: _mark_old_removed(con),
 ]
+
+
+def old_removed_lines(con):
+    """The budget lines update 44 marks: [(line, when its payment went)], see MIGRATIONS 44. None before update 43 ran
+    on this records file (a file made since needs nothing), or without an audit trail to tell."""
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"audit_row", "audit_tx", "budget_lines"} <= have or not _has_col(con, "budget_lines", "payment_removed"):
+        return []
+    t43 = con.execute("SELECT id FROM audit_tx WHERE source = 'migration' AND action = 'Update 43'").fetchone()
+    if not t43:
+        return []
+    out = []
+    for ln in con.execute("""SELECT * FROM budget_lines b WHERE payment_id IS NULL AND payment_removed IS NULL
+                             AND NOT EXISTS (SELECT 1 FROM months m WHERE m.entity_id = b.entity_id AND m.month = b.month
+                                             AND m.closed_at IS NOT NULL) ORDER BY entity_id, month, sort, id""").fetchall():
+        last = con.execute(
+            """SELECT r.at, json_extract(r.before, '$.payment_id') AS was, t.id AS tx FROM audit_row r
+               LEFT JOIN audit_tx t ON t.token = r.token
+               WHERE r.tbl = 'budget_lines' AND r.row_key = ? AND r.op = 'update'
+                 AND json_extract(r.before, '$.payment_id') IS NOT json_extract(r.after, '$.payment_id')
+               ORDER BY r.id DESC LIMIT 1""", (str(ln["id"]),)).fetchone()
+        if (last and last["was"] is not None and last["tx"] is not None and last["tx"] < t43[0]
+                and not con.execute("SELECT 1 FROM payments WHERE id = ?", (last["was"],)).fetchone()):
+            out.append((ln, last["at"][:19]))
+    return out
+
+
+def _mark_old_removed(con):
+    found = old_removed_lines(con)
+    for ln, at in found:
+        con.execute("UPDATE budget_lines SET payment_removed = ? WHERE id = ?", (at, ln["id"]))
+    per = {}
+    for ln, _ in found:
+        per.setdefault((ln["entity_id"], ln["month"]), []).append(ln["description"] or "a line with no description")
+    for (eid, month), names in per.items():
+        code = con.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+        n = len(names)
+        log(con, f"Budget {month_label(month)} for {code[0] if code else eid}: {n} line{'s' if n > 1 else ''} whose payment was "
+                 f"deleted before this update marked Payment removed: not counted ({', '.join(names)})")
 
 
 def _budget_line_marks(con):

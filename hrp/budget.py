@@ -303,6 +303,21 @@ def _amount_settled(con, pay):
     return con.execute("SELECT 1 FROM sql_entries WHERE payment_id = ?", (pay["id"],)).fetchone() is not None
 
 
+def line_rest(con, pay):
+    """What a payment's budget line still keeps over what its bank lines paid, when the payment's amount is only what those
+    lines add up to (a blank amount filled in by them, or a payment made from a bank line: not an estimate, which has its
+    own note) and nothing more is to pay on it by that amount: its Confirm tick then ends the rest (line_left). None
+    otherwise. For the payment window: the tick is offered there only when it changes something."""
+    if pay["planned_is_estimate"] != 0 or _amount_settled(con, pay):
+        return None
+    found = db.linked_total(con, pay)
+    ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pay["id"],)).fetchone()
+    if found is None or not ln or ln["amount"] is None or db.still_to_pay(con, pay, "9999-12-31"):
+        return None
+    rest = round(ln["amount"] - found, 2)
+    return rest if rest > MATCHED else None
+
+
 def money_paid(con, pay, as_at):
     """What had actually been paid on a payment by as_at, by the rule line_left uses: with bank lines linked, those dated
     by then; with none, its amount once its paid date is by then, None when that amount isn't known (never made up); else
@@ -461,6 +476,9 @@ def view(con, eid, month, as_at):
             st = {"code": "paid_no_amount", "text": "Paid, no amount", "tone": "grey", "diff": None}
         if not pay and removed(ln):
             st = {"code": "payment_removed", "text": "Payment removed: not counted", "tone": "grey", "diff": None}
+        if st["code"] == "under" and _amount_settled(con, pay) and not db.still_to_pay(con, pay, "9999-12-31"):
+            # Paid less than budgeted with its amount settled: the line has nothing left (line_left), so it isn't "under".
+            st = {**st, "code": "settled_under", "text": f"Settled {db.money(-st['diff'], ln['currency'])} under", "tone": "ok"}
         row = _row(con, R, eid, month, as_at, ln, pay)
         cur = ln["currency"]
         s = sums.setdefault(cur, {"budget": 0, "paid": 0, "diff": 0, "paid_by": 0})

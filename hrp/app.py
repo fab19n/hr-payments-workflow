@@ -271,6 +271,7 @@ def month_view():
         p["bank_lines"] = rows(c.execute(f"""SELECT l.id, l.txn_date, k.amount, l.description FROM {db.line_links(c)} k
                                             JOIN statement_lines l ON l.id = k.line_id WHERE k.payment_id = ?""", (p["id"],)))
         p["bank_total"] = db.linked_total(c, p)
+        p["line_rest"] = stored.line_rest(c, p)  # what its budget line keeps that the payment's Confirm tick would end
         p["sql_entries"] = rows(c.execute(
             "SELECT id, doc_no, doc_date, amount, direction, kind FROM sql_entries WHERE payment_id = ? ORDER BY doc_date, id", (p["id"],)))
         journals = [x for x in p["sql_entries"] if x["kind"] == "journal"] if partybook.ready(c) else []
@@ -727,12 +728,23 @@ def valid_cat(c, cat, direction):
     return "receipt" if direction == "in" else "other"
 
 
+def refuse_filed(c, eid, month):
+    """A new payment in a month marked as filed is refused (recon.Locked, so the request's changes are undone and the
+    sentence is the reply, and an SQL import holds just that voucher), whichever way it is added: by hand, a recurring
+    payment's Add to month, from a bank line or from SQL. Its payments are read only until it is reopened."""
+    if db.closed_at(c, eid, month):
+        code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+        raise recon.Locked(f"{db.month_label(month)} is filed for {code[0] if code else 'this company'}, so no payment can be "
+                           "added to it. Reopen it on the Monthly checklist first.")
+
+
 @app.post("/api/payments")
 def create_payment():
     b = request.get_json()
     c = con()
     e = entity(c, int(b["entity_id"]))
     month = month_from(b.get("month"))
+    refuse_filed(c, e["id"], month)
     acct = own_account(c, e, b.get("account_id"))
     if not b.get("description"):
         return err("Give the payment a description.")
@@ -1237,6 +1249,7 @@ def payee_to_month(pid):
         return err(f"{p['name']} isn't employed in {label}"
                    + (f" (starts {db.day_label(p['start_date'])})." if p["start_date"] and p["start_date"][:7] > month
                       else f" (last day {db.day_label(p['end_date'])})."))
+    refuse_filed(c, p["entity_id"], month)
     # Setting the month up first, so it can't add the payee a second time later.
     opened = db.ensure_month(c, p["entity_id"], month)
     if c.execute("SELECT 1 FROM payments WHERE payee_id = ? AND month = ?", (pid, month)).fetchone():
@@ -1391,6 +1404,7 @@ def change_line(c, l, b):
         cp = b["create_payment"]
         if cp.get("month"):
             month_from(cp["month"])
+        refuse_filed(c, l["entity_id"], cp.get("month") or l["month"])
         # Planned as a blank amount, so the lines linked later make up its amount, and undoing them all blanks it again.
         cur = c.execute(
             """INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
@@ -2647,6 +2661,7 @@ def _payment_from_entry(c, s, category=None):
     # in October, never in a month before the first month tracked.
     ent = c.execute("SELECT * FROM entities WHERE id = ?", (s["entity_id"],)).fetchone()
     month = db.entry_month(ent, s["description"], s["doc_date"]) if ent else s["doc_date"][:7]
+    refuse_filed(c, s["entity_id"], month)  # held, and said, by an import of many; refused alone
     pid = c.execute(
         """INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
            paid_source, sql_ref, einvoice_ref, direction, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sql', ?, ?, ?, ?)""",
