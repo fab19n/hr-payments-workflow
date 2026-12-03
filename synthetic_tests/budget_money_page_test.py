@@ -162,6 +162,9 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   await tryit("cancel", async () => { clear(); await press({}, "bud-ask-cancel"); return state_(); });
   // the date alone, with a balance kept with its own date
   await tryit("date", async () => { await show(FX.QMC); clear(); await typeDate(FX.day15); return state_(); });
+  // a second figure while asked: the words follow, the page is not drawn again (a Save press then still lands)
+  await tryit("reword", async () => { await show(FX.QMB); clear(); await typeBal("3,100"); const was = html(); el("bud-ask-h").textContent = "";
+    await typeBal("3,200"); const st = { ...state_(), same: html() === was, words: el("bud-ask-h").textContent }; clear(); await press({}, "bud-ask-cancel"); return st; });
   // the TOTAL row, a removed line
   await tryit("total", async () => ({ html: await show(FX.QMD) }));
   await tryit("allpaid", async () => { await server("PATCH", `/api/payments/${FX.P_FENCE}`, { paid_date: FX.day2 }); return { html: await show(FX.QMD) }; });
@@ -268,10 +271,16 @@ check("with a balance kept with its own date, changing the date box sends nothin
       header_posts("date") == [] and budget_row(QMC) == {"balance": 10000, "as_at": KEPT}, (sent("date"), budget_row(QMC)))
 check("...the budget is shown as at that day, and the page says the balance is as at its own day, with Use <date>",
       "The balance you entered is as at" in words(get("date", "html")) and 'data-saved-balance="1"' in get("date", "html"), words(get("date", "html"))[:600])
+check("a second figure typed while asked changes the question's words without drawing the page again, and sends nothing",
+      get("reword", "same") is True and "RM 3,200.00" in get("reword", "words") and header_posts("reword") == [],
+      (get("reword", "same"), get("reword", "words"), sent("reword")))
 check("the TOTAL row says how many lines with an amount are not paid yet, not Matched, while any is",
       "1 line not paid yet" in tot(get("total", "html")) and "Matched" not in tot(get("total", "html")), tot(get("total", "html")))
 check("...and Matched once every line with an amount is paid", "Matched" in tot(get("allpaid", "html")) and "not paid yet" not in tot(get("allpaid", "html")),
       tot(get("allpaid", "html")))
+check("...and the count under Still to pay leaves the removed line out (the fence only)",
+      re.search(r'Still to pay after [^<]*</span><b[^>]*>RM 100\.00</b><span class="n">1 payment</span>', get("total", "html") or "") is not None,
+      re.findall(r"Still to pay after[\s\S]{0,200}", get("total", "html") or "")[:1])
 gone = re.search(rf'<tr data-line="{L_GONE}">[\s\S]*?</tr>', get("total", "html") or "")
 check("a line whose payment was deleted says it is not counted, and is not one of the lines not paid yet",
       gone and "Its payment was removed, so this line is not counted." in words(gone[0]) and "Payment removed: not counted" in words(gone[0]),

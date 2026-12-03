@@ -161,7 +161,7 @@ def same_but_new(before, after, new):
 check("update 42 leaves the recurring payments as they were, with gross and allowance empty",
       same_but_new(before_payees, q("SELECT * FROM payees ORDER BY id"), ("gross", "allowance")))
 check("...the budget lines too, with gross, allowance and section empty",
-      same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section")))
+      same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section", "payment_removed", "linked_auto")))  # 43 runs after it: its two marks empty too
 check("...and the budgets, with no buffer and no fund requisition",
       same_but_new(before_budgets, q("SELECT * FROM budgets ORDER BY entity_id, month"), ("buffer_pct", "requisition")))
 parts = {t["key"]: t["budget_section"] for t in q("SELECT key, budget_section FROM payment_types")}
@@ -431,7 +431,10 @@ patch(rl, payment_id=None)
 R_GONE = payee(QXT, "Pay Evander - test", "salary", 1000, gross=8800, allowance=600)["id"]  # no payment of its own to link to
 write("the line carries a recurring payment's figures, and a payment added since matches it by its words, of one with none",
       ("UPDATE budget_lines SET gross = 8800, allowance = 600, payee_id = ?, description = 'Matched by words - test' WHERE id = ?", (R_GONE, rl)))
-pay_words = loose_payment("Matched by words - test", R_NONE)
+# Added under other words, then given the line's: a payment of a recurring payment is never added by hand, so the app's own link
+# of a payment just added (budget.link_payment) is not what this checks; month opening's link (link_new) is.
+pay_words = loose_payment("Not yet matching - test", R_NONE)
+write("the payment's words now match the line", ("UPDATE payments SET description = 'Matched by words - test' WHERE id = ?", (pay_words,)))
 def link_new(m):
     with db.connect() as con:
         con.arm("user", "test: link what was added since")

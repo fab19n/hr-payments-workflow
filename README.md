@@ -82,8 +82,9 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    pay after that date, with the shortfall to request as funds; payments paid on or before it are already out of the
    balance and are listed under **Already paid**. A payment made in several transfers counts the ones after that date. An
    estimate whose bank lines so far add up to less (the fund requisition paid in tranches) is budgeted at the estimate
-   until you confirm the amount in the payment; once the payment has nothing left to pay, its budget line has nothing
-   left either, even when the line's own amount is higher. A new balance typed while the one kept is for an earlier day
+   until you confirm the amount in the payment; once the payment has nothing left to pay and its amount is settled (typed
+   or confirmed, recorded by SQL, or its difference noted, not only what the bank lines so far add up to), its budget line
+   has nothing left either, even when the line's own amount is higher. A new balance typed while the one kept is for an earlier day
    is saved only once you say whether it is as at today or a correction of that day's figure; changing the date alone shows
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
    removed: not counted", until it is linked again or deleted; a payment added by hand, from a bank line or from SQL is

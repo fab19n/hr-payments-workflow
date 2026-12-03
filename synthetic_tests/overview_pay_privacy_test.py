@@ -695,10 +695,13 @@ def legacy_route(name, eid, cur, mon, go, make=None):
     gone = not q("SELECT 1 FROM payments WHERE id = ?", (sal,))
     kept = q("SELECT category, payment_id, amount FROM budget_lines WHERE id = ?", (line,))
     card, sums, found = seen(eid, mon)
+    # A route that deletes the bill's payment too (Tidy up takes the whole month) leaves its line counting nothing (payment removed).
+    bill_left = q("SELECT 1 FROM payments WHERE entity_id = ? AND month = ? AND description = 'Water for A - test'", (eid, mon))
+    want_after = want_card if bill_left else 0
     check(f"a line of type 'other' under a payment that is a salary now, the payment deleted by {name}: the line becomes a salary's, so the card is the "
           f"bill alone and no figure shown is the pay (the card less Due and overdue was the salary)",
           state == ("other", "salary") and linked[0] == want_card and not linked[2] and gone
-          and kept == [{"category": "salary", "payment_id": None, "amount": P1}] and card == want_card and P1 not in sums.values() and not found,
+          and kept == [{"category": "salary", "payment_id": None, "amount": P1}] and card == want_after and P1 not in sums.values() and not found,
           (state, linked, gone, kept, card, sums, found))
 
 

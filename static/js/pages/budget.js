@@ -170,9 +170,14 @@ async function budgetDraw(page, main) {
     if (n === was) { if (BUD.askDate) { BUD.askDate = null; draw(); } return; }
     // A new figure for a balance kept for another day than today: which day it is as at is asked, never assumed (kept as the
     // old day, the money paid since would be counted again). The question stays until Save balance or Cancel.
-    if (n != null && !other && d.balance != null && d.saved_as_at && d.saved_as_at !== d.today) {
+    if (n != null && !other && d.balance != null && d.saved_as_at && d.saved_as_at < d.today) {
       if (BUD.askDate?.n === n) return;  // already asked for this figure (Enter, then the box's change)
-      BUD.askDate = { n, text: box.value }; BUD.tick = null;
+      // Asked already for another figure: the question's words follow, and the page isn't drawn again, so a press on Save balance
+      // that made the box send its change first still lands on the button, with the day picked kept.
+      const h = BUD.askDate && $("#bud-ask-h");
+      BUD.askDate = { n, text: box.value };
+      if (h) { h.textContent = budgetAskWords(d, n); return; }
+      BUD.tick = null;
       draw();
       return $(R.inRange(d.today) ? "#bud-ask-today" : "#bud-ask-saved")?.focus?.({ preventScroll: true });
     }
@@ -336,11 +341,14 @@ function budgetHead(d, actions) {
 
 // The figures the page and its print share: what the balance is, what is still to pay, the funds to request.
 // A balance kept for another date than the page's is left out, here and in the print alike (budgetOther).
+// The balance question's words, for a new figure n.
+const budgetAskWords = (d, n) => `The balance kept is as at ${shortDate(d.saved_as_at)}. Is ${money(n)} as at:`;
+
 function budgetFigures(d) {
   const other = budgetOther(d);
   const balance = other ? null : d.balance, funds = other ? null : d.funds_to_request;
   const toPay = d.totals.MYR || 0;
-  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && x.net != null) : d.to_pay.filter(p => p.currency === "MYR");
+  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && x.net != null && !x.payment_removed) : d.to_pay.filter(p => p.currency === "MYR");
   const paid = d.already_paid?.MYR || { total: 0, count: 0, unknown: 0 };  // the money actually paid by the date
   const noBal = balance == null || funds == null;
   const short = noBal ? null : funds > 0.005;
@@ -358,7 +366,7 @@ function budgetPage(d, here, R) {
   // A new balance for one kept as at an earlier day: as at today, or a correction of that day's figure (not saved until asked).
   const ask = d.stored && BUD.askDate, todayOk = R.inRange(d.today);
   const askBox = ask ? `<div class="bud-ask" id="bud-ask" role="group" aria-labelledby="bud-ask-h">
-        <b id="bud-ask-h">The balance kept is as at ${esc(shortDate(d.saved_as_at))}. Is ${esc(money(ask.n))} as at:</b>
+        <b id="bud-ask-h">${esc(budgetAskWords(d, ask.n))}</b>
         <label><input type="radio" name="bud-ask-at" id="bud-ask-today" value="today"${todayOk ? " checked" : " disabled"}> Today, ${esc(shortDate(d.today))}</label>
         <label><input type="radio" name="bud-ask-at" id="bud-ask-saved" value="saved"${todayOk ? "" : " checked"}> ${esc(shortDate(d.saved_as_at))} (correcting that day's figure)</label>
         ${todayOk ? "" : `<span class="note">Today is outside the dates this budget takes. For another day, choose it in the date box first, then enter the balance.</span>`}
@@ -406,7 +414,7 @@ function budgetPage(d, here, R) {
     </div>`;
   const reqCard = d.stored ? budgetRequisition(d, f) : "";
   const bvp = d.stored ? (() => {
-    const s = d.sums.MYR || { budget: 0, paid_by: 0 }, usd = d.lines.filter(x => x.currency !== "MYR");
+    const s = d.sums.MYR || { budget: 0, paid_by: 0 }, usd = d.lines.filter(x => x.currency !== "MYR" && !x.payment_removed);
     const extra = Object.entries(usd.reduce((a, x) => (a[x.currency] = (a[x.currency] || 0) + (x.amount || 0), a), {})).map(([c, n]) => money(n, c)).join(", ");
     const items = [["Budgeted", money(s.budget) + (extra ? ` (and ${extra})` : "")], ["Paid against the budget", money(s.paid_by || 0)], ["Still to pay", money(f.toPay)]];
     if (!f.noBal) items.push(["Funds to request", f.short ? money(f.funds) : "None: covered by the balance"]);
@@ -597,7 +605,7 @@ function budgetPrint(d, kind) {
       ...noLine.filter(p => p.currency === cur && !p.done && p.net > 0).map(p => [noLineName(p), p.bank_details || "", p.net, p.due_date])]
     : d.to_pay.filter(p => p.currency === cur).map(p => [p.description + (p.amount_is_estimate || p.estimate != null ? " (EST)" : ""), p.bank_details || "", p.to_pay || 0, p.due_date]);
   const lines = cur => picked(cur).map((r, i) => [i + 1, ...r]);
-  const curs = [...new Set(["MYR", ...(d.stored ? [...d.lines, ...noLine] : d.to_pay).map(x => x.currency)])].filter(c => c === "MYR" || !fund);
+  const curs = [...new Set(["MYR", ...(d.stored ? [...d.lines.filter(x => !x.payment_removed), ...noLine] : d.to_pay).map(x => x.currency)])].filter(c => c === "MYR" || !fund);
   const tables = curs.map(cur => {
     const rows = lines(cur);
     if (!rows.length && cur !== "MYR") return "";

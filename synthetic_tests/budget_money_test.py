@@ -243,6 +243,62 @@ check("each link the app made is in the activity log",
       len(q("SELECT * FROM activity WHERE what LIKE '%to the payment just added%'")) >= 4,
       q("SELECT what FROM activity ORDER BY id DESC LIMIT 8"))
 
+# ---------- review round 1 ----------
+# A payment whose amount is only what the bank lines so far add up to (left blank, filled in from them) is not settled.
+L_CONTRACT = typed(QLA, "Glazier - sample", 1000)
+blank = hand(QLA, "Glazier - sample", None)
+bank_line(QLA, 600, 4, blank["id"])
+with db.connect() as con:
+    con.arm("user", "test: the bank line's total taken as the amount, as linking it does")
+    from hrp import statements
+    statements.take_line_total(con, blank["id"])
+    con.commit()
+    con.disarm()
+x = line_of(view(QLA, day(10)), L_CONTRACT)
+check("a payment left blank, its amount filled in from the first bank line of several, keeps the rest of its line",
+      blank.get("budget_line") == "Glazier - sample" and q("SELECT amount FROM payments WHERE id = ?", (blank["id"],))[0]["amount"] == 600
+      and x["to_pay"] == 400, (blank, x))
+j("patch", f"/api/payments/{blank['id']}", json={"amount": 600, "amount_confirmed": True})  # the payment's confirm
+check("...once a person confirms the amount at what was paid, the line has nothing left",
+      line_of(view(QLA, day(10)), L_CONTRACT)["to_pay"] == 0, line_of(view(QLA, day(10)), L_CONTRACT))
+L_KILN = typed(QLA, "Kiln part - sample", 500)
+bl2 = bank_line(QLA, 200, 6)
+j("post", f"/api/statement-lines/{bl2}", json={"create_payment": {"description": "Kiln part - sample", "category": "utility"}})
+x = line_of(view(QLA, day(10)), L_KILN)
+check("a payment made from a bank line (its amount that line's) and linked by the app to a bigger line keeps the rest of it",
+      x["payment_id"] and x["to_pay"] == 300, x)
+
+# The Undo of a link the app made puts the line's type and recurring payment back, but never takes a pay type away.
+R_LEASE = j("post", "/api/payees", json={"entity_id": QLA, "name": "Hearth lease - sample", "desc_template": "Hearth lease - sample",
+                                         "category": "rental", "amount": 900, "due_day": 25, "month_offset": 0,
+                                         "account_id": ACCT["QLA"][0]})["id"]
+L_RENT = typed(QLA, "Hearth rent - sample", 900)
+write("the typed line is the lease's, typed rental", ("UPDATE budget_lines SET category = 'rental', payee_id = ? WHERE id = ?", (R_LEASE, L_RENT)))
+rent = hand(QLA, "Hearth rent - sample", 900)
+linked_as = (stored(L_RENT)["category"], stored(L_RENT)["payee_id"], stored(L_RENT)["payment_id"])
+j("delete", f"/api/payments/{rent['id']}")
+check("undoing a payment the app linked puts back the line's own type and recurring payment",
+      linked_as[2] == rent["id"] and (stored(L_RENT)["category"], stored(L_RENT)["payee_id"], stored(L_RENT)["payment_id"]) == ("rental", R_LEASE, None)
+      and not stored(L_RENT).get("linked_auto_was"), (linked_as, stored(L_RENT)))
+L_FEE = typed(QLA, "Director fee - sample", 700)
+fee = j("post", "/api/payments", json={"entity_id": QLA, "month": M, "description": "Director fee - sample", "category": "director", "amount": 700,
+                                       "account_id": ACCT["QLA"][0], "due_date": day(20)})
+j("delete", f"/api/payments/{fee['id']}")
+check("...but a line given a pay type by the link keeps it after the Undo (its amount never shows as a bill's)",
+      fee.get("budget_line") == "Director fee - sample" and stored(L_FEE)["category"] == "director" and stored(L_FEE)["payment_id"] is None,
+      (fee, stored(L_FEE)))
+
+# A removed line copied into the next month, with no payment there to link to, still counts nothing.
+P_DYE = hand(QLB, "Wick dye - sample", 60)["id"]
+L_DYE = j("post", "/api/budget/lines", json={"entity_id": QLB, "month": M, "payment_id": P_DYE})["result"]
+j("delete", f"/api/payments/{P_DYE}")
+NEXT = db.shift_month(M, 1)
+j("post", "/api/budget/setup", json={"entity_id": QLB, "month": NEXT})
+v = j("get", f"/api/budget?entity={QLB}&month={NEXT}&as_at={NEXT}-10")
+copy = next((x for x in v["lines"] if x["description"] == "Wick dye - sample"), None)
+check("a line whose payment was removed, copied into the next month with no payment to link to, still counts nothing",
+      copy is not None and copy["payment_removed"] and copy["to_pay"] == 0, copy)
+
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
     print("\n%d failed: %s" % (len(failures), "; ".join(failures)))

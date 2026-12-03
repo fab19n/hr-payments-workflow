@@ -73,7 +73,8 @@ FIELD_LABELS = {
     "reason": "Reason", "was_at": "Was reconciled", "was_how": "Was reconciled how", "was_note": "Note it had",
     "was_sign_note": "Sign-off note it had", "was_prepared_by": "Prepared by then",
     # what the budget's approval sheet needs (update 42)
-    "gross": "Gross", "allowance": "Allowance / Insurances", "section": "Budget section", "budget_section": "Part of the budget",
+    "payment_removed": "Payment removed on", "linked_auto": "Linked by the app to payment",
+    "linked_auto_was": "Before the app's link", "gross": "Gross", "allowance": "Allowance / Insurances", "section": "Budget section", "budget_section": "Part of the budget",
     "buffer_pct": "Fund requisition buffer %", "requisition": "Fund requisition",
     # a payroll workbook check (payrollcheck.save)
     "document_id": "Document", "filename": "File", "checked_at": "Checked", "workbook_month": "Month the workbook is for",
