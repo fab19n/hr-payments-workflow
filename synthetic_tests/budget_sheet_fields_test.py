@@ -161,7 +161,7 @@ def same_but_new(before, after, new):
 check("update 42 leaves the recurring payments as they were, with gross and allowance empty",
       same_but_new(before_payees, q("SELECT * FROM payees ORDER BY id"), ("gross", "allowance")))
 check("...the budget lines too, with gross, allowance and section empty",
-      same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section", "payment_removed", "linked_auto")))  # 43 runs after it: its two marks empty too
+      same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section", "payment_removed", "linked_auto", "linked_auto_was")))  # 43 runs after it: its three marks empty too
 check("...and the budgets, with no buffer and no fund requisition",
       same_but_new(before_budgets, q("SELECT * FROM budgets ORDER BY entity_id, month"), ("buffer_pct", "requisition")))
 parts = {t["key"]: t["budget_section"] for t in q("SELECT key, budget_section FROM payment_types")}
