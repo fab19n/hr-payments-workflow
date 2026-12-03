@@ -1087,10 +1087,14 @@ def sync_payee(con, old, new, today=None, was_plans=None):
             elif p["due_date"] < t.isoformat():
                 kept.append(f"{label}: {p['description']}, due {day_label(p['due_date'])}, probably paid already")
             elif not want:
-                con.execute("DELETE FROM payments WHERE id = ?", (p["id"],))
+                from . import budget
+                budget.delete_payments(con, [p["id"]])
                 changes.append(f"{label}: removed {p['description']} ({_not_due_why(new, month)})")
             else:
                 con.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), p["id"]))
+                if "category" in sets:
+                    from . import budget
+                    budget.keep_pay_type(con, p["id"])
                 changes.append(f"{label}: {p['description']}: " + ", ".join(
                     f"amount {_fmt(p['amount'])} → {_fmt(v)}" if k == "amount" else CHANGED[k] for k, v in sets.items() if CHANGED[k]))
         if want and not pays and not was:

@@ -64,20 +64,18 @@ const OV_CARDS = {
     },
     // the counts added up, and the amounts per currency (never one currency into another; pay is counted, never in them)
     sum: L => dueWords(L.reduce((s, x) => s + x.n, 0), L.reduce((s, x) => s + x.n2, 0), addSums(L.map(x => x.over)), addSums(L.map(x => x.due)), 7) },
-  funds: { title: "Funds to request", glyph: "budget", tone: "brand", follows: true, empty: "Enter the bank balance to see funds to request", open: "Open Budget", where: ", Payments, Budget",
-    href: c => ovHref("budget", c.entity_id),
-    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, less the bank balance entered on the budget's balance date.`,
+  // The route is still funds. Only the part that is not pay (the server's bills_to_pay: everything still to pay except pay, claims and consultant fees too): never a total with pay, a shortfall, funds
+  // to request or the balance, as any of them less what Due and overdue and Next up show would give one person's pay. The pointer
+  // (ovCalm) says the full figure is on the Budget page. A company with its month not set up is as it was.
+  funds: { title: "Still to pay, excluding pay", glyph: "budget", tone: "brand", follows: true, empty: "No checklist for this month yet", open: "Open Budget", where: ", Payments, Budget",
+    href: c => ovHref("budget", c.entity_id), pointer: true,
+    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Bills, statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay, is on the Budget page.`,
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
-      // No balance entered: the funds are not known, so no total is drawn while any company's are (unknown).
-      // Pay still to pay (pay_hidden): no figure, as it would help give that pay away; only where to see it.
-      if (c.funds == null) return c.pay_hidden ? { empty: c.empty, short: "Salaries to pay", unknown: true, why: "salaries still to pay, open the Budget" }
-        : { empty: c.empty, short: "Balance not entered", unknown: true };
-      return { u: "RM", n: c.funds, head: money0(c.funds), line: money(c.funds), note: c.funds ? "to cover what's still to pay" : "the balance covers what's still to pay",
-        bit: `${c.code}: still to pay ${money(c.still_to_pay)}, less ${money(c.balance)} in ${c.bank || "the bank"} on ${shortDate(c.as_at)}.` };
+      return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "everything still to pay except pay",
+        bit: `${c.code}: ${money(c.bills_to_pay)} still to pay, excluding pay, on ${shortDate(c.as_at)}.` };
     },
-    unknownWhy: "bank balance not entered", partial: "none",
-    sum: L => ({ head: money0(L.reduce((s, x) => s + x.n, 0)), note: "to cover what's still to pay" }) },
+    sum: L => ({ head: money0(L.reduce((s, x) => s + x.n, 0)), note: "everything still to pay except pay" }) },
   unapproved: { title: "Paid without approval on file", glyph: "approval", tone: "bad", follows: true, hidden: true },
   bank: { title: "Bank", glyph: "bank", tone: "brand", follows: true, empty: () => `No statement imported for ${monthName(state.month)}`, open: "Open bank", where: ", Accounting, Bank and reconciliation",
     href: c => ovHref("bank", c.entity_id),
@@ -247,7 +245,8 @@ function ovCalm(id, d) {
   const source = [C.src ? C.src(cs) : "", ...per.map(x => x.v.bit).filter(Boolean)].join(" ");
   const body = none
     ? `<div class="ovb"><span class="ove">${esc(emptyText)}</span>${note ? `<span class="sub ovn">${esc(note)}</span>` : ""}</div>`
-    : `<div class="ovb"><b class="ovh ${headTone}">${esc(head)}</b>${note ? `<span class="sub ovn">${esc(note)}</span>` : ""}${extra ? `<span class="ov-bt">${esc(extra)}</span>` : ""}</div>`;
+    : `<div class="ovb"><b class="ovh ${headTone}">${esc(head)}</b>${note ? `<span class="sub ovn">${esc(note)}</span>` : ""}${extra ? `<span class="ov-bt">${esc(extra)}</span>` : ""}${
+      C.pointer && href ? `<span class="sub ov-pointer">The full figure, with pay, is on the <a class="link" id="ov-pointer-${id}" href="${esc(href)}">Budget page</a>.</span>` : ""}</div>`;
   return ovFrame(id, `${body}${stale ? `<span class="ovw">${icon("clock")}${esc(stale)}</span>` : ""}${lines ? `<div class="ovk">${lines}</div>` : ""}
     <div class="ovf">${href ? `<a class="ovo" id="ov-link-${id}" href="${esc(href)}">${esc(C.open)}<span class="sr-only">${esc(C.where || "")}</span><span aria-hidden="true">›</span></a>` : `<span></span>`}
       ${source ? `<details class="ovtip"><summary aria-label="${esc(`Where the figures come from: ${C.title}`)}">${icon("help")}</summary><p>${esc(source)}</p></details>` : ""}</div>`,

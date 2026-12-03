@@ -69,6 +69,38 @@ def _line_payee(con, ln, p, held):
     return ln["payee_id"] if held != (None, None) and held == _payee_figures(con, ln["payee_id"]) else None
 
 
+def carried_from(con, ln, pay):
+    """The name of the recurring payment a line's gross and allowance were carried from, when the page should say so (with
+    a Clear button), else None. All of these hold: the line holds either figure and they are the two its recurring payment
+    holds now (so the app carried them, and no person typed or changed them: _own_figures tells them apart the same way);
+    the line still counts as that recurring payment's; and its payment (pay) has no recurring payment of its own, or it has
+    no payment. The app can't know whose they should be there: a line moved from the wrong person's payment to one added by
+    hand keeps them (the same path as a payment deleted and added again by hand)."""
+    if not ready(con) or not ln["payee_id"] or figures(ln) == (None, None) or (pay is not None and pay["payee_id"]):
+        return None
+    if figures(ln) != _payee_figures(con, ln["payee_id"]):
+        return None
+    return con.execute("SELECT name FROM payees WHERE id = ?", (ln["payee_id"],)).fetchone()["name"]
+
+
+def clear_carried(con, ln):
+    """Clear, pressed beside the note carried_from asks for: empties the line's gross and allowance and takes the line off
+    that recurring payment, so that neither fill_from_payee (it fills the lines of a recurring payment), next month's copy
+    nor the app's own link (both take a recurring payment's figures for a line that is its) puts them back; a later link to
+    a payment of a recurring payment still takes that one's, as for any line with none. Only what carried_from says is
+    carried is cleared: figures a person has typed or changed since the page was read are left, with a message. Figures
+    already empty: nothing to do (a second press, or another tab's). Changes no payment and no total."""
+    if not ready(con) or figures(ln) == (None, None):
+        return
+    pay = con.execute("SELECT * FROM payments WHERE id = ?", (ln["payment_id"],)).fetchone() if ln["payment_id"] else None
+    name = carried_from(con, ln, pay)
+    if not name:
+        raise ValueError("The gross and allowance on this line were changed since this page was read, so they were left as they are.")
+    con.execute("UPDATE budget_lines SET gross = NULL, allowance = NULL, payee_id = NULL WHERE id = ?", (ln["id"],))
+    db.log(con, f"Budget {db.month_label(ln['month'])}: cleared the gross and allowance on {ln['description'] or 'a line'}, "
+                f"carried from {name}'s recurring payment")
+
+
 def fill_from_payee(con, old, new, today=None):
     """A recurring payment's gross and allowance, saved, fill the lines of it that have both blank, in the stored budgets
     of the app's current payroll month and later (a month marked as filed never changes). A figure on a line is never
@@ -392,8 +424,10 @@ def view(con, eid, month, as_at):
             _add(s, "paid_by", money_paid(con, pay, as_at))  # paid against the budget by the balance date (Budget vs paid)
         if not row["done"]:
             _add(to_pay, cur, row["net"])
+        carried = carried_from(con, ln, pay)  # only on a line the page must note; never an amount or bank detail
         out.append({**row, **{k: ln[k] for k in ("id", "details", "amount", "payment_id")},
-                    "paid": paid, "status": st, "to_pay": row["net"], "in_balance": row["done"]})
+                    "paid": paid, "status": st, "to_pay": row["net"], "in_balance": row["done"],
+                    **({"carried_from": carried} if carried else {})})
     # A payment on any stored line is counted through that line (payment_left reads the same one).
     on_a_line = {r[0] for r in con.execute(
         """SELECT l.payment_id FROM budget_lines l JOIN payments p ON p.id = l.payment_id
@@ -421,12 +455,38 @@ def rows_as_at(con, eid, month, as_at):
     return to_pay + paid, totals
 
 
-def holds_pay(rows):
-    """True when any of what is still to pay in ringgit is a person's pay (_row's pay_type), so a total of it, or a figure
-    worked out from that total, would give a person's pay: by itself, or less the other bills, whose amounts the Overview
-    shows (Due and overdue, Next up). Two such rows may be one person's, and nothing kept says whose they are, so one
-    is enough. A typed line with no type counts as other."""
-    return any(r["pay_type"] and r["currency"] == "MYR" and (r["net"] or 0) > 0 for r in rows)
+def is_pay_payment(con, R, p):
+    """True when a payment (a payments row) is a person's pay for the Overview: its own type is a pay type in its own payroll
+    month (rulebook.pay_type), or the stored budget line it is on was made with a pay type (a line keeps the type it was
+    made with when its payment's type is edited afterwards, so a salary given another type stays pay). The one rule every
+    figure on the Overview goes by: the Still to pay card (is_pay_row), Due and overdue and Next up leave out the amount and
+    the name of exactly these payments, so no figure of one less a figure of another is a person's pay."""
+    if R.pay_type(p["category"], p["month"], p["entity_id"]):
+        return True
+    ln = con.execute("SELECT category, month FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()
+    return bool(ln and ln["category"] and R.pay_type(ln["category"], ln["month"], p["entity_id"]))
+
+
+def is_pay_row(con, R, eid, r):
+    """True when a row (_row) is a person's pay for the Overview: a row with a payment is pay by is_pay_payment, the rule
+    Due and overdue and Next up use for the amounts they show; a row with no payment (a typed line, or a line that lost its
+    payment) by the type its line was made with (_row's pay_type, so a salary line that lost its payment is pay). A typed
+    line with no type counts as other: nothing kept says it is pay."""
+    if not r["payment_id"]:
+        return bool(r["pay_type"])
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (r["payment_id"],)).fetchone()
+    return bool(p and is_pay_payment(con, R, p))
+
+
+def to_pay_without_pay(con, eid, rows):
+    """What is still to pay in ringgit as at the date the rows were worked out for (_row's net), with every row that is a
+    person's pay (is_pay_row) left out: everything else still to pay, bills, statutory payments, claims and consultant fees
+    among it (only a payment type whose documents ask for a payslip is pay). The one figure of what is still to pay the
+    Overview gives, as the total with pay, or the funds to request worked out from it, less the other amounts the Overview
+    shows (Due and overdue, Next up) would be one person's pay (the Budget page, which a person opens on purpose, and its
+    prints keep the full figures)."""
+    R = rulebook.get(con)
+    return round(sum(r["net"] or 0 for r in rows if r["currency"] == "MYR" and not is_pay_row(con, R, eid, r)), 2)
 
 
 def in_order(R, section, rows):
@@ -475,11 +535,71 @@ def sheet(con, eid, month, as_at=None):
 
 # ---------- setting up, and editing ----------
 
+def _linked_category(con, eid, month, line_category, p):
+    """The type a line has once it is on payment p (the line's own, line_category, in the month it is in): the payment's, except
+    that a line made with a pay type (rulebook.pay_type) keeps it when p's own type is not pay. The line's amount is that
+    person's pay whatever it is linked to afterwards, so moving the line to a bill, linking it again to its own payment after
+    the payment was retyped, or copying it to a month where a bill matches it must not make it a bill's line: the Overview
+    would then give the pay figure as a bill's (budget.is_pay_payment goes by the line's type too). No payment: the line's."""
+    if p is None:
+        return line_category
+    own = p["category"]
+    if line_category and line_category != own:
+        R = rulebook.get(con)
+        if R.pay_type(line_category, month, eid) and not (own and R.pay_type(own, p["month"], eid)):
+            return line_category
+    return own
+
+
+def _carried_category(con, ln):
+    """The type a stored line (a lines row) carries into a copy or a new link: its own, except that a line whose payment is pay
+    (is_pay_payment) while its own type is not (the payment was retyped to pay after the line was made, or its month's rule
+    says pay) carries the payment's type, so its amount is never copied onto a type that is not pay."""
+    if not ln["payment_id"]:
+        return ln["category"]
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (ln["payment_id"],)).fetchone()
+    R = rulebook.get(con)
+    if (p and p["category"] and R.pay_type(p["category"], p["month"], ln["entity_id"])
+            and not (ln["category"] and R.pay_type(ln["category"], ln["month"], ln["entity_id"]))):
+        return p["category"]
+    return ln["category"]
+
+
+def keep_pay_type(con, pid):
+    """Call after payment pid was retyped, or before its line is taken off it: when its own type is a pay type and the stored
+    line on it has none (the line was made while the payment was another type), the line takes the payment's type. A pay amount
+    then never sits on a type that is not pay, so it stays out of the Overview's figures when the payment is removed or the
+    line is copied on (budget.is_pay_row goes by the line's stored type once there is no payment). The other way round the
+    line keeps its pay type (_linked_category)."""
+    p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+    ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
+    if not (p and ln and p["category"]):
+        return
+    R = rulebook.get(con)
+    if (R.pay_type(p["category"], p["month"], p["entity_id"])
+            and not (ln["category"] and R.pay_type(ln["category"], ln["month"], p["entity_id"]))):
+        con.execute("UPDATE budget_lines SET category = ? WHERE id = ?", (p["category"], ln["id"]))
+
+
+def delete_payments(con, pids):
+    """The one way a payment is deleted (nothing else in hrp/ runs DELETE FROM payments; synthetic_tests/overview_pay_privacy_test
+    reads the code to make sure). A budget line keeps no payment once its payment is gone (budget_lines.payment_id is ON DELETE SET
+    NULL) and is then pay or not by its own stored type (is_pay_row), so each payment's line first takes the payment's type when that
+    is pay and its own is not (keep_pay_type): a pay amount, which data made before payments were retyped this way can hold on a type
+    that is not pay, never shows as a bill's once its payment is removed. In the caller's transaction: a deletion that fails or is
+    undone takes the line's change with it."""
+    pids = list(pids)
+    for pid in pids:
+        keep_pay_type(con, pid)
+    con.executemany("DELETE FROM payments WHERE id = ?", [(i,) for i in pids])
+
+
 def _new_line(con, eid, month, sort, description, details, amount, currency, pay=None, payee_id=None, category=None,
               gross=None, allowance=None, section=None):
     vals = {"entity_id": eid, "month": month, "description": description, "details": details, "amount": amount,
             "currency": currency, "payment_id": pay["id"] if pay else None,
-            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": pay["category"] if pay else category, "sort": sort}
+            "payee_id": payee_id or (pay["payee_id"] if pay else None), "category": _linked_category(con, eid, month, category, pay),
+            "sort": sort}
     if ready(con):
         vals.update(gross=gross, allowance=allowance, section=section)
     cur = con.execute(f"INSERT INTO budget_lines ({', '.join(vals)}) VALUES ({', '.join('?' * len(vals))})", tuple(vals.values()))
@@ -526,7 +646,7 @@ def _copy(con, eid, month, prev):
         gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
         of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
         _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
-                  pay, of, ln["category"], gross=gross, allowance=allowance, section=_column(ln, "section"))
+                  pay, of, _carried_category(con, ln), gross=gross, allowance=allowance, section=_column(ln, "section"))
     return len(old)
 
 
@@ -540,7 +660,7 @@ def link_new(con, eid, month):
     open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
     for lid, p in _match(list(open_.values()), free, lambda ln: ln["description"].strip().lower()).items():
         sets = {"payment_id": p["id"], "payee_id": _line_payee(con, open_[lid], p, figures(open_[lid])),
-                "category": p["category"], **_taken_on_link(con, open_[lid], p)}
+                "category": _linked_category(con, eid, month, open_[lid]["category"], p), **_taken_on_link(con, open_[lid], p)}
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
 
 
@@ -651,6 +771,8 @@ def update_line(con, lid, fields):
         if ln["payment_id"] == fields.get("payment_id"):
             return  # already as asked: nothing is written again
         raise ValueError("This line is on another payment now, so it was left as it is.")
+    if fields.get("clear_carried"):  # Clear, beside the note on carried figures: only that, whatever else was sent
+        return clear_carried(con, ln)
     sets = {}
     if "description" in fields:
         sets["description"] = (fields["description"] or "").strip()
@@ -661,10 +783,14 @@ def update_line(con, lid, fields):
     taken = {}
     if "payment_id" in fields:
         pid = fields["payment_id"] or None
+        if ln["payment_id"] and pid != ln["payment_id"]:
+            keep_pay_type(con, ln["payment_id"])  # a pay amount stays pay when it leaves its payment
+            ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
         sets["payment_id"] = pid
         if pid:
             p = _linkable(con, ln, pid)
-            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)), category=p["category"])
+            sets.update(payee_id=_line_payee(con, ln, p, figures(ln)),
+                        category=_linked_category(con, ln["entity_id"], ln["month"], ln["category"], p))
             if pid != ln["payment_id"]:
                 taken = _taken_on_link(con, ln, p)
     if ready(con):

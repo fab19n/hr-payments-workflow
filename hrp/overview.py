@@ -7,7 +7,7 @@ companies up where they agree (core of pages/overview.js). The figures are count
 an IC or passport number, a bank account number, an address, a tax or EPF number, a leave type, a medical detail, one
 person's claim, or an age (the "Never on the Overview" list); a bank account is named by its label alone.
 
-The cards: Needs attention, Checklist, Due and overdue, Funds to request, Paid without approval on file (hidden until
+The cards: Needs attention, Checklist, Due and overdue, Still to pay excluding pay (route funds), Paid without approval on file (hidden until
 slice 11 builds approvals), Bank, Profit or loss, Customers overdue, Suppliers due, On leave, Dates coming up, Headcount
 (the HR cards: "Add your staff to see this" until slices 12 and 13) and Requests waiting ("Nothing waiting" until
 slice 11). Cards follow the month on show unless they say "today" (Due and overdue, the customers and suppliers, HR)."""
@@ -113,7 +113,7 @@ def due(con, e, month, today):
     fall due in the next 7 days, each counted with what is still to pay per currency (as the Budget page has it as at
     today). Every open month counts (not filed, not before tracking). link_month: the month of the oldest of them, which
     the card's link opens (the register's Not paid tab until To pay comes with slice 11). A payment of a pay type (a salary, a
-    director's allowance: rulebook.pay_type) is counted but never added to the amounts (pay_n), so no amount shown can be one
+    director's allowance: budget.is_pay_payment, by its own type or its budget line's) is counted but never added to the amounts (pay_n), so no amount shown can be one
     person's pay."""
     iso, ahead = today.isoformat(), (today + timedelta(days=DUE_AHEAD)).isoformat()
     R = rulebook.get(con)
@@ -127,7 +127,7 @@ def due(con, e, month, today):
         box = over if p["due_date"] < iso else soon
         box["n"] += 1
         first = first or p["month"]
-        if R.pay_type(p["category"], p["month"], e["id"]):
+        if budget.is_pay_payment(con, R, p):
             box["pay_n"] += 1
             continue
         left = budget.payment_left(con, p, iso)
@@ -137,30 +137,22 @@ def due(con, e, month, today):
 
 
 def funds(con, e, month, today):
-    """Funds to request for the month: what is still to pay in ringgit less the bank balance kept with the stored budget,
-    on the budget's balance date (slice 8's rules: never worked out from a blank balance), counting what the Budget counts
-    (budget.rows_as_at: its lines and the payments with no line). bank: the label of the company's own account the balance
-    is for (budget.bank_account), never its number. While any pay is still to pay in ringgit (budget.holds_pay: a pay-type
-    row, a salary or a director's allowance, a salary line that lost its payment included), no figure is given at all
-    (pay_hidden: funds, still_to_pay and the balance None): still to pay, or the funds and the balance together, less the
-    other bills Due and overdue and Next up show, would give that pay."""
+    """Still to pay for the month, excluding pay: what is still to pay in ringgit as the Budget counts it (budget.rows_as_at,
+    its lines and the payments with no line), on the budget's balance date (else today), less every row that is a person's
+    pay (budget.to_pay_without_pay: a payment that is pay by budget.is_pay_payment, the rule Due and overdue and Next up use too, and a
+    salary line that lost its payment), so bills_to_pay is everything still to pay except pay: bills and statutory payments,
+    and claims and consultant fees too, as only a type whose documents ask for a payslip is pay. Always given for a month
+    that is set up, whatever pay is
+    still to pay. Nothing worked out with pay is here (no total, no funds to request or shortfall, no bank balance): any
+    of them less the other bills Due and overdue and Next up show would give that pay. The Budget page has the full
+    figures. A month not set up says so."""
     eid = e["id"]
     if not _set_up(con, eid, month):
         return {"empty": NO_CHECKLIST, "set_up": False}
     hdr = budget.header(con, eid, month)
     as_at = budget.default_as_at(hdr)
-    rows, totals = budget.rows_as_at(con, eid, month, as_at)
-    bal = budget.balance_for(hdr, as_at)
-    acct = budget.bank_account(con, eid)["account"]
-    out = {"set_up": True, "stored": bool(hdr), "as_at": as_at, "still_to_pay": round(totals.get("MYR") or 0, 2),
-           "balance": bal, "funds": budget.funds_to_request(totals, bal), "bank": acct["label"] if acct else None}
-    if bal is None:
-        out["empty"] = "Enter the bank balance to see funds to request"
-    if budget.holds_pay(rows):
-        # Any of these figures would help give that pay away: none at all, only where to see them.
-        out.update({"still_to_pay": None, "balance": None, "funds": None, "pay_hidden": True,
-                    "empty": "Funds to request: salaries still to pay, open the Budget"})
-    return out
+    rows, _ = budget.rows_as_at(con, eid, month, as_at)
+    return {"set_up": True, "stored": bool(hdr), "as_at": as_at, "bills_to_pay": budget.to_pay_without_pay(con, eid, rows)}
 
 
 def unapproved(con, e, month, today):

@@ -241,14 +241,14 @@ dn = card("due", EXN)
 check("...when the only payment overdue is a salary, the card counts it and shows no amount at all (one person's pay)",
       dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1} and str(NPAY) not in json.dumps(dn), dn)
 fn = card("funds", EXN, "2026-11")
-check("Funds to request: with pay alone left to pay, neither what is still to pay nor the balance is given",
-      fn.get("pay_hidden") is True and fn["still_to_pay"] is None and fn["balance"] is None
-      and fn["funds"] is None and fn["empty"] == "Funds to request: salaries still to pay, open the Budget"
+check("Still to pay excluding pay: with pay alone left to pay, the card still gives its figure (nothing: no bill left), never the pay",
+      fn.get("bills_to_pay") == 0 and fn["set_up"] is True and not {"pay_hidden", "funds", "still_to_pay", "balance", "bank", "empty"} & set(fn)
       and not ({str(NPAY), f"{NPAY:,.2f}"} & set(re.findall(r"[\d,.]+", json.dumps(fn)))), fn)
 fa = card("funds", EXA)
-check("...nor with other bills to pay beside the pay: less the bills the Overview shows, the figure would be the pay",
-      fa.get("pay_hidden") is True and (fa["still_to_pay"], fa["balance"], fa["funds"]) == (None, None, None)
-      and not ({str(SALARY), f"{SALARY:,.2f}"} & set(re.findall(r"[\d,.]+", json.dumps(fa)))), fa)
+bud_now = j("get", f"/api/budget?entity={EXA}&month={M}")
+check("...with other bills to pay beside the pay it is the bills only: the Budget's total less the salary, which is in no figure of it",
+      fa["bills_to_pay"] == round(bud_now["totals"]["MYR"] - SALARY, 2) and fa["bills_to_pay"] > 0
+      and not ({str(SALARY), f"{SALARY:,.2f}", str(bud_now["totals"]["MYR"])} & set(re.findall(r"[\d,.]+", json.dumps(fa)))), (fa, bud_now["totals"]))
 
 
 @contextmanager
@@ -262,17 +262,19 @@ def salary_paid():
 
 
 
-# ---------- Funds to request ----------
+# ---------- Still to pay, excluding pay (the funds card) ----------
 with salary_paid():
     f = card("funds", EXA)
     bud = j("get", f"/api/budget?entity={EXA}&month={M}")
-check("Funds to request is the Budget's: still to pay less the balance on its balance date",
-      f["funds"] == bud["funds_to_request"] and f["still_to_pay"] == round(bud["totals"]["MYR"], 2) and f["balance"] == 60000
-      and f["funds"] == round(max(0, f["still_to_pay"] - 60000), 2) and f["as_at"] == "2026-11-20", (f, bud["funds_to_request"]))
-check("...naming the company's own account by its label", f["bank"] == "Main", f)
+check("Still to pay excluding pay: with the salary paid the figure is the Budget's still to pay (bills and statutory only left), on its balance date",
+      f["bills_to_pay"] == round(bud["totals"]["MYR"], 2) and f["as_at"] == "2026-11-20" and f["set_up"] and f["stored"], (f, bud["totals"]))
+check("...and the same figure while the salary is still to pay: paying it changes nothing in the card",
+      fa["bills_to_pay"] == f["bills_to_pay"] and fa["as_at"] == f["as_at"], (fa, f))
+check("...no total with pay, no shortfall or funds to request, no balance and no bank in it",
+      not {"funds", "still_to_pay", "balance", "bank", "pay_hidden", "empty"} & set(f), f)
 fh = card("funds", EXH)
-check("...no balance entered: 'Enter the bank balance to see funds to request', never worked out from 0",
-      fh["funds"] is None and fh["empty"] == "Enter the bank balance to see funds to request", fh)
+check("...a company with no balance entered gives its figure all the same (no balance is used)",
+      fh["set_up"] and isinstance(fh["bills_to_pay"], float | int) and "empty" not in fh, fh)
 check("...a month not set up says so", card("funds", EXN)["empty"] == "No checklist for this month yet")
 check("Paid without approval on file stays hidden", card("unapproved", EXA) == {**card("unapproved", EXA), "hidden": True})
 
@@ -405,7 +407,7 @@ with db.connect() as r:
         routes[f"/api/overview/rollover?{q}"] = ov.rollover(r, M, scope)
         routes[f"/api/overview/activity?{q}"] = {"items": ov.activity(r, scope)}
     pl_all = ov.card(r, "pl", M, None, TODAY)
-with salary_paid(), db.connect() as r:  # the page draws the funds card with its figures
+with db.connect() as r:  # the page draws the funds card as it is with EXA's salary still to pay: its figure is the same, the salary in none of it
     for scope in (None, EXA, EXN, EXH):
         routes[f"/api/overview/funds?month={M}" + (f"&entity_id={scope}" if scope else "")] = ov.card(r, "funds", M, scope, TODAY)
 fx = tmp / "fixture.json"
@@ -463,13 +465,15 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
   run(`state.view = "overview"; state.month = "${fx.month}"; state.addr = { all: true, id: null, params: {} }`);
   const co = (id, code, more) => ({ entity_id: id, code, kind: "sql", kind_label: "Kept in SQL Account", ...more });
   const calm = (card, cs) => run(`ovCalm(${JSON.stringify(card)}, ${JSON.stringify({ companies: cs })})`);
-  const fund = (n, more) => ({ set_up: true, funds: n, still_to_pay: 10000, balance: 1000, as_at: "2026-11-20", bank: "Main", ...more });
+  const fund = (n, more) => ({ set_up: true, stored: true, as_at: "2026-11-20", bills_to_pay: n, ...more });
   const acct = (cur, bal, inn = 0, outt = 0) => ({ accounts: [{ label: "Main", currency: cur, balance: bal, date: "2026-10-31" }], runs_to: "2026-10-31", stale: false });
   const bank = (totals) => ({ ...acct("MYR", 0), totals });
   const zeroes = { past_due: 0, part_paid: 0, docs_missing: 0, to_explain: 0, not_in_sql: 0, filed: false, filed_at: null, before_tracking: false };
   const pl = (m, y) => ({ month_sen: m, ytd_sen: y, upto: "2026-10-31", sql_to: "2026-11-17", fy_start: "2026-01-01", stale: false });
   out.t = {
-    funds_unknown: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(null, { empty: "Enter the bank balance to see funds to request", still_to_pay: 80000, balance: null }))]),
+    funds_notset: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", { set_up: false, empty: "No checklist for this month yet" })]),
+    funds_none: calm("funds", [co(1, "AAA", { set_up: false, empty: "No checklist for this month yet" })]),
+    funds_one: calm("funds", [co(1, "AAA", fund(1234.5))]),
     // filed months: always shown with their day
     att_all_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes, filed: true, filed_at: "2026-10-05T09:00:00" })] })})`),
     att_one_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes })] })})`),
@@ -481,7 +485,6 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
     cl_one_filed: calm("checklist", [co(1, "AAA", { done: 6, total: 6, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { done: 4, total: 6, filed_at: null })]),
     due_mixed: calm("due", [co(1, "AAA", { overdue: { n: 3, sums: { MYR: 739 }, pay_n: 0 }, soon: { n: 2, sums: { MYR: 1200 }, pay_n: 0 }, days: 7, link_month: "2026-10" }),
                             co(2, "BBB", { overdue: { n: 1, sums: { USD: 100 }, pay_n: 0 }, soon: { n: 1, sums: {}, pay_n: 1 }, days: 7, link_month: "2026-10" })]),
-    funds_pay: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(null, { empty: "Funds to request: salaries still to pay, open the Budget", pay_hidden: true, still_to_pay: null, balance: null }))]),
     funds_known: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", fund(2000))]),
     bank_mixed: calm("bank", [co(1, "AAA", bank({ MYR: { balance: 80000, in: 100, out: 50 } })), co(2, "BBB", bank({ USD: { balance: 17480, in: 0, out: 0 } }))]),
     bank_both: calm("bank", [co(1, "AAA", bank({ MYR: { balance: 80000, in: 100, out: 50 }, USD: { balance: 100, in: 0, out: 0 } })),
@@ -544,8 +547,15 @@ check("Due and overdue with All companies: the companies added up, a line per co
 check("Customers overdue shows the balances from before tracking apart, labelled 'Before tracking'",
       "RM 2,700" in X["cards"]["customers"]["html"] and "Before tracking RM 4,000" in X["cards"]["customers"]["html"] and "2 balances over 30 days" in X["cards"]["customers"]["html"],
       X["cards"]["customers"]["html"])
-check("Funds to request, one company: its figure and where it comes from (the company's own account label)",
-      "Main on 20 Nov" in X["cards"]["funds"]["html"] and 'class="ovh ' in X["cards"]["funds"]["html"])
+fx_html = X["cards"]["funds"]["html"]
+check("Still to pay excluding pay, one company: titled as excluding pay, its figure, the words everything still to pay except pay (never 'bills and statutory payments only': claims and consultant fees count), and where it comes from",
+      ">Still to pay, excluding pay</h3>" in fx_html and 'class="ovh ' in fx_html and "everything still to pay except pay" in fx_html
+      and "still to pay, excluding pay, on 20 Nov" in fx_html and "bills and statutory payments only" not in fx_html and "claims, consultant fees" in fx_html and "Funds to request" not in fx_html and "Shortfall" not in fx_html
+      and not ({f"{SALARY:,.2f}", f"{SALARY:,.0f}"} & {m for m in re.findall(r"[\d,]+(?:\.\d\d)?", fx_html)}), fx_html)
+ptr = re.search(r'The full figure, with pay, is on the <a class="link" id="ov-pointer-funds" href="(#[^"]+)">Budget page</a>\.', fx_html)
+own = re.search(r'id="ov-link-funds" href="(#[^"]+)"', fx_html)
+check("...a plain line says the full figure with pay is on the Budget page, and links there (to the page the card's own link opens)",
+      ptr and own and ptr.group(1) == own.group(1) and "budget" in ptr.group(1), (ptr and ptr.group(1), own and own.group(1)))
 check("one company's Overview: no company lines, and Next up lists only that company's rows (and those of no company)",
       'class="ovk"' not in X["cards"]["due"]["html"] and {k.split(":")[1] for k in re.findall(r'data-next-go="([^"]+)"', X["next"])} <= {str(EXA), "-"}
       and {k.split(":")[1] for k in re.findall(r'data-next-go="([^"]+)"', N["next"])} == {str(EXN)}
@@ -601,10 +611,15 @@ def head(h):
     return (m.group(1), m.group(2) or "") if m else (None, None)
 
 
-check("Funds to request: a company with no balance entered means no total, naming it, with each company's line kept",
-      head(t["funds_unknown"]) == ("No total", "BBB: bank balance not entered") and "RM 5,000" not in head(t["funds_unknown"])[0]
-      and '<span class="ovco">BBB</span><b class="muted">Balance not entered</b>' in t["funds_unknown"] and "RM 5,000.00" in t["funds_unknown"], head(t["funds_unknown"]))
-check("...and with every balance entered, the total", head(t["funds_known"])[0] == "RM 7,000", head(t["funds_known"]))
+check("Still to pay excluding pay with All companies: the companies' bills added up, each company's line kept",
+      head(t["funds_known"]) == ("RM 7,000", "everything still to pay except pay")
+      and '<span class="ovco">AAA</span><b class="">RM 5,000.00</b>' in t["funds_known"] and '<span class="ovco">BBB</span><b class="">RM 2,000.00</b>' in t["funds_known"],
+      head(t["funds_known"]))
+check("...a company whose month is not set up is not added as 0: the figure of the one that is, naming it, and the other's line says so",
+      head(t["funds_notset"]) == ("RM 5,000", "AAA · everything still to pay except pay") and '<span class="ovco">BBB</span><b class="muted">Not set up</b>' in t["funds_notset"], head(t["funds_notset"]))
+check("...one company: the exact figure on its line and head, with the pointer to the Budget page; a month not set up: only its words, no pointer",
+      head(t["funds_one"]) == ("RM 1,235", "everything still to pay except pay") and "ov-pointer-funds" in t["funds_one"] and "No checklist for this month yet" in t["funds_none"]
+      and "ov-pointer-funds" not in t["funds_none"] and "The full figure" not in t["funds_none"], (head(t["funds_one"]), t["funds_none"][-300:]))
 check("Bank: each currency totalled on its own, never one label over two currencies",
       head(t["bank_mixed"]) == ("RM 80,000", "in RM 100 · out RM 50 · also USD 17,480") and "MYR+USD" not in t["bank_mixed"], head(t["bank_mixed"]))
 check("...companies added up per currency (ringgit with ringgit, dollars with dollars)", head(t["bank_both"]) == ("RM 78,750", "in RM 100 · out RM 60 · also USD 150"), head(t["bank_both"]))
@@ -640,8 +655,6 @@ check("Needs attention is named once (its card's heading), not by a hidden headi
 css_now = (Path(__file__).resolve().parents[1] / "static" / "app.css").read_text(encoding="utf-8")
 ovtt = re.search(r"^\.ovtt \{([^}]*)\}", css_now, re.M).group(1)
 check("a card's title is never cut off: it wraps (no nowrap, no ellipsis)", "nowrap" not in ovtt and "ellipsis" not in ovtt, ovtt)
-check("Funds to request with a company that has salaries still to pay: no total, and why, never a figure for it",
-      head(t["funds_pay"]) == ("No total", "BBB: salaries still to pay, open the Budget") and '<b class="muted">Salaries to pay</b>' in t["funds_pay"], head(t["funds_pay"]))
 check("Profit or loss: a company whose month can't be worked out is not counted as 0; the total says it leaves it out",
       head(t["pl_unknown"]) == ("Profit RM 1,500", "this month, the companies together · leaves out BBB: the month can&#39;t be worked out"), head(t["pl_unknown"]))
 check("...and with both known, the companies together", head(t["pl_known"])[0] == "Profit RM 1,000", head(t["pl_known"]))

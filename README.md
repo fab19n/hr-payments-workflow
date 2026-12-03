@@ -82,7 +82,17 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    pay after that date, with the shortfall to request as funds; payments paid on or before it are already out of the
    balance and are listed under **Already paid**. A payment made in several transfers counts the ones after that date. An
    estimate whose bank lines so far add up to less (the fund requisition paid in tranches) is budgeted at the estimate
-   until you confirm the amount in the payment. The Overview shows the same figure.
+   until you confirm the amount in the payment. The Overview's card **Still to pay, excluding pay** shows only the part of
+   that figure that is not pay (everything except a salary or a director's allowance: bills, statutory payments, claims,
+   consultant fees and other payments), always, and says the full figure, with pay, is on the Budget page. The card gives no
+   pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay, with two exceptions: a
+   budget line typed by hand has no payment type, so it counts as other and is in the card (a person's pay typed into one is
+   in the card's figure, as in the Budget's), and the Bank card's money out (for a statement whose only payment out is one
+   salary, it is that pay). A line made from a salary or a director's allowance stays pay when it is moved to a payment of
+   another type, so the card, Due and overdue and Next up leave out that payment too. A line moved onto a pay payment
+   becomes pay and stays pay: a bill moved there by mistake is left out of those figures until its line is deleted and added
+   again (a bill's amount may be hidden by mistake; a person's pay is never shown). A payment retyped to pay makes its line pay
+   too (for good, even if it is retyped back), so the pay stays out of them when that payment is removed or the month is copied on. A line made before that, still holding a type that is not pay under a pay payment, is put right at the moment its payment is retyped, removed (by any route) or taken off, or its month is copied, without waiting for an edit.
 3. **AISB / AI** – work through the checklist; click a payment to enter the paid date, bank ref, SQL PV no. and upload its documents.
    Pick or drop several files at once; each is kept as its own document (several transfer slips for one payment, say).
    Replace asks first. Each **＋** on a checklist item uploads that document; a checklist document can also be removed
@@ -251,10 +261,10 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_excel_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_excel_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, pack_check_test, page_load_test, parties_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_test, topbar_test, trail_view_test and types_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on

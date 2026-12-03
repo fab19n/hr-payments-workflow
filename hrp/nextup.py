@@ -101,14 +101,15 @@ def upcoming(con, today, entity_id=None):
         p = con.execute("SELECT * FROM payments WHERE entity_id = ? AND month = ? AND direction = 'out' AND paid_date IS NULL "
                         "AND due_date > ? ORDER BY due_date, id LIMIT 1", (e["id"], m, iso)).fetchone()
         if p:
-            found.append((p["due_date"], f"Pay {_said([p], [p], rulebook.get(con))} from {e['code']}"))
+            found.append((p["due_date"], f"Pay {_said(con, [p], [p], rulebook.get(con))} from {e['code']}"))
     return dict(zip(("due", "text"), min(found))) if found else None
 
 
-def _is_pay(R, p):
-    """A payment of a pay type (rulebook.pay_type: a salary, a director's allowance): its amount is one person's pay and its
-    description names the person, so Next up (on the Overview) shows neither (the "Never on the Overview" list)."""
-    return R.pay_type(p["category"], p["month"], p["entity_id"])
+def _is_pay(con, R, p):
+    """A payment of a pay type (a salary, a director's allowance), by its own type or the type its budget line was made with
+    (budget.is_pay_payment, the one rule the Overview's cards go by): its amount is one person's pay and its description names
+    the person, so Next up (on the Overview) shows neither (the "Never on the Overview" list)."""
+    return budget.is_pay_payment(con, R, p)
 
 
 def _pay_words(ps, R):
@@ -117,12 +118,12 @@ def _pay_words(ps, R):
     return db._listed(f"{k} {R.label(c).lower()} payment{_s(k)}" for c, k in n.items())
 
 
-def _said(ps, among, R):
+def _said(con, ps, among, R):
     """What a group of payments is called in a sentence: the others by their descriptions (db._names), the pay-type ones
     only counted (_pay_words)."""
-    pay = [p for p in ps if _is_pay(R, p)]
-    rest = [p for p in ps if not _is_pay(R, p)]
-    parts = ([db._names(rest, [p for p in among if not _is_pay(R, p)])] if rest else []) + ([_pay_words(pay, R)] if pay else [])
+    pay = [p for p in ps if _is_pay(con, R, p)]
+    rest = [p for p in ps if not _is_pay(con, R, p)]
+    parts = ([db._names(rest, [p for p in among if not _is_pay(con, R, p)])] if rest else []) + ([_pay_words(pay, R)] if pay else [])
     return db._listed(parts)
 
 
@@ -166,7 +167,7 @@ def _company(con, e, months, past, today):
     stat, own = _statutory_pays(con, e, pays, iso, ahead, worked + past, R)
     rows += stat
     rest = [x for x in pays if x["p"]["id"] not in own]
-    rows += _not_found(e, [x for x in rest if x["p"]["month"] in worked + past], iso, soon, R)
+    rows += _not_found(con, e, [x for x in rest if x["p"]["month"] in worked + past], iso, soon, R)
     rows += _to_pay(con, e, rest, iso, ahead)
     for m in worked + past:
         mine = [x for x in pays if x["p"]["month"] == m]
@@ -258,7 +259,7 @@ def _code(x, iso, soon, R):
     return "legal_soon" if f and legal and iso <= legal <= soon and (p["due_date"] < iso or p["due_date"] > legal) else None
 
 
-def _not_found(e, pays, iso, soon, R):
+def _not_found(con, e, pays, iso, soon, R):
     """Rules 3 and 4, one row per company, month and direction: payments past due that aren't on a statement already
     imported (Not on <Mon> statement), and statutory payments not paid by the legal deadline (Past legal deadline), or
     past due with the deadline a few days away. Up to 3 are named, more are counted by type."""
@@ -272,11 +273,11 @@ def _not_found(e, pays, iso, soon, R):
         n, one = len(ps), len(ps) == 1
         same = len({p["currency"] for p in ps}) == 1 and all(p["amount"] is not None for p in ps)
         # a group holding pay (a salary...) gives no total: it would show that pay (the "Never on the Overview" list)
-        total = round(sum(p["amount"] for p in ps), 2) if same and not any(_is_pay(R, p) for p in ps) else None
+        total = round(sum(p["amount"] for p in ps), 2) if same and not any(_is_pay(con, R, p) for p in ps) else None
         if code != "not_on_statement":
             legal = db.legal_due(ps[0], R)
             what = (f"{n} {e['code']} statutory payments are" if n > 3
-                    else f"{_said(ps, ps, R)} for {e['code']} {'is' if one else 'are'}")
+                    else f"{_said(con, ps, ps, R)} for {e['code']} {'is' if one else 'are'}")
             text = (f"{what} past the legal deadline of {db.short_day(legal)}: pay now or record the payment{_s(n)} (penalty risk)"
                     if code == "past_legal" else
                     f"{what} not recorded as paid, and the legal deadline is {db.short_day(legal)}: pay or record the "
@@ -284,7 +285,7 @@ def _not_found(e, pays, iso, soon, R):
             rows.append(_row(4, e, m, text, legal, P1, _pay_go(ps), code, total, ps[0]["currency"]))
         else:
             mons = list(dict.fromkeys(_mon(p["due_date"]) for p in ps))
-            what = f"{n} {_kinds(ps, R)} are" if n > 3 else f"{_said(ps, ps, R)} {'is' if one else 'are'}"
+            what = f"{n} {_kinds(ps, R)} are" if n > 3 else f"{_said(con, ps, ps, R)} {'is' if one else 'are'}"
             other = (f"enter the date{_s(n)} received" if way == "in" else f"enter the paid date{_s(n)}")
             text = (f"{what} not on the {e['code']} {db._listed(mons)} statement{_s(len(mons))}: link "
                     f"{'its bank line' if one else 'their bank lines'} or {other}")
@@ -310,7 +311,7 @@ def _to_pay(con, e, pays, iso, ahead):
     for x in pays:
         p = x["p"]
         if p["direction"] == "out" and not p["paid_date"] and iso <= p["due_date"] <= ahead:
-            if _is_pay(R, p):
+            if _is_pay(con, R, p):
                 pay.setdefault(p["month"], []).append(p)
             else:
                 groups.setdefault((p["due_date"], p["currency"], p["month"]), []).append(p)
@@ -362,7 +363,7 @@ def _statutory_pays(con, e, pays, iso, ahead, open_months, R):
             why, unseen = f"not on the {_mon(p['due_date'])} statement", True
         elif legal != p["due_date"]:
             why = f"legal deadline {db.short_day(legal)}"
-        if _is_pay(R, p):
+        if _is_pay(con, R, p):
             pay.setdefault((p["month"], p["due_date"], why, unseen), []).append(p)
             continue
         left = budget.payment_left(con, p, iso)
@@ -471,7 +472,7 @@ def _in_sql(con, e, worked, pays, cur):
         n = len(unrecorded)
         mons = list(dict.fromkeys(_mon(d) for d in sorted(p["paid_date"] or p["due_date"] for p in unrecorded)))
         kinds = list(dict.fromkeys("Official Receipt" if p["direction"] == "in" else "Payment Voucher" for p in unrecorded))
-        what = _said(unrecorded, unrecorded, rulebook.get(con)) if n == 1 else f"{n} {_kinds(unrecorded, rulebook.get(con))}"
+        what = _said(con, unrecorded, unrecorded, rulebook.get(con)) if n == 1 else f"{n} {_kinds(unrecorded, rulebook.get(con))}"
         text = (f"Fetch SQL's {db._listed(mons)} {db._listed(kinds)} listing{_s(len(mons) * len(kinds))} on the SQL import page: "
                 f"{what} not recorded"
                 + (f"; {unlinked}" if k else "") + (f"; {moved}" if ch else ""))
@@ -490,7 +491,7 @@ def _part_paid(con, e, mine):
     for x in mine:
         if x["status"] == "part_paid":
             p = x["p"]
-            if _is_pay(R, p):
+            if _is_pay(con, R, p):
                 rows.append(_row(8, e, p["month"], f"A {_pay_words([p], R)[2:]} is part paid: not all of it is found on the "
                                  f"{e['code']} statements", None, P2, _pay_go([p]), f"part-{p['id']}"))
                 continue

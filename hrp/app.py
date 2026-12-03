@@ -662,7 +662,7 @@ def tidy_months():
     if not e["first_month"]:
         return err("Set the first month tracked in this app first.")
     pays, tasks = _untracked(c, e)
-    c.executemany("DELETE FROM payments WHERE id = ?", [(i,) for i in pays])
+    stored.delete_payments(c, pays)
     c.executemany("DELETE FROM tasks WHERE id = ?", [(i,) for i in tasks])
     db.log(c, f"Tidied up the months before {db.month_label(e['first_month'])} for {e['code']}: removed {len(pays)} payments "
               f"and {len(tasks)} checklist items nothing was recorded on")
@@ -777,6 +777,8 @@ def update_payment(pid):
         try:
             recon.payment_lock(c, p, after)
             c.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), pid))
+            if "category" in sets:
+                stored.keep_pay_type(c, pid)  # retyped to pay: its budget line is pay too, whatever happens to the payment
             if "account_id" in sets and sets["account_id"] != p["account_id"]:
                 _account_moved(c, p, sets["account_id"])
                 # the move may have found a line that gives it another paid date: checked as it ends up
@@ -885,7 +887,7 @@ def delete_payment(pid):
                   "ELSE 'unlinked' END WHERE payment_id = ?", (pid,))
         kept = c.execute("UPDATE documents SET payment_id = NULL, note = COALESCE(note || '; ', '') || ? WHERE payment_id = ?",
                          (f"Filed on payment {p['description']} ({p['month']}), removed {db.now()[:10]}", pid)).rowcount
-        c.execute("DELETE FROM payments WHERE id = ?", (pid,))
+        stored.delete_payments(c, [pid])
         db.log(c, f"Removed payment: {p['description']} ({p['month']})"
                   + (f"; SQL {', '.join(vouchers)} now not linked" if vouchers else "")
                   + (f"; {lines} bank line{'s' if lines > 1 else ''} back to explain" if lines else "")
@@ -1429,7 +1431,7 @@ def change_line(c, l, b):
             continue
         if len(before) == 1 and _made_from_lines(c, p, l):
             # Left with no line, it would only be a blank payment past due.
-            c.execute("DELETE FROM payments WHERE id = ?", (p["id"],))
+            stored.delete_payments(c, [p["id"]])
             db.log(c, f"Removed the payment made from bank lines, as none is linked to it now: {p['description']} ({p['month']})")
             removed = p["description"]
         else:
@@ -3014,7 +3016,7 @@ def _unlink_entry(c, s):
     if s["kind"] == "journal":  # its lines may have been pasted again since: the payment keeps the amount it was made with
         v = {**dict(v), "amount": p["amount"]}
     if _made_from(c, p, v):
-        c.execute("DELETE FROM payments WHERE id = ?", (pid,))
+        stored.delete_payments(c, [pid])
         db.log(c, f"Unlinked SQL entry {s['doc_no']} and removed the payment made from it: {p['description']}")
         return p["description"], True
     left = c.execute("SELECT doc_no, einvoice FROM sql_entries WHERE payment_id = ? ORDER BY id", (pid,)).fetchall()
