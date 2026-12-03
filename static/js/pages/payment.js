@@ -296,7 +296,7 @@ function pdForm(p, ro) {
   // The tick only where the payment can be changed; what the estimate is short by is said in the Bank statement box.
   // An amount that is only what the bank lines add up to, under its budget line's (line_rest): the same tick ends the rest.
   const estTick = ro ? "" : p.amount_is_estimate || estimateShort(p) ? `<label class="pd-tick"><input type="checkbox" id="pf-confirm"> The amount above is the real figure, not an estimate</label>`
-    : p.line_rest ? `<p class="note" id="pd-rest-note">The amount is what the bank lines add up to, so its budget line still counts the other ${esc(money(p.line_rest, cur))} as to pay. If nothing more is to be paid, tick below.</p>
+    : p.line_rest ? `<p class="note" id="pd-rest-note">The amount is what the bank lines add up to, so its budget line still counts the other ${esc(money(p.line_rest, cur))} as to pay. If nothing more is to be paid, tick below: the amount is then kept as typed, even if a bank line is later undone.</p>
       <label class="pd-tick"><input type="checkbox" id="pf-confirm" aria-describedby="pd-rest-note"> The amount above is the full figure: nothing more is to be paid</label>` : "";
   return `<form class="pd-form" id="payForm" novalidate aria-labelledby="pd-det-h"><div class="pd-sec-h">${icon("edit")}<h3 id="pd-det-h">Details</h3></div>
     <div id="pd-refused-box" tabindex="-1">${S.refused ? refusedNote(S.refused.text, { title: S.refused.title }) : ""}</div>

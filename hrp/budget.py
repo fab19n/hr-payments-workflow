@@ -304,11 +304,12 @@ def _amount_settled(con, pay):
 
 
 def line_rest(con, pay):
-    """What a payment's budget line still keeps over what its bank lines paid, when the payment's amount is only what those
-    lines add up to (a blank amount filled in by them, or a payment made from a bank line: not an estimate, which has its
-    own note) and nothing more is to pay on it by that amount: its Confirm tick then ends the rest (line_left). None
-    otherwise. For the payment window: the tick is offered there only when it changes something."""
-    if pay["planned_is_estimate"] != 0 or _amount_settled(con, pay):
+    """What a payment's budget line still keeps over what its bank lines paid, when the payment's amount is not settled
+    (only what those lines add up to: a blank amount filled in by them, a payment made from a bank line, or an estimate
+    the lines cover in full) and nothing more is to pay on it by that amount: its Confirm tick then ends the rest
+    (line_left). None otherwise. For the payment window: the tick is offered there only when it changes something (an
+    estimate the lines fall short of has its own note and tick)."""
+    if _amount_settled(con, pay):
         return None
     found = db.linked_total(con, pay)
     ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pay["id"],)).fetchone()

@@ -106,6 +106,24 @@ write("old deletions", ("DELETE FROM payments WHERE id = ?", (p_gone,)), ("DELET
 write("unlinked by hand", ("UPDATE budget_lines SET payment_id = NULL WHERE id = ?", (l_hand,)))
 write("linked again", ("UPDATE budget_lines SET payment_id = ? WHERE id = ?", (p_new, l_again)))
 write("the month filed", ("UPDATE months SET closed_at = ? WHERE entity_id = ? AND month = ?", (db.now(), QLO, F)))
+# Unlinked by hand, its payment deleted afterwards (a duplicate): the line was typed then, so it stays counted.
+p_dup = old_pay(M, "Paper twice - sample", 20)
+old_pay(F, "Spacer - sample", 1)  # so the duplicate's id is not the newest, and no later payment takes it
+l_dup = old_line(M, "Paper - sample", 20, p_dup, 5)
+write("unlinked by hand", ("UPDATE budget_lines SET payment_id = NULL WHERE id = ?", (l_dup,)))
+write("the duplicate deleted", ("DELETE FROM payments WHERE id = ?", (p_dup,)))
+# A payment deleted whose id a newer payment then takes (no AUTOINCREMENT): its line is still one whose payment went.
+p_ink = old_pay(M, "Ink - sample", 30)
+l_ink = old_line(M, "Ink - sample", 30, p_ink, 6)
+write("old deletion", ("DELETE FROM payments WHERE id = ?", (p_ink,)))
+p_refill = old_pay(M, "Ink refill - sample", 31)
+# A line that lost its payment, then deleted, its id taken by a new line never linked: the new line is not marked.
+p_wax = old_pay(M, "Wax - sample", 40)
+l_wax = old_line(M, "Wax - sample", 40, p_wax, 7)
+write("old deletion", ("DELETE FROM payments WHERE id = ?", (p_wax,)))
+write("the line deleted", ("DELETE FROM budget_lines WHERE id = ?", (l_wax,)))
+l_brush = old_line(M, "Brushes - sample", 45, None, 7)
+check("(the records reuse ids as the test means: a payment's and a line's)", p_refill == p_ink and l_brush == l_wax, (p_refill, p_ink, l_brush, l_wax))
 n_log = q("SELECT COUNT(*) AS n FROM activity")[0]["n"]
 
 db.MIGRATIONS[:] = full
@@ -116,9 +134,12 @@ check("a line whose payment was deleted before update 43 is marked Payment remov
       bool(mark[l_gone]) and mark[l_gone][:10] == db.now()[:10], mark)
 check("...a line never linked, one unlinked by hand, one linked again and one in a filed month are left as they were",
       mark[l_typed] is None and mark[l_hand] is None and mark[l_again] is None and mark[l_filed] is None, mark)
+check("...so is one unlinked by hand whose payment was deleted only afterwards", mark[l_dup] is None, mark)
+check("...a line whose payment's id a newer payment took is marked all the same", bool(mark[l_ink]), mark)
+check("...and a new line on the id of a deleted one is not", mark[l_brush] is None, mark)
 said = [r["what"] for r in q("SELECT what FROM activity ORDER BY id")[n_log:]]
-check("...and History notes it, per budget", any(s.startswith(f"Budget {db.month_label(M)} for QLO: 1 line whose payment was deleted")
-                                                 and "(Water - sample)" in s for s in said), said)
+check("...and History notes them, per budget", any(s.startswith(f"Budget {db.month_label(M)} for QLO: 2 lines whose payment was deleted")
+                                                   and "(Water - sample, Ink - sample)" in s for s in said), said)
 
 client = app.test_client()
 BASE, H = f"http://127.0.0.1:{config.SETTINGS['port']}", {"X-HRP": "1"}
@@ -134,8 +155,9 @@ def j(method, path, expect=200, **kw):
 v = j("get", f"/api/budget?entity={QLO}&month={M}")
 gone = next(x for x in v["lines"] if x["id"] == l_gone)
 check("...so it counts nothing and says why; the typed and hand-unlinked lines still count",
-      gone["status"]["code"] == "payment_removed" and v["totals"].get("MYR") == 90 + 300 + 50 + 300, (gone["status"], v["totals"]))
-# (90 typed, 300 the hand-unlinked line, 50 the line linked again, and 300 the Power payment itself, now on no line)
+      gone["status"]["code"] == "payment_removed" and v["totals"].get("MYR") == 90 + 300 + 50 + 300 + 20 + 31 + 45, (gone["status"], v["totals"]))
+# (90 typed, 300 the hand-unlinked line, 50 the line linked again, 300 the Power payment itself, now on no line, 20 the
+# Paper line, 31 the Ink refill payment on no line, 45 the Brushes line; not the Water or Ink lines)
 with db.connect() as con:
     step = getattr(db, "old_removed_lines", None)  # (none before update 44)
     check("running the step again finds nothing more", step is not None and step(con) == [])
@@ -183,9 +205,22 @@ bl, = write("a bank line", ("INSERT INTO statement_lines (statement_id, line_no,
                             "VALUES (?, 1, ?, 'Transfer - sample', -900, 0, 'unmatched')", (sid, f"{M}-05")))
 j("post", f"/api/statement-lines/{bl}", json={"create_payment": {"description": "Thread - sample", "month": M}})
 pid = q("SELECT payment_id FROM statement_lines WHERE id = ?", (bl,))[0]["payment_id"]
+# An estimate of 500 the bank line covers in full (its amount is then the line's, still not settled), on a line of 600.
+est = j("post", "/api/payments", json={"entity_id": QLF, "month": M, "description": "Dye - sample", "category": "utility", "amount": 500,
+                                       "account_id": AF, "due_date": f"{M}-20"})["id"]
+write("an estimate", ("UPDATE payments SET amount_is_estimate = 1 WHERE id = ?", (est,)))
+bl2, = write("a bank line", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status) "
+                             "VALUES (?, 2, ?, 'Transfer - sample', -500, 0, 'unmatched')", (sid, f"{M}-06")))
+j("post", f"/api/statement-lines/{bl2}", json={"payment_id": est})
 j("post", "/api/budget/setup", json={"entity_id": QLF, "month": M})
 ln = next(x for x in j("get", f"/api/budget?entity={QLF}&month={M}")["lines"] if x["payment_id"] == pid)
 j("patch", f"/api/budget/lines/{ln['id']}", json={"amount": 1000})
+ln_est = next(x for x in j("get", f"/api/budget?entity={QLF}&month={M}")["lines"] if x["payment_id"] == est)
+j("patch", f"/api/budget/lines/{ln_est['id']}", json={"amount": 600})
+est_row = next(p for p in j("get", f"/api/month?entity={QLF}&month={M}")["payments"] if p["id"] == est)
+check("an estimate the bank lines cover in full, on a larger line, offers the tick too",
+      est_row.get("line_rest") == 100 and est_row["planned_is_estimate"] == 1 and not est_row["amount_is_estimate"],
+      {k: est_row.get(k) for k in ("line_rest", "planned_is_estimate", "amount_is_estimate", "amount")})
 
 
 def pay_row():

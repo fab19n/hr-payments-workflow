@@ -404,23 +404,35 @@ def old_removed_lines(con):
     """The budget lines update 44 marks: [(line, when its payment went)], see MIGRATIONS 44. None before update 43 ran
     on this records file (a file made since needs nothing), or without an audit trail to tell."""
     have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    if not {"audit_row", "audit_tx", "budget_lines"} <= have or not _has_col(con, "budget_lines", "payment_removed"):
+    if not {"audit_row", "audit_tx", "audit_sealed", "budget_lines"} <= have or not _has_col(con, "budget_lines", "payment_removed"):
         return []
     t43 = con.execute("SELECT id FROM audit_tx WHERE source = 'migration' AND action = 'Update 43'").fetchone()
     if not t43:
         return []
+    # The entry a trail row was sealed in: by its token, or for a row written with none, by audit_sealed.
+    tx = "COALESCE((SELECT id FROM audit_tx WHERE token = {r}.token), (SELECT tx_id FROM audit_sealed WHERE row_id = {r}.id))"
     out = []
     for ln in con.execute("""SELECT * FROM budget_lines b WHERE payment_id IS NULL AND payment_removed IS NULL
                              AND NOT EXISTS (SELECT 1 FROM months m WHERE m.entity_id = b.entity_id AND m.month = b.month
                                              AND m.closed_at IS NOT NULL) ORDER BY entity_id, month, sort, id""").fetchall():
+        key = str(ln["id"])
+        # Only this line's own rows: those since the last time a line with its id was added (an id freed by a deleted line
+        # can be taken again by a new one).
+        born = con.execute("SELECT MAX(id) FROM audit_row WHERE tbl = 'budget_lines' AND row_key = ? AND op IN ('insert', 'baseline')",
+                           (key,)).fetchone()[0] or 0
         last = con.execute(
-            """SELECT r.at, json_extract(r.before, '$.payment_id') AS was, t.id AS tx FROM audit_row r
-               LEFT JOIN audit_tx t ON t.token = r.token
-               WHERE r.tbl = 'budget_lines' AND r.row_key = ? AND r.op = 'update'
+            f"""SELECT r.id, r.at, json_extract(r.before, '$.payment_id') AS was, {tx.format(r='r')} AS tx FROM audit_row r
+               WHERE r.tbl = 'budget_lines' AND r.row_key = ? AND r.op = 'update' AND r.id > ?
                  AND json_extract(r.before, '$.payment_id') IS NOT json_extract(r.after, '$.payment_id')
-               ORDER BY r.id DESC LIMIT 1""", (str(ln["id"]),)).fetchone()
-        if (last and last["was"] is not None and last["tx"] is not None and last["tx"] < t43[0]
-                and not con.execute("SELECT 1 FROM payments WHERE id = ?", (last["was"],)).fetchone()):
+               ORDER BY r.id DESC LIMIT 1""", (key, born)).fetchone()
+        if not last or last["was"] is None or last["tx"] is None or last["tx"] >= t43[0]:
+            continue
+        # Its payment was deleted in that very change (the link emptied by the deletion), not unlinked by hand from a
+        # payment deleted later, and not one whose id a newer payment has since taken.
+        deleted_then = con.execute(
+            f"""SELECT 1 FROM audit_row d WHERE d.tbl = 'payments' AND d.op = 'delete' AND d.row_key = ?
+                AND {tx.format(r='d')} = ?""", (str(last["was"]), last["tx"])).fetchone()
+        if deleted_then:
             out.append((ln, last["at"][:19]))
     return out
 
