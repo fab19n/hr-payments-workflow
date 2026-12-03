@@ -1049,7 +1049,9 @@ a.stat:hover { border-color: var(--accent-solid); background: var(--accent-soft)
 .note.small, .muted.small { font-size: 12px; }
 .bud-split { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
 /* The lines' column is never narrower than their table (.bud-tbl's min-width, with room for its frame): when the window is too
-   narrow for both, the side list goes under the lines, side by side there, so the table needs no sideways scroll. */
+   narrow for both, the side list goes under the lines, side by side there, so the table needs no sideways scroll. The Budget
+   page may be wider than the others' 1240px so that a wide window has room for the lines and the side list side by side. */
+main:has(.bud-split) { max-width: 1440px; }
 .bud-main { flex: 3 1 1060px; min-width: 0; display: grid; gap: 24px; }
 .bud-side { flex: 2 1 300px; min-width: 0; display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
 .bud-lines, .bud-nib, .bud-chart, .bud-paid, .rc-card { padding: 0; gap: 0; overflow: clip; }

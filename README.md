@@ -95,7 +95,7 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    of the next year), so a name such as May Tan stays as typed; a copied line links to a payment of the same description
    first, and to one of the same recurring payment only when that is its one payment of the month and the line its one
    line left; a line whose recurring payment now pays in another currency follows it, at the payment's amount, and History
-   says so. When the window is too narrow for both, Already paid and the help note go under the lines. The table's TOTAL says how many lines are
+   says so. The Budget page is wider than the others; when the window is too narrow for both, Already paid and the help note go under the lines. The table's TOTAL says how many lines are
    not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
    and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. History notes each
    change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
