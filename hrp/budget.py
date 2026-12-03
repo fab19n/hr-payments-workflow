@@ -25,8 +25,14 @@ SECTIONS = rules.BUDGET_SECTIONS
 # rows with no type come last.
 TYPE_ORDER = {"top": ("director", "salary", "consultant", "claim", "claim_overseas"),
               "bottom": ("statutory", "utility", "rental", "transfer", "other")}
-_NAMES = {n: i for i in range(1, 13) for n in (calendar.month_abbr[i], calendar.month_name[i])}
-_MONTH_TEXT = re.compile(r"\b(" + "|".join(sorted(_NAMES, key=len, reverse=True)) + r")\b(?: (\d{4}))?")
+_NAMES = {n.lower(): i for i in range(1, 13) for n in (calendar.month_abbr[i], calendar.month_name[i])} | {"sept": 9}
+# A month in a line's description that moves on when the budget is copied: one with its year beside it, never a month word
+# alone (May Tan, Jan Lee, "for March" stay as typed). Named: Oct 2026, Oct 26, Oct'26, Oct-26, Oct/26, in any case, Sep
+# or Sept. As numbers with a year from 2000 to 2099: 10/2026, 10-2026, 2026-10, never part of a full date (15/10/2026).
+_MONTH_TEXT = re.compile(
+    r"\b(?P<name>" + "|".join(sorted(_NAMES, key=len, reverse=True)) + r")(?P<sep>\s*['’]\s*|[ \-/])(?P<year>20\d{2}|\d{2})\b"
+    r"|(?<![\d/.\-])(?P<mm>0?[1-9]|1[0-2])(?P<msep>[/\-])(?P<myear>20\d{2})\b(?![/.\-]\d)"
+    r"|(?<![\d/.\-])(?P<ymyear>20\d{2})-(?P<ymm>0[1-9]|1[0-2])\b(?![/.\-]\d)", re.I)
 
 
 def ready(con):
@@ -218,16 +224,27 @@ def _out_payments(con, eid, month):
 
 
 def next_month_text(text):
-    """A description for the month after: 'Oct 2026' becomes 'Nov 2026', 'October' becomes 'November'."""
+    """A description for the month after: each month with its year beside it moves on one (_MONTH_TEXT), December into
+    January of the next year. 'Oct 2026' becomes 'Nov 2026', 'OCTOBER 26' 'NOVEMBER 26', "Dec'26" "Jan'27", 'Sept 2026'
+    'Oct 2026', '12/2026' '01/2027', '2026-10' '2026-11'. A name is written as it was: in full or short, and in the same
+    capitals. A month word with no year is left as typed (it may be a name)."""
+    def on(n, y):
+        return (1, y + 1) if n == 12 else (n + 1, y)
+
     def swap(m):
-        n = _NAMES[m[1]]
-        year = int(m[2]) if m[2] else None
-        if n == 12:
-            n, year = 1, year + 1 if year else None
-        else:
-            n += 1
-        name = calendar.month_name[n] if len(m[1]) > 3 else calendar.month_abbr[n]
-        return f"{name} {year}" if year else name
+        if m["name"]:
+            word = m["name"]
+            was = _NAMES[word.lower()]
+            n, y = on(was, int(m["year"]))
+            full = len(word) > 3 and word.lower() == calendar.month_name[was].lower()
+            name = calendar.month_name[n] if full else calendar.month_abbr[n]
+            name = name.upper() if word.isupper() else name.lower() if word.islower() else name
+            return f"{name}{m['sep']}{y % 100:02d}" if len(m["year"]) == 2 else f"{name}{m['sep']}{y}"
+        if m["mm"]:
+            n, y = on(int(m["mm"]), int(m["myear"]))
+            return (f"{n:02d}" if len(m["mm"]) == 2 else str(n)) + m["msep"] + str(y)
+        n, y = on(int(m["ymm"]), int(m["ymyear"]))
+        return f"{y}-{n:02d}"
     return _MONTH_TEXT.sub(swap, text or "")
 
 
@@ -679,14 +696,32 @@ def _match_tests(want):
             lambda p, ln: bool(want(ln)) and words(p) == want(ln))
 
 
-def _match(old, free, want):
-    """Pairs lines with payments of the same currency: same payee and same description first, then the same payee, then
-    the same description (want(line) is the description to look for). Returns {line id: payment}."""
+def _payee_alone(ln, old, match, per_payee):
+    """True when line ln may be paired by its recurring payment alone: that recurring payment has just one payment in the
+    month (per_payee: how many each has) and ln is its one line not paired yet. Otherwise the payment may be another bill
+    of the same supplier, so the line is left for a person to link."""
+    pid = ln["payee_id"]
+    return bool(pid) and per_payee.get(pid, 0) == 1         and sum(1 for o in old if o["id"] not in match and o["payee_id"] == pid) == 1
+
+
+def _per_payee(pays):
+    out = {}
+    for p in pays:
+        if p["payee_id"]:
+            out[p["payee_id"]] = out.get(p["payee_id"], 0) + 1
+    return out
+
+
+def _match(old, free, want, month_pays=None):
+    """Pairs lines with payments of the same currency: same payee and same description first, then the same payee (only
+    when that is the payee's one payment of the month, month_pays, and its one line left: _payee_alone), then the same
+    description (want(line) is the description to look for). Returns {line id: payment}."""
     match = {}
     same = lambda p, ln: p["currency"] == ln["currency"]
-    for test in _match_tests(want):
+    per_payee = _per_payee(free if month_pays is None else month_pays)
+    for k, test in enumerate(_match_tests(want)):
         for ln in old:
-            if ln["id"] not in match:
+            if ln["id"] not in match and (k != 1 or _payee_alone(ln, old, match, per_payee)):
                 p = next((p for p in free if same(p, ln) and test(p, ln)), None)
                 if p:
                     match[ln["id"]] = p
@@ -694,23 +729,50 @@ def _match(old, free, want):
     return match
 
 
+def _follow_currency(old, free, match, per_payee):
+    """The lines no payment of their own currency was paired with whose recurring payment now pays in another currency
+    (moved to an account in it): {line id: that payment}, when it is the recurring payment's one payment of the month and
+    the line its one line left (_payee_alone)."""
+    out = {}
+    for ln in old:
+        if ln["id"] in match or not _payee_alone(ln, old, {**match, **out}, per_payee):
+            continue
+        p = next((p for p in free if p["payee_id"] == ln["payee_id"] and p["currency"] != ln["currency"]), None)
+        if p:
+            out[ln["id"]] = p
+            free.remove(p)
+    return out
+
+
 def _copy(con, eid, month, prev):
     """The previous month's lines, with their amounts, details and order, each linked to this month's payment of the
-    same payee (the one with the same description once the month names move on, if the payee has several), else to the
-    one whose description is the same then; no match stays unlinked. Each takes the gross and allowance of its recurring
+    same payee and the same description once the month names move on (next_month_text), else to the payee's payment when
+    it is the payee's only one of the month and the line its only line (_payee_alone), else to the one whose description is
+    the same then; no match stays unlinked. Each takes the gross and allowance of its recurring
     payment (the matched payment's; the line's own when there is none or it was added by hand) when that has either, else
     the previous line's (_own_figures: not when they are another recurring payment's), and keeps the line's own budget
-    section."""
+    section. A line whose recurring payment now pays in another currency follows it: in that currency, linked to it, and
+    budgeted at what it is to pay (its old amount was in the other currency), as History says."""
     old = lines(con, eid, prev)
-    match = _match(old, _out_payments(con, eid, month), lambda ln: next_month_text(ln["description"]).strip().lower())
+    month_pays = _out_payments(con, eid, month)
+    free = list(month_pays)
+    match = _match(old, free, lambda ln: next_month_text(ln["description"]).strip().lower(), month_pays)
+    moved = _follow_currency(old, free, match, _per_payee(month_pays))
     for i, ln in enumerate(old):
-        pay = match.get(ln["id"])
+        pay = match.get(ln["id"]) or moved.get(ln["id"])
         payee_id = (pay and pay["payee_id"]) or ln["payee_id"]
         theirs = _payee_figures(con, payee_id)
         gross, allowance = theirs if theirs != (None, None) else _own_figures(con, ln, payee_id)
         of = _line_payee(con, ln, pay, (gross, allowance)) if pay else ln["payee_id"]
-        lid = _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], ln["amount"], ln["currency"],
+        amount, currency = ln["amount"], ln["currency"]
+        if ln["id"] in moved:
+            amount, currency = db.budgeted_at(con, pay, db.linked_total(con, pay)), pay["currency"]
+        lid = _new_line(con, eid, month, i, next_month_text(ln["description"]), ln["details"], amount, currency,
                         pay, of, _carried_category(con, ln), gross=gross, allowance=allowance, section=_column(ln, "section"))
+        if ln["id"] in moved:
+            db.log(con, f"Budget {db.month_label(month)}: {ln['description'] or 'a line'} follows its payment into {currency}, "
+                        f"budgeted at {'no amount yet' if amount is None else db.money(amount, currency)} "
+                        f"(it was {'no amount' if ln['amount'] is None else db.money(ln['amount'], ln['currency'])} in {db.month_label(prev)})")
         if not pay and removed(ln):  # its payment was removed and none matches now: it still counts nothing
             con.execute("UPDATE budget_lines SET payment_removed = ? WHERE id = ?", (ln["payment_removed"], lid))
     return len(old)
@@ -721,10 +783,10 @@ def link_new(con, eid, month):
     as set up does. Does nothing without a stored budget."""
     if not header(con, eid, month) or filed(con, eid, month):
         return
-    free = [p for p in _out_payments(con, eid, month)
-            if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
+    month_pays = _out_payments(con, eid, month)
+    free = [p for p in month_pays if not con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (p["id"],)).fetchone()]
     open_ = {ln["id"]: ln for ln in lines(con, eid, month) if not ln["payment_id"]}
-    for lid, p in _match(list(open_.values()), free, _words).items():
+    for lid, p in _match(list(open_.values()), free, _words, month_pays).items():
         _link(con, open_[lid], p)
 
 
@@ -746,7 +808,8 @@ def _link(con, ln, p, auto=False):
 def link_payment(con, pid):
     """A payment out just added by hand, from a bank line or from SQL, linked to the one line of its month's stored budget it
     matches (same currency; by the tests month opening uses, strongest first: _match_tests) when that line is on no payment.
-    Two or more lines matching the strongest test that finds any: none is linked (the page's Link to line stays). Returns the
+    Two or more lines matching the strongest test that finds any: none is linked (the page's Link to line stays); by its
+    recurring payment alone only when it is that one's only payment of the month (_payee_alone). Returns the
     line's description ('' for a line with none) when it linked one, else None."""
     p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p or p["direction"] != "out" or not header(con, p["entity_id"], p["month"]) or filed(con, p["entity_id"], p["month"]):
@@ -754,7 +817,10 @@ def link_payment(con, pid):
     if con.execute("SELECT 1 FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone():
         return None
     open_ = [ln for ln in lines(con, p["entity_id"], p["month"]) if not ln["payment_id"] and ln["currency"] == p["currency"]]
-    for test in _match_tests(_words):
+    alone = p["payee_id"] and _per_payee(_out_payments(con, p["entity_id"], p["month"])).get(p["payee_id"]) == 1
+    for k, test in enumerate(_match_tests(_words)):
+        if k == 1 and not alone:  # by recurring payment alone only for its one payment of the month (_payee_alone)
+            continue
         found = [ln for ln in open_ if test(p, ln)]
         if len(found) > 1:
             return None
