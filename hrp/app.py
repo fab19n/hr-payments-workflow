@@ -744,8 +744,9 @@ def create_payment():
          b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
          b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now()))
     db.log(c, f"Added payment: {b['description']} ({month})")
+    line = stored.link_payment(c, cur.lastrowid)  # the one budget line it matches, if that is on no payment
     c.commit()
-    return jsonify({"id": cur.lastrowid})
+    return jsonify({"id": cur.lastrowid, **({"budget_line": line} if line is not None else {})})
 
 
 @app.patch("/api/payments/<int:pid>")
@@ -1388,6 +1389,7 @@ def change_line(c, l, b):
         c.execute("UPDATE statement_lines SET payment_id = ?, status = 'matched' WHERE id = ?", (cur.lastrowid, lid))
         snap.setdefault(cur.lastrowid, None)  # a new payment: checked against the lock as one added (its month carried on?)
         db.log(c, f"Created payment from bank line {l['txn_date']} {l['amount']:,.2f}: {cp['description']}")
+        stored.link_payment(c, cur.lastrowid)  # the one budget line it matches, if that is on no payment
     elif "payment_id" in b:
         if b["payment_id"]:
             pid = int(b["payment_id"])
@@ -2642,6 +2644,7 @@ def _payment_from_entry(c, s, category=None):
     c.execute("UPDATE sql_entries SET payment_id = ?, status = CASE WHEN kind = 'journal' THEN status ELSE 'linked' END WHERE id = ?",
               (pid, s["id"]))
     db.log(c, f"Created payment from SQL entry {s['doc_no']}")
+    stored.link_payment(c, pid)  # the one budget line it matches, if that is on no payment
     return pid
 
 
