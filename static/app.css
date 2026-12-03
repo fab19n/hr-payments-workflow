@@ -1014,6 +1014,8 @@ a.stat:hover { border-color: var(--accent-solid); background: var(--accent-soft)
 .bud-f { flex: 0 1 220px; min-width: 0; }
 .bud-ask { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 12px 14px; background: var(--warn-wash); border: 1px solid var(--warn-line); border-radius: 8px; font-size: 13px; }
 .bud-ask label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+/* Delete budget, at the foot of the Budget lines card */
+.bud-delete { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .bud-f label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .bud-f input { min-height: 44px; font-size: 15px; }
 .bud-f input.num { text-align: right; }

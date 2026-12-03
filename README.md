@@ -90,7 +90,11 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    removed: not counted", until it is linked again or deleted; a payment added by hand, from a bank line or from SQL is
    linked by itself to the one budget line it matches (same recurring payment or description, same currency) when that
    line is on no payment, and undoing the payment puts the line back as it was. The table's TOTAL says how many lines are
-   not paid yet instead of Matched while any is. The Overview's card **Still to pay, excluding pay** shows only the part of
+   not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
+   and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. History notes each
+   change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
+   **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
+   a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
    that figure that is not pay (everything except a salary or a director's allowance: bills, statutory payments, claims,
    consultant fees and other payments), always, and says the full figure, with pay, is on the Budget page. The card gives no
    pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay, with two exceptions: a
@@ -269,7 +273,7 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_excel_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
