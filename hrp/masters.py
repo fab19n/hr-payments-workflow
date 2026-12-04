@@ -603,10 +603,22 @@ def _statutory_check(con, entity_id, vals, rec=None):
     if pay and emp and pay == emp:
         raise Refused("The payable account and the employer's share account are two different accounts.")
     kind = vals.get("kind", rec.get("kind"))
+    if (not rec or "kind" in vals and vals["kind"] != rec.get("kind")) and vals.get("active", rec.get("active", 1)):
+        _statutory_applies(con, entity_id, kind)
     if ("kind" in vals or "payable_code" in vals) and con.execute(
             "SELECT 1 FROM statutory_accounts WHERE entity_id = ? AND kind = ? AND payable_code = ? AND id IS NOT ?",
             (entity_id, kind, pay, rec.get("id"))).fetchone():
         raise Refused(f"The account {pay} is already a statutory account of this kind for the company.")
+
+
+def _statutory_applies(con, entity_id, kind):
+    """Refuses an account in use of a kind the company marked as not applying to it (HRDF not registered, zakat not
+    used: statutory.not_applying), so a kind marked is never checked and never hidden while it is."""
+    from . import statutory
+    if kind in statutory.not_applying(con, entity_id):
+        code = (con.execute("SELECT code FROM entities WHERE id = ?", (entity_id,)).fetchone() or ["The company"])[0]
+        raise Refused(f"{code} is marked as {statutory.OPTIONAL_SAID[kind]} ({statutory.KIND_WORDS[kind]}: "
+                      f"{statutory.OPTIONAL[kind]}). Mark {statutory.KIND_WORDS[kind]} as applying above the list first.", 409)
 
 
 def _known_code(con, entity_id, code):
@@ -1139,6 +1151,8 @@ def set_active(con, kind, rid, active):
         if asked:
             raise Refused(f"It is still required for {_words([[a, 1] for a in dict.fromkeys(asked)]).replace('1 ', '')}. "
                           "Take it off their required documents first.")
+    if kind == "statutory_accounts" and active:
+        _statutory_applies(con, rec["entity_id"], rec["kind"])
     if kind == "accounts" and not active and rec["cash_book"] and con.execute(
             "SELECT 1 FROM accounts WHERE entity_id = ? AND active = 1 AND id != ?", (rec["entity_id"], rid)).fetchone():
         raise Refused("This is the company's cash book account. Make another account the cash book first.")

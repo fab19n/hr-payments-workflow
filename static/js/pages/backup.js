@@ -54,17 +54,23 @@ async function backupDraw(page, main) {
     </div></div></div>`;
 }
 
-// Am I backed up: the newest encrypted backup the trail recorded, against the reminder set in Setup.
+// Am I backed up: the newest backup the trail recorded, encrypted or on this PC only (any backup counts, as in Next up), against the
+// reminder set in Setup, and whether it was encrypted. The encrypted backup stays the one asked for: when the last one is on this PC
+// only, a line says so and when the last encrypted one was (or that there is none yet).
 function bkStatusHtml(st) {
   if (st.error) return `<section class="bkp-status grey" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon("clock")}</span><div><h2 id="bk-st-title">Not known just now</h2><div class="note">${esc(st.error)}</div></div></section>`;
-  const last = st.last_encrypted, day = last ? fmtDate(last.at) : "";
+  const last = st.last || st.last_encrypted, enc = !!last?.encrypted, day = last ? fmtDate(last.at) : "";
+  const how = enc ? "encrypted, every file checked" : "on this PC only (not encrypted)", ago = `${st.days} day${st.days === 1 ? "" : "s"} ago`;
   const [tone, glyph, title, text] = {
-    today: ["ok", "verified", "You are backed up", `Last encrypted backup today, ${day}, every file checked.`],
-    recent: ["ok", "verified", "You are backed up", `Last encrypted backup ${day}, every file checked. That was ${st.days} day${st.days === 1 ? "" : "s"} ago.`],
-    stale: ["warn", "alert", `Your last encrypted backup is ${st.days} days old`, `It was made on ${day}. You asked to be reminded after ${st.every} day${st.every === 1 ? "" : "s"}. Make a new one below.`],
-    never: ["bad", "alert", "No encrypted backup yet", "If this PC fails, the records and documents would be lost. Make an encrypted backup below."],
+    today: ["ok", "verified", "You are backed up", `Last backup today, ${how}.`],
+    recent: ["ok", "verified", "You are backed up", `Last backup ${day}, ${how}. That was ${ago}.`],
+    stale: ["warn", "alert", `Your last backup is ${st.days} days old`, `It was made on ${day}, ${how}. You asked to be reminded after ${st.every} day${st.every === 1 ? "" : "s"}. Make a new one below.`],
+    never: ["bad", "alert", "No backup yet", "If this PC fails, the records and documents would be lost. Make an encrypted backup below."],
   }[st.state] || ["grey", "clock", "", ""];
-  return `<section class="bkp-status ${tone}" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon(glyph)}</span><div><h2 id="bk-st-title">${esc(title)}</h2><div class="note">${esc(text)}</div></div>
+  // the last one on this PC only: the encrypted backup is still the one to make (it alone can be copied off this PC)
+  const pcOnly = last && !enc ? (st.last_encrypted ? `Last encrypted backup ${fmtDate(st.last_encrypted.at)}. An encrypted backup can be kept off this PC; make one below.`
+    : "No encrypted backup yet. Only an encrypted backup can be kept off this PC; make one below.") : "";
+  return `<section class="bkp-status ${tone}" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon(glyph)}</span><div><h2 id="bk-st-title">${esc(title)}</h2><div class="note">${esc(text)}</div>${pcOnly ? `<div class="note" id="bkEncNote">${esc(pcOnly)}</div>` : ""}</div>
     <a class="ghost small" href="${esc(addrOf({ view: "setup", sub: "settings" }) || "#")}" data-setup-settings="1">Change the reminder in Setup</a></section>`;
 }
 function bkRecentHtml(st) {

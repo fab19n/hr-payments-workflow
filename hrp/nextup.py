@@ -4,7 +4,7 @@ import calendar
 from collections import Counter
 from datetime import date, timedelta
 
-from . import appsettings, auditpack, budget, checklistbook, db, payrollcheck, rulebook, rules, statutory
+from . import appsettings, auditpack, auditread, budget, checklistbook, db, payrollcheck, rulebook, rules, statutory
 
 # Days (General settings): a row due within SOON is 'soon'; payments and checklist items show from AHEAD days before;
 # a backup is asked for after BACKUP days without one.
@@ -27,7 +27,7 @@ DEADLINES, SUBMIT, PEOPLE = checklistbook.DEADLINES, checklistbook.SUBMIT, check
 # When the statement is due (rule 6) and the month is to be closed (rules 7, 9, 11): as the company's statement and
 # audit pack items are due that month; these for a company without them.
 STATEMENT_DUE, CLOSE_DUE = (1, 5), (1, 10)
-BACKED_UP = "Backup created: "  # how a backup is logged (app.backup)
+BACKED_UP = "Backup created: "  # how a backup is logged in the activity log (app.backup); rule 13 reads the trail's event
 # The menu item each rule's rows belong to (what the row asks the person to do), for the menu's badges: PAGE is the page key
 # (hrp/pages.py) and AREA the menu area it is in. Rule 1, 2 and 10 are the monthly checklist's items (joiner and leaver filings
 # are on it, as design/canvas/Sidebar.dc.html counts them), 3, 4, 5 and 8 payments (the register), 15 the payroll check (HR),
@@ -582,7 +582,9 @@ def _statutory(con, e, today, covered=None):
     start after it). The one-row rule (19 November): a kind and month with a statutory payment entered and not paid yet
     (covered, _unpaid_statutory) has no row here, as that payment's own row stands for it; the row shows when there is
     no payment to point at (paid short, or never entered). Net salaries payable is pay: its row says only whether the
-    month's net pay was paid by its due day or in full, with no amount (the "Never on the Overview" list)."""
+    month's net pay was paid by its due day or in full, with no amount (the "Never on the Overview" list). So is zakat
+    (owner, 4 December): about 2.5% of pay, one payer's amount would tell their pay, so its row has no amount or
+    currency and its words none either (Statutory payables still shows the amounts)."""
     if not statutory.ready(con):
         return []
     rows = []
@@ -595,6 +597,12 @@ def _statutory(con, e, today, covered=None):
         if p["kind"] == "net":
             words = (f"Net pay for {db.month_label(p['month'])} wasn't paid by {statutory.day_words(p['due'])}."
                      if p["status"] == "late" else f"Net pay for {db.month_label(p['month'])} isn't paid in full.")
+            rows.append(_row(14, e, p["month"], f"{e['code']}: {words} Check it on Statutory payables.", p["due"], P1, go,
+                             f"{p['kind']}:{p['payable_code']}"))
+            continue
+        if p["kind"] == "zakat":  # about 2.5% of pay: one payer's amount would tell their pay, so no amount here either
+            words = (f"{p['label']} for {db.month_label(p['month'])} wasn't paid by {statutory.day_words(p['due'])}."
+                     if p["status"] == "late" else f"{p['label']} for {db.month_label(p['month'])} isn't paid in full.")
             rows.append(_row(14, e, p["month"], f"{e['code']}: {words} Check it on Statutory payables.", p["due"], P1, go,
                              f"{p['kind']}:{p['payable_code']}"))
             continue
@@ -620,10 +628,12 @@ def _payroll(con, e, months):
 
 
 def _backup(con, today):
-    """Rule 13: no backup made in the last AHEAD days, or statements or SQL listings imported since the last one (as
-    the activity log has them, up to the day given)."""
+    """Rule 13: no backup made in the last AHEAD days, or statements or SQL listings imported since the last one (up to the
+    day given). Any backup counts, encrypted or on this PC only (owner, 4 December), read from the audit trail's backup
+    events (auditread.last_backup), the one source the Backup page's status and the Audit pack's Next step read too."""
     end = f"{today.isoformat()}T23:59:59"
-    last = con.execute("SELECT MAX(at) FROM activity WHERE what LIKE ? AND at <= ?", (BACKED_UP + "%", end)).fetchone()[0]
+    newest = auditread.last_backup(con, upto=end)
+    last = newest["at"][:19] if newest else None
     if not last:
         return [_row(13, None, None, "Last backup: never", None, P3, {"view": "settings"}, "backup")]
     days = (today - date.fromisoformat(last[:10])).days

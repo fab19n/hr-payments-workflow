@@ -83,7 +83,7 @@ FIELD_LABELS = {
     "reconciled_at": "Reconciled", "reconciled_how": "Reconciled how", "reconciled_note": "Reconciliation note",
     "book_rule_at": "Book figures by bank lines confirmed", "doc_no": "Doc no.", "doc_date": "Doc date", "payee": "Payee", "label": "Label", "number": "Account number",
     "currency": "Currency", "monthly_deduction": "Monthly deduction", "start_month": "From", "end_month": "Until",
-    "first_month": "First month tracked", "fy_start": "Financial year starts in","uses_sql": "Kept in SQL Account", "code": "Code", "what": "Line",
+    "first_month": "First month tracked", "fy_start": "Financial year starts in", "statutory_off": "Statutory kinds that don't apply","uses_sql": "Kept in SQL Account", "code": "Code", "what": "Line",
     "balance_as_at": "Balance as at", "as_at": "Balance as at", "details": "Details", "month": "Month",
     "short_name": "Short name", "reg_no": "Registration no.", "tin": "Tax ID (TIN)", "sst_no": "SST no.",
     "employer_kwsp": "KWSP employer no.", "employer_perkeso": "PERKESO employer no.", "employer_lhdn": "LHDN employer no.", "payable_code": "Payable account",
@@ -435,16 +435,41 @@ def _backup_out(r):
             "size": d.get("size"), "copied_to": d.get("copied_to"), "copy_failed": d.get("copy_failed")}
 
 
+_BACKUPS = """SELECT r.id, r.at, r.row_key, r.after, t.id AS entry FROM audit_row r LEFT JOIN audit_tx t ON t.token = r.token
+               WHERE r.tbl = 'backup' AND r.op = 'event' {} ORDER BY r.id DESC LIMIT ?"""
+
+
+def last_backup(con, upto=None, after_row=None, after_second=None, encrypted=False):
+    """The newest backup made, encrypted or on this PC only, as the audit trail recorded it (app.backup's event, written
+    for both kinds): {at, entry, file, encrypted, size, copied_to, copy_failed}, or None. The one source of "the last
+    backup" for the Backup page's status, the Audit pack's Next step and Next up's rule 13 (owner, 4 December: any
+    backup counts), so the three never disagree. upto: made at or before that time ('2026-12-04T23:59:59'); after_row:
+    made after that trail row (by its id); after_second: made from the second after that time (compared to the second);
+    encrypted: the newest encrypted one only. A backup made before the trail recorded backups (update 17) isn't known
+    here."""
+    where, args = ["json_extract(r.after, '$.encrypted') = 1"] if encrypted else [], []
+    if upto:
+        where.append("r.at <= ?")
+        args.append(upto)
+    if after_row:
+        where.append("r.id > ?")
+        args.append(after_row)
+    if after_second:
+        where.append("substr(r.at, 1, 19) > substr(?, 1, 19)")
+        args.append(after_second)
+    rows = _fetch(con, _BACKUPS.format("".join(f"AND {w} " for w in where)), (*args, 1))
+    return _backup_out(rows[0]) if rows else None
+
+
 def backups(con, limit=BACKUPS_SHOWN):
     """The backups made, as the audit trail recorded each (app.backup's event): {recent: the newest first, at most limit,
-    each {at, entry, file, encrypted, size, copied_to, copy_failed}; last_encrypted: the newest encrypted one, however far
-    back, or None; count: every backup the trail holds}. A backup made before the trail recorded backups isn't known here."""
-    sql = """SELECT r.id, r.at, r.row_key, r.after, t.id AS entry FROM audit_row r LEFT JOIN audit_tx t ON t.token = r.token
-             WHERE r.tbl = 'backup' AND r.op = 'event' {} ORDER BY r.id DESC LIMIT ?"""
-    recent = _fetch(con, sql.format(""), (limit,))
-    enc = _fetch(con, sql.format("AND json_extract(r.after, '$.encrypted') = 1"), (1,))
+    each {at, entry, file, encrypted, size, copied_to, copy_failed}; last: the newest of either kind (last_backup);
+    last_encrypted: the newest encrypted one, however far back, or None; count: every backup the trail holds}. A backup
+    made before the trail recorded backups isn't known here."""
+    recent = _fetch(con, _BACKUPS.format(""), (limit,))
     n = con.execute("SELECT COUNT(*) FROM audit_row WHERE tbl = 'backup' AND op = 'event'").fetchone()[0]
-    return {"recent": [_backup_out(r) for r in recent], "last_encrypted": _backup_out(enc[0]) if enc else None, "count": n}
+    return {"recent": [_backup_out(r) for r in recent], "last": last_backup(con),
+            "last_encrypted": last_backup(con, encrypted=True), "count": n}
 
 
 def export_rows(con, f, show=False, cap=5000):

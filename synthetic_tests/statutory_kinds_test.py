@@ -7,7 +7,7 @@ trail whole. The chart then suggests the net salaries payable (by its name: SALA
 zakat payable, added one at a time with Use this account. A payroll journal (salary expense against the net pay, EPF
 and zakat payables, no bank line) runs January to April; the net pay of January is paid in full on time, February's
 late, March's short and April's never: the paid-in-full check says so month by month. Next up's rule 14 names the
-net pay months with no amount (a salary is one person's pay), opens Statutory payables on the month, and says nothing
+net pay months with no amount (a salary is one person's pay), and zakat's with none either (4 December), opens Statutory payables on the month, and says nothing
 of a month whose salary payment is entered and not paid yet. Months the journal kept doesn't reach are Not covered,
 never judged; a company kept here has every month judged.
 
@@ -283,8 +283,9 @@ check("net pay late: its words, and no amount (a salary is one person's pay)",
       a4["text"] == "QPS: Net pay for April 2026 wasn't paid by 7 May 2026. Check it on Statutory payables." and a4["amount"] is None and a4["currency"] is None, a4)
 check("net pay short: not paid in full, with no amount either",
       m3["text"] == "QPS: Net pay for March 2026 isn't paid in full. Check it on Statutory payables." and m3["amount"] is None, m3)
-check("a statutory row names Statutory payables and keeps what is owed",
-      z4["text"].endswith(" Check it on Statutory payables.") and "Statutory tab" not in z4["text"] and z4["amount"] == ZAKAT, z4)
+check("a zakat row names Statutory payables, with no amount or currency (zakat is about 2.5% of pay: one payer's would tell it)",
+      z4["text"] == "QPS: Zakat for April 2026 wasn't paid by 15 May 2026. Check it on Statutory payables."
+      and z4["amount"] is None and z4["currency"] is None, z4)
 check("each opens Statutory payables on its own month to today", all(x["go"] == {"view": "statutory", "from": f"{x['month']}-01", "to": TODAY.isoformat(),
                                                                          "entity_id": QPS, "month": x["month"]} for x in rows), [x["go"] for x in rows])
 acct = q("SELECT id FROM accounts WHERE entity_id = ?", (QPS,))[0]["id"]

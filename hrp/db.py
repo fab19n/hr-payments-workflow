@@ -402,6 +402,10 @@ MIGRATIONS = [
     #     SQLite can't change the table's CHECK on kind, so the table is made again and every row put back with the same
     #     id (statutory.widen_kinds). Nothing in the records changes.
     lambda con: _statutory_kinds(con),
+    # 46. Each company says which statutory kinds don't apply to it (Setup › Statutory accounts): HRDF when it isn't
+    #     registered with HRD Corp, zakat when it deducts none through payroll (statutory.not_applying). One column on the
+    #     company, empty: every kind applies, as until now. Nothing else in the records changes.
+    lambda con: add_column(con, "entities", "statutory_off", "TEXT"),
 ]
 
 

@@ -3,8 +3,8 @@ page (no browser), and every request is answered by the real server, so what the
 
 Checks: the Audit pack page (Before you print grouped, the build card with the payslips switch not used, a build and its result kept
 until the next one, a build that fails saying where to fix it and Try again, Check this pack and Open in the audit trail, Not yet,
-the books pages panel, Mark as filed asking with what is still open, then the Next step until an encrypted backup is made); the
-Backup page (am I backed up, the password checks and strength meter, an encrypted backup and one on this PC only behind its
+the books pages panel, Mark as filed asking with what is still open, then the Next step until a backup is made); the
+Backup page (am I backed up, any backup counting since 4 December with whether the last was encrypted, the password checks and strength meter, an encrypted backup and one on this PC only behind its
 question, the recent backups and the activity log with who, the documents check naming what is missing or changed); the Audit trail
 (never checked in full, the Record filter with Payroll checks and Months, the chips and Clear all, the export following the filters,
 the check's result kept until the next check, the trail opened on one entry). Every backup and pack is made in this test's temp folder.
@@ -368,7 +368,7 @@ const hook = what => server("POST", "/__test/" + what, {});
     r.pcAsk = { hidden: $("#bkPcAsk").hidden, expanded: $("#bkPcOpen").getAttribute("aria-expanded"), text: words("#bkPcAsk") };
     calm(); await click($("#doBackup")); await idle(200);
     r.pc = { writes: writes(), body: NET.sent.find(x => x[1] === "/api/backup")?.[2], out: words("#setOut"), recent: main().querySelectorAll("#bkRecent li").length, ask: $("#bkPcAsk").hidden,
-      log: words("#bkLog") };
+      log: words("#bkLog"), status: words("#bkStatus"), tone: $("#bkStatus section")?.className };
     return r;
   });
 
@@ -389,7 +389,11 @@ const hook = what => server("POST", "/__test/" + what, {});
   /* ======== after the encrypted backup: no Next step ======== */
   await tryit("after", async () => {
     await open("audit");
-    return { next: !!main().querySelector(".ap-next"), banner: words(".ap-filed") };
+    // the filed banner as the server's answer has it: only backups on this PC only since the filing, or none
+    const f = { closed_at: "2026-10-31T10:00:00", month: "2026-10" };
+    return { next: !!main().querySelector(".ap-next"), banner: words(".ap-filed"),
+      pcOnly: run(`apFiled(${JSON.stringify({ ...f, backup_after_filed: true, backup_after_filed_encrypted: false })})`),
+      none: run(`apFiled(${JSON.stringify({ ...f, backup_after_filed: false, backup_after_filed_encrypted: false })})`) };
   });
 
   /* ======== the Audit trail ======== */
@@ -581,8 +585,8 @@ holds("the Next step offers an encrypted backup, and Go to Backup opens Backup w
 
 # ---------- the Backup page ----------
 k = o["backup"]
-holds("Backup says no encrypted backup yet, in its bad tone, with where the records are and how to restore",
-      lambda: k["h1"] == "Backup" and has(k["status"], "No encrypted backup yet", "Change the reminder in Setup") and "bad" in k["tone"]
+holds("Backup says no backup yet, in its bad tone, asking for an encrypted one, with where the records are and how to restore",
+      lambda: k["h1"] == "Backup" and has(k["status"], "No backup yet", "Make an encrypted backup below", "Change the reminder in Setup") and "bad" in k["tone"]
       and has(k["dir"], str(tmp)) and has(k["restore"], "7-Zip", "records.db") and has(k["recent"], "No backups yet") and k["ask"] is True, k)
 holds("the activity log has a Who column", lambda: k["log"] >= 1 and k["who"] is True, k["log"])
 holds("a short password: Too short, and why the button can't make it",
@@ -595,11 +599,14 @@ holds("a match: both checks ticked, the meter and the words say Good (18 charact
 holds("Show passwords shows them, and says it is pressed", lambda: k["shown"]["type"] == "text" and k["shown"]["pressed"] == "true", k["shown"])
 holds("an encrypted backup: one sent with the password, its result in the card, the boxes emptied, the status and recent backups read again",
       lambda: k["enc"]["writes"] == ["POST /api/backup"] and k["enc"]["body"] == {"password": "quiet harbour lamp"} and has(k["enc"]["out"], "Backup made and checked", ".zip")
-      and k["enc"]["pw"] == "" and k["enc"]["pw2"] == "" and has(k["enc"]["status"], "You are backed up") and k["enc"]["recent"] == 1 and has(k["enc"]["recentText"], "encrypted")
-      and k["enc"]["toasts"] == [], k["enc"])
+      and k["enc"]["pw"] == "" and k["enc"]["pw2"] == "" and has(k["enc"]["status"], "You are backed up", "Last backup today, encrypted, every file checked.")
+      and k["enc"]["recent"] == 1 and has(k["enc"]["recentText"], "encrypted") and k["enc"]["toasts"] == [], k["enc"])
 holds("on this PC only is behind its question", lambda: k["pcAsk"]["hidden"] is False and k["pcAsk"]["expanded"] == "true" and has(k["pcAsk"]["text"], "Save without a password?"), k["pcAsk"])
 holds("a backup on this PC only says it is not encrypted, and is listed as this PC only",
       lambda: k["pc"]["writes"] == ["POST /api/backup"] and k["pc"]["body"] == {} and has(k["pc"]["out"], "Saved on this PC only") and k["pc"]["recent"] == 2 and k["pc"]["ask"] is True, k["pc"])
+holds("it counts as the last backup, and the status says it isn't encrypted and when the last encrypted one was (any backup counts, 4 December)",
+      lambda: has(k["pc"]["status"], "You are backed up", "Last backup today, on this PC only (not encrypted).", "Last encrypted backup", "make one below")
+      and "No encrypted backup yet" not in k["pc"]["status"] and "ok" in k["pc"]["tone"], k["pc"])
 
 d = o["docs"]
 holds("the documents check says every document matches", lambda: has(d["ok"], "All 2 documents match their upload fingerprints") and d["toasts"] == [], d)
@@ -609,7 +616,11 @@ holds("with one changed and one gone, it names each and says which",
       and d["bad"]["alert"] == "alert" and d["bad"]["button"] == "Check documents haven't changed" and d["bad"]["disabled"] is False, d["bad"])
 holds("with the page left before the answer, it is said in a message", lambda: d["left"]["view"] == "trail" and any(t.startswith("Document check: 2 of 2") for t in d["left"]["toasts"]), d["left"])
 
-holds("once an encrypted backup is made after filing, the Next step is gone", lambda: o["after"]["next"] is False and has(o["after"]["banner"], "Filed"), o["after"])
+holds("once an encrypted backup is made after filing, the Next step is gone", lambda: o["after"]["next"] is False and has(o["after"]["banner"], "Filed")
+      and "on this PC only" not in o["after"]["banner"], o["after"])
+holds("a backup on this PC only since the filing counts too: no Next step, and the banner says it isn't encrypted",
+      lambda: "ap-next" not in o["after"]["pcOnly"] and "Backed up since, on this PC only (not encrypted)." in o["after"]["pcOnly"]
+      and "ap-next" in o["after"]["none"] and "Make an encrypted backup" in o["after"]["none"] and "on this PC only" not in o["after"]["none"], o["after"])
 
 # ---------- the Audit trail ----------
 t = o["trail"]

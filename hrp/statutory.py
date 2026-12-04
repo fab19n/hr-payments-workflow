@@ -200,8 +200,10 @@ def _accounts(con, eid):
 def suggest(con, eid):
     """The accounts the chart's names suggest, not yet in Setup: [{kind, label, payable_code, payable_name,
     employer_code, employer_name, due_day}]. A payable is a liability (or an account of no type) whose name has PAYABLE
-    or ACCRU in it; the employer's share is an expense (or no type) of the same kind with EMPLOYER in its name."""
+    or ACCRU in it; the employer's share is an expense (or no type) of the same kind with EMPLOYER in its name. A kind
+    the company marked as not applying to it (not_applying) is left out."""
     accts = _accounts(con, eid)
+    off = not_applying(con, eid)  # a kind that doesn't apply to the company is never suggested
     have = set()
     if ready(con):
         have = {(r["kind"], r["payable_code"]) for r in con.execute("SELECT kind, payable_code FROM statutory_accounts WHERE entity_id = ?", (eid,))}
@@ -219,7 +221,7 @@ def suggest(con, eid):
             employers.setdefault(kind, (code, a["name"]))
     out = []
     for kind, code, name in payables:
-        if (kind, code) in have:
+        if (kind, code) in have or kind in off:
             continue
         emp = employers.get(kind) if kind not in ("net", "pcb", "zakat") else None
         out.append({"kind": kind, "label": KIND_WORDS[kind], "payable_code": code, "payable_name": name,
@@ -628,12 +630,88 @@ def _judge(con, B, today):
     return judged, {"from": start, "to": end}
 
 
-def off_kinds(rows):
-    """The kinds with no account in use, each shown on the page as a card saying so: [{kind, label, off, text}]."""
+def off_kinds(rows, off=frozenset(), code=""):
+    """The kinds with no account in use, each shown on the page as a card saying so: [{kind, label, off, applies, text}].
+    A kind the company marked as not applying to it (off, not_applying) says so (HRDF Not registered, zakat Not used),
+    with applies False: the page offers no Go to Setup for it."""
     have = {r["kind"] for r in rows}
-    return [{"kind": k, "label": KIND_WORDS[k], "off": "Not set up",
-             "text": "No payable account is chosen for it in Setup › Statutory accounts, so it isn't checked."}
-            for k in KINDS if k != "other" and k not in have]
+    out = []
+    for k in KINDS:
+        if k == "other" or k in have:
+            continue
+        if k in off:
+            out.append({"kind": k, "label": KIND_WORDS[k], "off": OPTIONAL[k], "applies": False,
+                        "text": f"{code or 'The company'} is marked as {OPTIONAL_SAID[k]} in Setup › Statutory accounts, so "
+                                f"{OPTIONAL_OWED[k]} and nothing is checked."})
+        else:
+            out.append({"kind": k, "label": KIND_WORDS[k], "off": "Not set up", "applies": True,
+                        "text": "No payable account is chosen for it in Setup › Statutory accounts, so it isn't checked."})
+    return out
+
+
+# ---------- the kinds that don't apply to a company (update 46) ----------
+
+# A company that isn't registered with HRD Corp owes no HRDF levy, and one that deducts no zakat through payroll has no
+# zakat to pay over: it marks those kinds as not applying to it (Setup › Statutory accounts), kept as one setting,
+# entities.statutory_off (the kinds, by key, separated by commas; empty: every kind applies, as before update 46). Such a
+# kind is never suggested, never a problem and never in Next up; its card says the words here. A kind with an account in
+# use can't be marked (set_not_applying refuses), and no account in use can be added for a kind marked (masters).
+OPTIONAL = {"hrdf": "Not registered", "zakat": "Not used"}
+OPTIONAL_SAID = {"hrdf": "not registered with HRD Corp (HRDF)", "zakat": "deducting no zakat through payroll"}
+OPTIONAL_OWED = {"hrdf": "no levy is owed", "zakat": "no zakat is paid over"}
+OPTIONAL_ASK = {"hrdf": "Registered with HRD Corp (HRDF)", "zakat": "Zakat is deducted through payroll"}
+
+
+class InUse(ValueError):
+    """A kind can't be marked as not applying: it has an account in use."""
+
+
+def not_applying(con, eid):
+    """The kinds the company marked as not applying to it, as a set ({'hrdf'}, say). Empty before update 46."""
+    if "statutory_off" not in {r[1] for r in con.execute("PRAGMA table_info(entities)")}:
+        return set()
+    r = con.execute("SELECT statutory_off FROM entities WHERE id = ?", (eid,)).fetchone()
+    return {k.strip() for k in (r[0] or "").split(",") if k.strip() in OPTIONAL} if r else set()
+
+
+def applies(con, eid):
+    """What Setup › Statutory accounts shows for the setting: one row per kind that may not apply, in KINDS' order:
+    [{kind, label, ask, applies, off, in_use: [{payable_code, label}]}] (in_use: the kind's accounts in use, which keep
+    it from being marked)."""
+    off = not_applying(con, eid)
+    rows = mapping(con, eid)
+    return [{"kind": k, "label": KIND_WORDS[k], "ask": OPTIONAL_ASK[k], "applies": k not in off, "off": OPTIONAL[k],
+             "in_use": [{"payable_code": r["payable_code"], "label": r["label"]} for r in rows if r["kind"] == k]}
+            for k in KINDS if k in OPTIONAL]
+
+
+def set_not_applying(con, eid, kinds):
+    """Marks the kinds (a list of keys of OPTIONAL) as the ones not applying to the company, the others as applying.
+    Refused (ValueError, with the sentence to show) for a kind not in OPTIONAL, and (InUse) for a kind newly marked that
+    has an account in use: stop it in Setup › Statutory accounts first (it is never hidden while it is checked). Its stopped
+    accounts stay as they are. Returns whether anything changed; the change goes into the audit trail with the company's
+    row (entities), as any change to a company does."""
+    if not isinstance(kinds, list) or not all(isinstance(k, str) and k in OPTIONAL for k in kinds):
+        raise ValueError("Say which kinds don't apply: " + " or ".join(OPTIONAL) + ".")
+    ent = con.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+    if not ent:
+        raise LookupError("There is no such company.")
+    was, now = not_applying(con, eid), set(kinds)
+    for k in sorted(now - was, key=KINDS.index):
+        used = [r for r in mapping(con, eid) if r["kind"] == k]
+        if used:
+            names = ", ".join(r["payable_code"] for r in used)
+            raise InUse(f"{KIND_WORDS[k]} has {'an account' if len(used) == 1 else 'accounts'} in use for {ent['code']} "
+                             f"({names}), so it can't be marked {OPTIONAL[k]}. Stop {'it' if len(used) == 1 else 'them'} in the list "
+                             f"of statutory accounts first. Nothing was changed.")
+    if now == was:
+        return False
+    value = ",".join(k for k in KINDS if k in now) or None
+    con.execute("UPDATE entities SET statutory_off = ? WHERE id = ?", (value, eid))
+    words = "; ".join(f"{KIND_WORDS[k]} {'marked ' + OPTIONAL[k] if k in now else 'applies again'}"
+                      for k in KINDS if k in (now ^ was))
+    db.log(con, f"Statutory kinds of {ent['code']}: {words}")
+    return True
 
 
 # ---------- the report ----------
@@ -655,7 +733,7 @@ def report(con, eid, m_from=None, m_to=None, today=None):
         m_from, m_to = m_to, m_from
     rows = mapping(con, eid)
     base = {"entity_id": eid, "from": m_from, "to": m_to, "suggestion": suggest(con, eid), "first_month": ent["first_month"] if ent else None,
-            "off": off_kinds(rows), "kind_words": KIND_WORDS}
+            "off": off_kinds(rows, not_applying(con, eid), ent["code"] if ent else ""), "kind_words": KIND_WORDS}
     if not rows:
         stopped = ready(con) and bool(con.execute("SELECT 1 FROM statutory_accounts WHERE entity_id = ?", (eid,)).fetchone())
         return {**base, "configured": False, "stopped": stopped, "accounts": [], "problems": [], "empty": True,
