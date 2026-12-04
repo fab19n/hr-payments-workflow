@@ -291,14 +291,27 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
   }
   await showOn("#/AAA/accounting/books?tab=suppliers");
   ok("an old Books address naming its Suppliers tab lights Customers and suppliers, the page it opens", nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/parties" && E.got().view === "parties");
+  // Books from the menu, or at an address naming no tab, opens the trial balance, never the tab left last time (4 December); an address
+  // or link naming a tab opens that tab.
+  await showOn("#/AAA/accounting/books?tab=pl");
+  ok("an address naming a tab opens it (the Overview's Profit or loss card: tab=pl)", E.got().view === "books" && run("state.books.tab") === "pl", run("state.books.tab"));
   await showOn("#/AAA/accounting/parties");
   { const bk = nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "accounting/books");
+    ok("the Books item's address names no tab", !bk.getAttribute("href").includes("tab="), bk.getAttribute("href"));
     E.dispatch(bk, { type: "click", button: 0 }); await settle();
-    ok("the Books item opens Books on its own last tab (Customers and suppliers leaves it alone), and lights Books", E.got().view === "books" && run("state.books.tab") === "pl" && loc.hash.includes("accounting/books?tab=pl") && nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/books", loc.hash + run("state.books.tab")); }
+    ok("the Books item opens Books on the trial balance, not the tab left last time (Profit and loss), writes it in the address, and lights Books", E.got().view === "books" && run("state.books.tab") === "tb" && loc.hash.includes("accounting/books?tab=tb") && nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/books", loc.hash + " " + run("state.books.tab")); }
+  await showOn("#/AAA/accounting/books?tab=bs");
   await showOn("#/AAA/accounting/statutory");
   { const bk = nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "accounting/books");
     E.dispatch(bk, { type: "click", button: 0 }); await settle();
-    ok("...and the same from Statutory payables", E.got().view === "books" && run("state.books.tab") === "pl", run("state.books.tab")); }
+    ok("...and the same from Statutory payables", E.got().view === "books" && run("state.books.tab") === "tb", run("state.books.tab")); }
+  await showOn("#/AAA/accounting/books?tab=gl");
+  { const bk = nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "accounting/books");
+    E.dispatch(bk, { type: "click", button: 0 }); await settle();
+    ok("...and from Books itself, on another tab", E.got().view === "books" && run("state.books.tab") === "tb" && loc.hash.includes("tab=tb"), loc.hash + " " + run("state.books.tab")); }
+  await showOn("#/AAA/accounting/books?tab=pl");
+  await showOn("#/AAA/accounting/books");
+  ok("an address naming no tab opens the trial balance", E.got().view === "books" && run("state.books.tab") === "tb", run("state.books.tab"));
   // ---- the focus stays on the item when the menu is drawn again ----
   await showOn("#/AAA/2026-10/payments/budget");
   { const link = () => nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "payments/recurring");

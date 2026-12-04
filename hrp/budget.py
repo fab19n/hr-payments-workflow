@@ -564,15 +564,41 @@ def is_pay_row(con, R, eid, r):
     return bool(p and is_pay_payment(con, R, p))
 
 
+def _names_zakat(con, description, payee_id):
+    """Whether a description, or the name of the payee, speaks of zakat (statutory.kinds_of_name)."""
+    from . import statutory
+    if "zakat" in statutory.kinds_of_name(description):
+        return True
+    y = payee_id and con.execute("SELECT name FROM payees WHERE id = ?", (payee_id,)).fetchone()
+    return bool(y and "zakat" in statutory.kinds_of_name(y["name"]))
+
+
+def is_zakat_payment(con, p):
+    """True when a payment (a payments row) is zakat paid over, by the words of its description or its payee's name
+    (statutory.kinds_of_name). Zakat is about 2.5% of pay, so one payer's amount would tell their pay (owner, 4 December):
+    the Overview and Next up keep its name but never its amount, and leave it out of every total they show, as they do
+    pay (is_pay_payment). PCB, EPF and SOCSO are not treated so (a separate owner question)."""
+    return _names_zakat(con, p["description"], p["payee_id"])
+
+
+def is_zakat_row(con, r):
+    """is_zakat_payment for a budget row (_row): by its own description or payee (a line's), else by its payment's."""
+    if _names_zakat(con, r["description"], r["payee_id"]):
+        return True
+    p = r["payment_id"] and con.execute("SELECT * FROM payments WHERE id = ?", (r["payment_id"],)).fetchone()
+    return bool(p and is_zakat_payment(con, p))
+
+
 def to_pay_without_pay(con, eid, rows):
     """What is still to pay in ringgit as at the date the rows were worked out for (_row's net), with every row that is a
-    person's pay (is_pay_row) left out: everything else still to pay, bills, statutory payments, claims and consultant fees
-    among it (only a payment type whose documents ask for a payslip is pay). The one figure of what is still to pay the
-    Overview gives, as the total with pay, or the funds to request worked out from it, less the other amounts the Overview
-    shows (Due and overdue, Next up) would be one person's pay (the Budget page, which a person opens on purpose, and its
-    prints keep the full figures)."""
+    person's pay (is_pay_row) or zakat (is_zakat_row: about 2.5% of pay) left out: everything else still to pay, bills,
+    statutory payments other than zakat, claims and consultant fees among it (only a payment type whose documents ask for
+    a payslip is pay). The one figure of what is still to pay the Overview gives, as the total with pay or zakat, or the
+    funds to request worked out from it, less the other amounts the Overview shows (Due and overdue, Next up) would be one
+    person's pay (the Budget page, which a person opens on purpose, and its prints keep the full figures)."""
     R = rulebook.get(con)
-    return round(sum(r["net"] or 0 for r in rows if r["currency"] == "MYR" and not is_pay_row(con, R, eid, r)), 2)
+    return round(sum(r["net"] or 0 for r in rows if r["currency"] == "MYR" and not is_pay_row(con, R, eid, r)
+                     and not is_zakat_row(con, r)), 2)
 
 
 def in_order(R, section, rows):

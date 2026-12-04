@@ -342,7 +342,7 @@ def _plan(con, row_id):
         masters._gl_check(con, img["entity_id"], {k: img[k] for k in ("code", "parent_code", "sql_type", "type") if img.get(k) is not None})
     elif tbl == "statutory_accounts":
         _company(con, img["entity_id"], "statutory account", r["id"])
-        masters._statutory_check(con, img["entity_id"], {k: img[k] for k in ("kind", "payable_code") if img.get(k) is not None})
+        masters._statutory_check(con, img["entity_id"], {k: img[k] for k in ("kind", "payable_code", "active") if img.get(k) is not None})
     elif tbl == "checklist_items":
         ent = _company(con, img["entity_id"], "checklist item", r["id"])
         if _one(con, "SELECT 1 FROM checklist_items WHERE entity_id = ? AND code = ?", (img["entity_id"], img["code"])):

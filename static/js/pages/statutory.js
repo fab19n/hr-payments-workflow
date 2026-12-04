@@ -4,7 +4,8 @@
 // authority (Net salaries payable, EPF, SOCSO, EIS, Lindung 24 Jam (SKBBK), PCB, zakat, HRDF), the payroll months of the
 // period with what was taken off the salaries (or, for Net salaries payable, the net pay the payroll journal owes), the
 // employer's share and what was paid for it, and whether it was paid in full by the due day. A kind with no account in
-// Setup › Statutory accounts is a card saying "Not set up". Months before the company's first month tracked are grey
+// Setup › Statutory accounts is a card saying "Not set up"; HRDF or zakat marked there as not applying to the company says
+// "Not registered" or "Not used", with no Go to Setup (nothing is missing). Months before the company's first month tracked are grey
 // (three or more fold into one line); months the journal kept doesn't cover are "Not covered", never judged. Read-only,
 // except Use this account and Use these accounts, which add the accounts the chart suggests as Setup would.
 const ST_PILL = { cleared: "ok", due: "warn", late: "bad", short: "bad", over: "bad", nothing: "grey", not_covered: "grey" };
@@ -20,7 +21,8 @@ const ST_LEGEND = [
   ["Nothing", "nothing was taken off the salaries and nothing was paid."],
   ["Before tracking", "before the first month tracked: shown, never asked for."],
   ["Not covered", "the journal kept doesn't reach that month, so it isn't judged."],
-  ["Not set up", "no account is chosen for that kind in Setup › Statutory accounts, so it is not checked."]];
+  ["Not set up", "no account is chosen for that kind in Setup › Statutory accounts, so it is not checked."],
+  ["Not registered, Not used", "HRDF or zakat is marked in Setup › Statutory accounts as not applying to the company, so there is nothing to check."]];
 const stOrd = n => { const v = +n, t = v % 100; return `${v}${t >= 11 && t <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[v % 10] || "th"}`; };
 const stLast = m => { const [y, mo] = m.split("-").map(Number); return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, "0")}`; };
 
@@ -106,8 +108,9 @@ function statutoryHtml(d) {
     ${legend}${cards.join("")}`;
 }
 
-// A kind with no account: Not set up, with Go to Setup.
-const stOff = o => `<div class="card-in st-off" aria-labelledby="bsx-c-${esc(o.kind)}">${icon("statutory")}<div><h3 id="bsx-c-${esc(o.kind)}">${esc(o.label)} <span class="pill grey">${esc(o.off)}</span></h3><span class="note">${esc(o.text)}</span></div>${stSetupBtn("Go to Setup", `Go to Setup › Statutory accounts for ${o.label}`)}</div>`;
+// A kind with no account: Not set up, with Go to Setup; one marked as not applying to the company (applies false): Not registered
+// or Not used, with no nudge.
+const stOff = o => `<div class="card-in st-off" aria-labelledby="bsx-c-${esc(o.kind)}">${icon("statutory")}<div><h3 id="bsx-c-${esc(o.kind)}">${esc(o.label)} <span class="pill grey">${esc(o.off)}</span></h3><span class="note">${esc(o.text)}</span></div>${o.applies === false ? "" : stSetupBtn("Go to Setup", `Go to Setup › Statutory accounts for ${o.label}`)}</div>`;
 
 // One account's card: its months, the documents behind them (each opens its lines under its row) and the tracker payment.
 function stCard(d, a) {

@@ -83,7 +83,7 @@ FIELD_LABELS = {
     "reconciled_at": "Reconciled", "reconciled_how": "Reconciled how", "reconciled_note": "Reconciliation note",
     "book_rule_at": "Book figures by bank lines confirmed", "doc_no": "Doc no.", "doc_date": "Doc date", "payee": "Payee", "label": "Label", "number": "Account number",
     "currency": "Currency", "monthly_deduction": "Monthly deduction", "start_month": "From", "end_month": "Until",
-    "first_month": "First month tracked", "fy_start": "Financial year starts in","uses_sql": "Kept in SQL Account", "code": "Code", "what": "Line",
+    "first_month": "First month tracked", "fy_start": "Financial year starts in", "statutory_off": "Statutory kinds that don't apply", "uses_sql": "Kept in SQL Account", "code": "Code", "what": "Line",
     "balance_as_at": "Balance as at", "as_at": "Balance as at", "details": "Details", "month": "Month",
     "short_name": "Short name", "reg_no": "Registration no.", "tin": "Tax ID (TIN)", "sst_no": "SST no.",
     "employer_kwsp": "KWSP employer no.", "employer_perkeso": "PERKESO employer no.", "employer_lhdn": "LHDN employer no.", "payable_code": "Payable account",
@@ -168,6 +168,9 @@ class _Names:
     def __call__(self, field, value):
         if field in self.WORDS and isinstance(value, str):
             return self.WORDS[field].get(value, value)
+        if field == "statutory_off" and isinstance(value, str):  # a company's kinds that don't apply (update 46): "Zakat, HRDF"
+            from .statutory import KIND_WORDS
+            return ", ".join(KIND_WORDS.get(k, k) for k in value.split(",") if k)
         if value is None or field not in self.LOOKUP:
             return value
         k = (field, value)
@@ -427,6 +430,7 @@ def check(con):
 
 
 BACKUPS_SHOWN = 5
+BACKED_UP = "Backup created: "  # how app.backup logs a backup in the activity log (nextup.BACKED_UP is this)
 
 
 def _backup_out(r):
@@ -435,16 +439,68 @@ def _backup_out(r):
             "size": d.get("size"), "copied_to": d.get("copied_to"), "copy_failed": d.get("copy_failed")}
 
 
+_BACKUPS = """SELECT r.id, r.at, r.row_key, r.after, t.id AS entry FROM audit_row r LEFT JOIN audit_tx t ON t.token = r.token
+               WHERE r.tbl = 'backup' AND r.op = 'event' {} ORDER BY r.id DESC LIMIT ?"""
+
+
+def last_backup(con, upto=None, after_row=None, after_second=None, encrypted=False):
+    """The newest backup made, encrypted or on this PC only, as the audit trail recorded it (app.backup's event, written
+    for both kinds): {at, entry, file, encrypted, size, copied_to, copy_failed}, or None. The one source of "the last
+    backup" for the Backup page's status, the Audit pack's Next step and Next up's rule 13 (owner, 4 December: any
+    backup counts), so the three never disagree. upto: made at or before that time ('2026-12-04T23:59:59'); after_row:
+    made after that trail row (by its id); after_second: made from the second after that time (compared to the second);
+    encrypted: the newest encrypted one only. Times are compared to the second, so a backup in a day's last second is
+    in that day.
+
+    When the trail holds no backup at all (records whose backups were all made before the trail recorded them, update
+    17 on 12 November), the activity log's "Backup created" line stands in (_logged_backup), so such records aren't told
+    "never": it has no trail entry and doesn't say whether it was encrypted (encrypted None), so it is never the newest
+    encrypted one, and never after a trail row (every trail row is later)."""
+    where, args = ["json_extract(r.after, '$.encrypted') = 1"] if encrypted else [], []
+    if upto:
+        where.append("substr(r.at, 1, 19) <= substr(?, 1, 19)")
+        args.append(upto)
+    if after_row:
+        where.append("r.id > ?")
+        args.append(after_row)
+    if after_second:
+        where.append("substr(r.at, 1, 19) > substr(?, 1, 19)")
+        args.append(after_second)
+    rows = _fetch(con, _BACKUPS.format("".join(f"AND {w} " for w in where)), (*args, 1))
+    if rows:
+        return _backup_out(rows[0])
+    if encrypted or after_row or con.execute("SELECT 1 FROM audit_row WHERE tbl = 'backup' AND op = 'event' LIMIT 1").fetchone():
+        return None
+    return _logged_backup(con, upto, after_second)
+
+
+def _logged_backup(con, upto=None, after_second=None):
+    """The newest "Backup created" line of the activity log (app.backup writes one with each trail event), as
+    last_backup gives a backup, with encrypted None (the line doesn't say) and no entry; None when there is none."""
+    sql, args = "SELECT at, what FROM activity WHERE what LIKE ?", [BACKED_UP + "%"]
+    if upto:
+        sql += " AND substr(at, 1, 19) <= substr(?, 1, 19)"
+        args.append(upto)
+    if after_second:
+        sql += " AND substr(at, 1, 19) > substr(?, 1, 19)"
+        args.append(after_second)
+    r = con.execute(sql + " ORDER BY at DESC, id DESC LIMIT 1", args).fetchone()
+    if not r:
+        return None
+    return {"at": r["at"], "entry": None, "file": r["what"][len(BACKED_UP):].split(" (")[0], "encrypted": None,
+            "size": None, "copied_to": None, "copy_failed": None, "from_log": True}
+
+
 def backups(con, limit=BACKUPS_SHOWN):
     """The backups made, as the audit trail recorded each (app.backup's event): {recent: the newest first, at most limit,
-    each {at, entry, file, encrypted, size, copied_to, copy_failed}; last_encrypted: the newest encrypted one, however far
-    back, or None; count: every backup the trail holds}. A backup made before the trail recorded backups isn't known here."""
-    sql = """SELECT r.id, r.at, r.row_key, r.after, t.id AS entry FROM audit_row r LEFT JOIN audit_tx t ON t.token = r.token
-             WHERE r.tbl = 'backup' AND r.op = 'event' {} ORDER BY r.id DESC LIMIT ?"""
-    recent = _fetch(con, sql.format(""), (limit,))
-    enc = _fetch(con, sql.format("AND json_extract(r.after, '$.encrypted') = 1"), (1,))
+    each {at, entry, file, encrypted, size, copied_to, copy_failed}; last: the newest of either kind (last_backup: with
+    no backup in the trail at all, the activity log's newest, encrypted None);
+    last_encrypted: the newest encrypted one, however far back, or None; count: every backup the trail holds}. A backup
+    made before the trail recorded backups isn't known here."""
+    recent = _fetch(con, _BACKUPS.format(""), (limit,))
     n = con.execute("SELECT COUNT(*) FROM audit_row WHERE tbl = 'backup' AND op = 'event'").fetchone()[0]
-    return {"recent": [_backup_out(r) for r in recent], "last_encrypted": _backup_out(enc[0]) if enc else None, "count": n}
+    return {"recent": [_backup_out(r) for r in recent], "last": last_backup(con),
+            "last_encrypted": last_backup(con, encrypted=True), "count": n}
 
 
 def export_rows(con, f, show=False, cap=5000):

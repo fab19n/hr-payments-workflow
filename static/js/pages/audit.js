@@ -4,7 +4,7 @@
    the board groups it; each line opens the screen that fixes it. The build card says whether a pack is built and up to date,
    builds it (the server builds it in one go, so the progress line names the documents being added and doesn't count them),
    and keeps what the last build said (it stays until the next build of that company and month). Printed and filed? marks the
-   month as filed; then a Next step offers an encrypted backup until one has been made since. The books pages panel says
+   month as filed; then a Next step offers an encrypted backup until a backup has been made since. The books pages panel says
    what the pack's three books pages would say if it were built now. Check this pack: pages/packcheck.js. */
 
 // Each kind of line Before you print lists: its group, glyph, tone and what its link does. Both bank kinds are one group.
@@ -50,12 +50,14 @@ function apHead(r) {
     ${r.set_up ? `<p class="note">One PDF with an index page, the bank reconciliation and three pages on the books (Books pages in the PDF, below), then every payment's documents in filing order (PV, approval, invoice, bank receipt, e-Invoice), then checklist documents and the bank statement. Print it once and file it.</p>` : ""}</div></div>`;
 }
 
-// A filed month: when, Reopen, and the Next step (an encrypted backup) until one has been made since it was filed.
+// A filed month: when, Reopen, and the Next step (an encrypted backup) until a backup has been made since it was filed. Any backup
+// counts (as on the Backup page and in Next up); when every backup since is on this PC only, the banner says so.
 function apFiled(r) {
   if (!r.closed_at) return "";
   const month = monthName(r.month).split(" ")[0];
+  const since = r.backup_after_filed && !r.backup_after_filed_encrypted ? " Backed up since, on this PC only (not encrypted)." : "";
   return `<div class="banner ok ap-filed">${icon("verified")}<div><h2 id="ap-filed-title" tabindex="-1">Filed ${esc(shortDate(r.closed_at))}</h2>
-      <span>This month is marked as filed, so nothing in it counts as to do on the Overview.</span></div>
+      <span>This month is marked as filed, so nothing in it counts as to do on the Overview.${since}</span></div>
       <button class="ghost small" type="button" data-reopen-month="1">Reopen</button></div>
     ${r.backup_after_filed ? "" : `<section class="card ap-next" aria-labelledby="ap-next-title"><span class="plate brand">${icon("lock")}</span>
       <div class="ap-next-words"><span class="ap-kicker">Next step</span><h2 id="ap-next-title">Make an encrypted backup</h2>

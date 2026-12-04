@@ -322,8 +322,10 @@ async function setupList(box, kind) {
         action: { label: "Go to Companies", attr: "data-setup-kind", value: "entities", glyph: "company" } })}`;
     return;
   }
-  const [{ rows }, tabs] = await Promise.all([api(`/api/setup/${kind}${spec.per_entity ? `?entity=${state.entity}` : ""}`), setupTabs(kind, spec.per_entity)]);
+  const [{ rows }, tabs, applies] = await Promise.all([api(`/api/setup/${kind}${spec.per_entity ? `?entity=${state.entity}` : ""}`), setupTabs(kind, spec.per_entity),
+    kind === "statutory_accounts" ? api(`/api/statutory/applies?entity=${state.entity}`).catch(err => { if (appStopped(err)) throw err; return { error: err.message }; }) : null]);
   if (!(box = setupBox(box))) return;
+  state.setup.applies = applies && !applies.error ? { entity: applies.entity_id, off: applies.kinds.filter(k => !k.applies).map(k => k.kind) } : null;
   (S.more ||= {})[id] ??= SETUP_PAGE;  // the rows shown stay shown across a redraw (a save, a stop)
   const stopped = r => r.status === "stopped", nStopped = rows.filter(stopped).length;
   const ranked = spec.ordered ? rankNew(box, kind, spec, rows) : null;  // the first rule that matches wins: pages/setup-words.js
@@ -364,6 +366,7 @@ async function setupList(box, kind) {
   };
   box.innerHTML = `${setupHead(kind, spec, { title: spec.per_entity ? `${sectionLabel(spec)} · ${e.code}` : undefined, actions: `${paste}${add}` })}
     ${setupTabsHtml(kind, tabs, rows.length)}
+    ${applies ? stAppliesHtml(applies, e.code) : ""}
     ${ranked?.tried ? tryHtml() : ""}
     <section class="card st-list" aria-labelledby="st-list-h"><h2 id="st-list-h">${spec.per_entity ? `${esc(sectionLabel(spec))} of ${esc(e.code)}` : `All ${esc(plural)}`}</h2>
       <div class="row st-tools">${listBar(id, plural)}<label class="row tight"><input type="checkbox" data-setup-stopped ${S.stopped ? "checked" : ""}> Show stopped (${nStopped})</label>
@@ -389,6 +392,35 @@ async function setupList(box, kind) {
   if (view === "tree") treeBar();
   if (spec.tree) (S.treeKeys ||= {})[treeId(kind, spec)] = treeKeys(rows);  // what Close all closes
   await deleted;
+}
+
+// Setup › Statutory accounts: which of HRDF and zakat apply to the company (/api/statutory/applies, update 46), above the list: a tick
+// each (ticked: it applies, as until now), an optional reason, Save. Unticked, Statutory payables shows the kind as Not registered or
+// Not used and never suggests an account for it or asks for it. A kind with an account in use can't be unticked: its account is
+// stopped first (the server refuses it too). A switch that couldn't be read says so and the list is drawn all the same.
+function stAppliesHtml(a, code) {
+  const head = `<h2 id="sa-h">What applies to ${esc(code)}</h2>`;
+  if (a.error) return `<section class="card st-applies" aria-labelledby="sa-h">${head}<div class="note">Which statutory kinds apply couldn't be read: ${esc(a.error)}</div></section>`;
+  const box = k => {
+    const n = k.in_use.length, lock = k.applies && n ? `It has ${n === 1 ? "an account" : "accounts"} in use (${k.in_use.map(x => x.payable_code).join(", ")}): stop ${n === 1 ? "it" : "them"} in the list below to untick this.` : "";
+    return `<label class="field check${lock ? " locked" : ""}" style="grid-column:1/-1"><span class="row tight"><input type="checkbox" id="sa-${esc(k.kind)}" data-sa-kind="${esc(k.kind)}"${k.applies ? " checked" : ""}${lock ? " disabled" : ""} aria-describedby="sa-${esc(k.kind)}-hint">${esc(k.ask)}</span><span class="note" id="sa-${esc(k.kind)}-hint">${esc(lock || `Unticked, ${k.label} reads ${k.off} on Statutory payables: no account is suggested or asked for.`)}</span></label>`;
+  };
+  return `<section class="card st-applies" aria-labelledby="sa-h">${head}
+    <form class="form setup-form" id="stAppliesForm">${a.kinds.map(box).join("")}
+      <label class="field" style="grid-column:1/-1"><span>Why are you making this change? (optional)</span><input id="sa-reason" maxlength="500" autocomplete="off"></label>
+      <div class="row" style="grid-column:1/-1"><button class="btn" type="submit">Save</button></div></form></section>`;
+}
+// Save: the kinds unticked, as the whole list (what isn't in it applies). Kept in the audit trail with the company's record.
+async function stAppliesSave() {
+  const A = state.setup.applies;
+  if (!A) return;
+  const off = [...document.querySelectorAll("[data-sa-kind]")].filter(b => !b.checked).map(b => b.dataset.saKind);
+  if (JSON.stringify([...off].sort()) === JSON.stringify([...A.off].sort())) return toast("Nothing has changed.");
+  const reason = $("#sa-reason")?.value.trim(), body = { entity_id: A.entity, not_applying: off };
+  if (reason) body.reason = reason;
+  await api("/api/statutory/applies", { json: body });
+  toast("Saved");
+  return afterSaved(o => render(o));
 }
 
 // One input for a field (FieldSpec from the server). lock: why it can't be changed; pre: the id prefix. Each has its hint and, for a

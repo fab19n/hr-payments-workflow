@@ -34,8 +34,14 @@ The password is typed each time; it is never saved or logged. As it is typed, th
 12 characters, both the same) and a meter says how strong it is (guidance only). **Backup on this PC only (not
 encrypted)** asks first, then makes a plain zip.
 
-The top of the page says whether you are backed up: the newest encrypted backup the audit trail recorded (today, a few
-days ago, or older than the reminder set in Setup › General settings), or none yet. **Recent backups** lists the last
+The top of the page says whether you are backed up: the newest backup the audit trail recorded, encrypted or on this PC
+only (today, a few days ago, or older than the reminder set in Setup › General settings), or none yet, and whether it
+was encrypted. When the last one is on this PC only, it also says when the last encrypted one was (or that there is none
+yet), as only an encrypted backup can be kept off this PC. Next up's backup row and the Audit pack's Next step count
+backups the same way, from the same trail entries, so the three always agree; Next up's row adds "on this PC only" when
+the last backup wasn't encrypted. Records whose backups were all made before the trail recorded them (before 12 November
+2026) take the activity log's last "Backup created" line instead, which doesn't say whether it was encrypted, so they
+aren't told "never". **Recent backups** lists the last
 five from the trail, each saying whether it was encrypted, its size, where it was copied and whether the file is still
 in the `backups\` folder. **Check documents haven't changed** names each document whose file is missing or changed since
 it was uploaded. The activity log says who did each thing.
@@ -43,7 +49,8 @@ it was uploaded. The activity log says who did each thing.
 **Backup folder (optional)** is where encrypted backups are also copied (saved in `settings.json` as `backup_dir`). Put it
 inside your OneDrive folder, for example `C:\Users\<you>\OneDrive\HR-Backup`, and OneDrive uploads it. Only encrypted
 backups are copied there; a plain backup stays on this PC. After you mark a month as filed, the app offers to make an
-encrypted backup, and the Audit pack page shows it as the **Next step** until one has been made since the filing.
+encrypted backup, and the Audit pack page shows it as the **Next step** until a backup has been made since the filing
+(one on this PC only counts too, and the filed banner then says it isn't encrypted).
 
 `settings.json` is kept in the program folder. When the `HRP_DATA_DIR` environment variable is set (the tests do this),
 the settings are kept in that folder instead and the program folder's file is neither read nor written.
@@ -115,8 +122,10 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
    **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
    a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
-   that figure that is not pay (everything except a salary or a director's allowance: bills, statutory payments, claims,
-   consultant fees and other payments), always, and says the full figure, with pay, is on the Budget page. The card gives no
+   that figure that is not pay or zakat (everything except a salary, a director's allowance or a payment named for zakat
+   or paid to a zakat payee: bills, the other statutory payments, PCB, EPF and SOCSO among them, claims, consultant fees
+   and other payments), always, and says the full figure, with pay and zakat, is on the Budget page. Due and overdue
+   counts zakat payments apart, as it counts pay, never in its amounts. The card gives no
    pay, and nothing in it taken from or added to Due and overdue or Next up gives one person's pay, with two exceptions: a
    budget line typed by hand has no payment type, so it counts as other and is in the card (a person's pay typed into one is
    in the card's figure, as in the Budget's), and the Bank card's money out (for a statement whose only payment out is one
@@ -200,14 +209,25 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing), the **general ledger** of one
    account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
    **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
-   here with nothing posted says **No books yet**. Two pages of their own share its period bar, Excel link and document
+   here with nothing posted says **No books yet**. Books opens on the trial balance from the menu (or an address naming no
+   tab); a link naming a tab, such as the Overview's Profit or loss card, opens that tab. Two pages of their own share its period bar, Excel link and document
    lines (slice 7, `static/js/pages/parties.js` and `statutory.js`): **customers and suppliers** (Accounting › Customers and suppliers: who owes
    what, with its ageing at the To date and a statement for each code; the Overview's Customers overdue and Suppliers due
    cards open it filtered to exactly what they count, as at today as the cards count, a balance from before tracking shown
    apart, never as overdue) and
    the **statutory payables** check (Accounting › Statutory payables, `hrp/statutory.py`: a card per authority, Net salaries payable, EPF, SOCSO, EIS,
    Lindung 24 Jam (SKBBK), PCB, zakat and HRDF, each payroll month's withholding, or the payroll journal's net pay,
-   against what was paid by the due day; a kind with no account in Setup › Statutory accounts says Not set up, and a month
+   against what was paid by the due day; a kind with no account in Setup › Statutory accounts says Not set up, with Go
+   to Setup. **What applies** at the top of Setup › Statutory accounts says, per company, whether it is registered with
+   HRD Corp and whether zakat is deducted through payroll (update 46; both apply until unticked, and a kind with an
+   account in use can't be unticked until that account is stopped): unticked, the card says HRDF **Not registered** or
+   zakat **Not used**, with no Go to Setup, no account suggested and never a problem or a Next up row; the change and its
+   reason go into the audit trail with the company's record (the kinds in words, "Zakat, HRDF"), and Move setup carries
+   it. Zakat never shows an amount in Next up or on the Overview (zakat is about 2.5% of pay, so one payer's amount would
+   tell their pay): its statutory payables rows, like those for net pay, carry none, and a payment named for zakat, or
+   paid to a payee named for it, keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
+   to pay, part paid) but shows no amount and is left out of every total there; Statutory payables and the Budget page
+   keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
    payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
    account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
@@ -317,7 +337,7 @@ after it a note.
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_kinds_test, statutory_test, topbar_test, trail_filters_test, trail_view_test and types_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

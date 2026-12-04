@@ -2655,6 +2655,36 @@ def statutory_use_suggested():
     return _setup_call(run)
 
 
+@app.get("/api/statutory/applies")
+def statutory_applies():
+    """Which statutory kinds apply to a company (statutory.applies): HRDF and zakat, each applying or not, with its
+    accounts in use (which keep it from being marked). Setup › Statutory accounts shows it. Read-only."""
+    c = con()
+    eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
+    return jsonify({"entity_id": eid, "kinds": statutory.applies(c, eid)})
+
+
+@app.post("/api/statutory/applies")
+def statutory_applies_set():
+    """Marks which of HRDF and zakat don't apply to a company ({entity_id, not_applying: ["hrdf"], reason}): the whole
+    list, so what isn't in it applies. Refused for a kind with an account in use (stop it first). Kept with the company's
+    record, so the change and its reason are in the audit trail as any change in Setup."""
+    b = _body()
+    eid = b.get("entity_id")
+    if not isinstance(eid, int) or isinstance(eid, bool):
+        return err("Choose a company.")
+
+    def run(c):
+        try:
+            changed = statutory.set_not_applying(c, eid, b.get("not_applying"))
+        except LookupError as x:
+            raise masters.Refused(str(x), 404)
+        except ValueError as x:
+            raise masters.Refused(str(x), 409 if isinstance(x, statutory.InUse) else 400)
+        return {"changed": changed, "kinds": statutory.applies(c, eid)}
+    return _setup_call(run)
+
+
 def _journal_moves(c, eid, entries, as_amount=False):
     """Gives each journal in the rows bank_move: what its lines (from SQL's Journal of Transaction, else pasted) move on the
     bank account (money in above 0), or None when it moves nothing there. With as_amount (the rows are linked ones), a
@@ -3161,20 +3191,25 @@ def audit_readiness():
         r["pack"]["url"] = _pack_url(PACKS_DIR / e["code"] / r["pack"]["name"])
     held = c.execute("SELECT COUNT(*) FROM payments WHERE entity_id = ? AND month = ?", (e["id"], month)).fetchone()[0]
     closed = db.closed_at(c, e["id"], month)
-    # Filed and no encrypted backup made since: the page's Next step offers one (the trail's backup events, after the trail
-    # row that filed this company's month; closed_at is to the second, so a time alone can't order the two within one second).
-    # With no such row (filed before the trail recorded it), a backup counts only from the second after the filing: both are
-    # compared to the second, and one made in the same second is not taken as after.
-    backed = False
+    # Filed and no backup made since (either kind: any backup counts, as on the Backup page and in Next up, owner 4 December):
+    # the page's Next step offers one. The newest backup after the trail row that filed this company's month
+    # (auditread.last_backup, the one source of the three); closed_at is to the second, so a time alone can't order the two
+    # within one second. With no such row (filed before the trail recorded it), a backup counts only from the second after
+    # the filing: both are compared to the second, and one made in the same second is not taken as after.
+    after = enc_after = None
     if closed:
         filed = c.execute("""SELECT MAX(id) FROM audit_row WHERE tbl = 'months' AND op = 'update'
                              AND json_extract(after, '$.entity_id') = ? AND json_extract(after, '$.month') = ?
                              AND json_extract(after, '$.closed_at') = ?""", (e["id"], month, closed)).fetchone()[0]
-        backed = c.execute(
-            f"""SELECT 1 FROM audit_row WHERE tbl = 'backup' AND op = 'event' AND json_extract(after, '$.encrypted') = 1
-                AND {'id > ?' if filed else 'substr(at, 1, 19) > substr(?, 1, 19)'} LIMIT 1""", (filed or closed,)).fetchone() is not None
+        since = {"after_row": filed} if filed else {"after_second": closed}
+        after = auditread.last_backup(c, **since)
+        # one from the activity log (encrypted None: not known) isn't said to be on this PC only
+        enc_after = (after if after and after["encrypted"] is not False
+                     else auditread.last_backup(c, encrypted=True, **since) if after else None)
+    # backup_after_filed_encrypted: whether an encrypted one is among them (else the page says the backup since is on this PC only)
     return jsonify({"entity": dict(e), "month": month, "label": db.month_label(month), "set_up": _set_up(c, e["id"], month),
-                    "payments": held, "closed_at": closed, "backup_after_filed": backed, **r})
+                    "payments": held, "closed_at": closed, "backup_after_filed": after is not None,
+                    "backup_after_filed_encrypted": enc_after is not None, **r})
 
 
 @app.get("/api/audit-pack/books")
@@ -3421,7 +3456,9 @@ def backup():
             copied = str(shutil.copy2(target, folder))
         except OSError as ex:
             failed = ex
-    c = con()  # logged either way: the backup is made on this PC even when the copy fails (nextup reads this line)
+    # Logged either way: the backup is made on this PC even when the copy fails. The trail's event, written for both kinds, is
+    # what Next up, the Backup page and the Audit pack's Next step read (auditread.last_backup).
+    c = con()
     db.log(c, nextup.BACKED_UP + target.name + (f" (copy to {folder} failed)" if failed else "")
            + (" (not copied: not encrypted)" if not_copied else ""))
     audit.event(c, "backup", target.name, {"file": target.name, "encrypted": encrypted, "sha256": audit.file_sha256(target),
@@ -3437,13 +3474,14 @@ def backup():
 @app.get("/api/backup/status")
 def backup_status():
     """The Backup page's extras (slice 9b), read from the audit trail's backup events (auditread.backups): the recent backups,
-    newest first, each with whether its file is still in the backups folder; the newest encrypted one, how many days old it
-    is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general settings, or more); the
-    records and backup folders; and how many documents the document check reads. Reads only."""
+    newest first, each with whether its file is still in the backups folder; the newest backup of either kind (last, with
+    whether it was encrypted: any backup counts, as Next up has it, owner 4 December) and the newest encrypted one; how many
+    days old the newest is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general
+    settings, or more); the records and backup folders; and how many documents the document check reads. Reads only."""
     c = con()
     b = auditread.backups(c)
     every = appsettings.get("backup_reminder_days")
-    last = b["last_encrypted"]
+    last = b["last"]
     days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
     state = "never" if last is None else "today" if days <= 0 else "stale" if days >= every else "recent"
     for x in b["recent"]:

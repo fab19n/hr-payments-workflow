@@ -228,7 +228,7 @@ async function applyPlace(place, opts = {}) {
       if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, to: null, account: null, q: "", open: null });
       B.tab = p.tab === "gl" ? "ledger" : p.tab;
       if (p.from || p.to || opts.fromAddress) { B.from = p.from || null; B.to = p.to || null; }
-    }
+    } else if (v === "books") B.tab = "tb";  // the menu's Books, or an address naming no tab: the trial balance, never the tab left last time
     if (v === "parties") {  // the side, the Overview card's view (filter=overdue or due) and the dates the address names
       const P = state.parties;
       if (P.entity !== state.entity) Object.assign(P, { entity: state.entity, from: null, to: null, open: null, data: null });

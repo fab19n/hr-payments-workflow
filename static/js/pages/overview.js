@@ -55,9 +55,10 @@ const OV_CARDS = {
     src: () => "Payments out not paid yet, as at today: what is overdue, and what falls due in the next 7 days, from every month still open.",
     get: c => {
       const n = c.overdue.n, n2 = c.soon.n, soon = n2 ? `${n2} due in the next ${c.days} days` : `nothing due in the next ${c.days} days`;
-      const payN = (c.overdue.pay_n || 0) + (c.soon.pay_n || 0);
+      const payN = (c.overdue.pay_n || 0) + (c.soon.pay_n || 0), zakatN = (c.overdue.zakat_n || 0) + (c.soon.zakat_n || 0);
       const bit = `${c.code}: ${n} overdue${n && sumsText(c.overdue.sums) ? `, ${sumsText(c.overdue.sums)}` : ""}; ${soon}${n2 && sumsText(c.soon.sums) ? `, ${sumsText(c.soon.sums)}` : ""}.`
-        + (payN ? ` ${plural(payN, "pay payment")} (a salary, an allowance) counted but not added to the amounts.` : "");
+        + (payN ? ` ${plural(payN, "pay payment")} (a salary, an allowance) counted but not added to the amounts.` : "")
+        + (zakatN ? ` ${plural(zakatN, "zakat payment")} counted but not added to the amounts.` : "");
       if (!n && !n2) return { u: "n", n: 0, n2: 0, over: {}, due: {}, zero: true, head: "0 overdue", headTone: "muted", line: "None", note: soon };
       return { u: "n", n, n2, over: c.overdue.sums, due: c.soon.sums, ...dueWords(n, n2, c.overdue.sums, c.soon.sums, c.days),
         line: n ? `${sumsText(c.overdue.sums) || plural(n, "payment")} overdue` : `${n2} due`, lineTone: n ? "bad" : "", bit };
@@ -69,7 +70,7 @@ const OV_CARDS = {
   // (ovCalm) says the full figure is on the Budget page. A company with its month not set up is as it was.
   funds: { title: "Still to pay, excluding pay", glyph: "budget", tone: "brand", follows: true, empty: "No checklist for this month yet", open: "Open Budget", where: ", Payments, Budget",
     href: c => ovHref("budget", c.entity_id), pointer: true,
-    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Bills, statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay, is on the Budget page.`,
+    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Zakat is left out too (about 2.5% of pay, it would tell one person's pay). Bills, the other statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay and zakat, is on the Budget page.`,
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
       return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "everything still to pay except pay",

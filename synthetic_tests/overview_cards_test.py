@@ -233,13 +233,13 @@ d = card("due", EXA)
 check("Due and overdue counts from today: payments not paid that are overdue (with what is still to pay)",
       d["overdue"]["n"] == 4 and d["overdue"]["sums"] == {"MYR": round(45 + 300 + 1500, 2)}, d)
 check("...the salary among them counted, never added to the amounts", d["overdue"]["pay_n"] == 1 and d["soon"]["pay_n"] == 0, d)
-check("...and those due in the next 7 days (later ones left out)", d["soon"] == {"n": 1, "sums": {"MYR": 85.5}, "pay_n": 0} and d["days"] == 7, d)
+check("...and those due in the next 7 days (later ones left out)", d["soon"] == {"n": 1, "sums": {"MYR": 85.5}, "pay_n": 0, "zakat_n": 0} and d["days"] == 7, d)
 check("...its link opens the month of the oldest of them", d["link_month"] == M, d)
 dh = card("due", EXH)
 check("...a filed month's payments are not counted", dh["overdue"]["n"] == 0 and dh["soon"]["n"] == 0, dh)
 dn = card("due", EXN)
 check("...when the only payment overdue is a salary, the card counts it and shows no amount at all (one person's pay)",
-      dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1} and str(NPAY) not in json.dumps(dn), dn)
+      dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1, "zakat_n": 0} and str(NPAY) not in json.dumps(dn), dn)
 fn = card("funds", EXN, "2026-11")
 check("Still to pay excluding pay: with pay alone left to pay, the card still gives its figure (nothing: no bill left), never the pay",
       fn.get("bills_to_pay") == 0 and fn["set_up"] is True and not {"pay_hidden", "funds", "still_to_pay", "balance", "bank", "empty"} & set(fn)
