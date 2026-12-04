@@ -40,6 +40,32 @@ TABLE_LABELS = {
 }
 SOURCES = {"user": "You", "auto": "Automatic", "import": "Import", "migration": "Update", "seed": "Starting data",
            "system": "System", "outside": "Outside this app"}
+# The trail page's Record filter (design/canvas/AuditTrail.dc.html): the kinds of record a person looks for, in the board's order,
+# each with the tables (and events) it covers, and the files opened (read events, by the kind audited_read gives them) that belong
+# to it. The board's HR groups (staff, leave, claims, approvals, users and access) come with their slices. Checklist items,
+# Budgets, SQL and the books, and Packs, backups and exports are not on the board: they keep every kind of record kept today
+# findable by kind. A table in none of them is found with All records and by search.
+RECORD_GROUPS = {
+    "payment": ("Payments", ("payments",), ()),
+    "document": ("Documents", ("documents",), ("document",)),
+    "recurring": ("Recurring payments", ("payees",), ("recurring payments export",)),
+    "budget": ("Budgets", ("budgets", "budget_lines"), ("budget export",)),
+    "month": ("Months", ("months",), ()),
+    "checklist": ("Checklist items", ("tasks",), ()),
+    "bank": ("Bank lines", ("statements", "statement_lines", "statement_line_payments", "recon_pairs", "recon_reopens",
+                            "book_openings"), ("bank reconciliation statement", "bank reconciliation export")),
+    "sql": ("SQL and the books", ("sql_imports", "sql_entries", "sql_journal_lines", "ledger_batches", "ledger_docs",
+                                  "ledger_lines", "ledger_openings", "myinvois_docs"), ("books export",)),
+    "advance": ("Salary advances", ("advances",), ()),
+    "payroll": ("Payroll checks", ("payroll_checks",), ("payroll check export",)),
+    "files": ("Packs, backups and exports", ("pack", "backup", "export", "read"), ()),
+    "setup": ("Setup", ("entities", "accounts", "payment_types", "doc_types", "required_sets", "checklist_items",
+                        "checklist_terms", "people_tasks", "people_task_terms", "guess_words", "hint_words", "filing_words",
+                        "parties", "gl_accounts", "statutory_accounts"), ("setup export",)),
+    "setting": ("Settings", ("app_settings", "settings"), ()),
+    "restore": ("Put back", ("restore",), ()),
+    "audit": ("Audit trail", ("audit",), ("audit trail export",)),
+}
 OPS = {"insert": "Added", "update": "Changed", "delete": "Removed", "baseline": "As it stood", "event": "Done"}
 FIELD_LABELS = {
     "description": "Description", "amount": "Amount", "paid_date": "Paid date", "due_date": "Due date",
@@ -229,8 +255,9 @@ def _has_row(cond):
 
 
 def entries(con, f, limit=50):
-    """Entries newest first, filtered: f has optional from / to (YYYY-MM-DD), entity_id, tbl, source, q (words in the
-    summary, action, reason or any value changed) and before_id (for the next page). Returns {entries, more}."""
+    """Entries newest first, filtered: f has optional from / to (YYYY-MM-DD), entity_id, tbl (one table), rec (a kind of
+    record of RECORD_GROUPS), source, q (words in the summary, action, reason or any value changed) and before_id (for the
+    next page). Returns {entries, more}."""
     where, args = ["1 = 1"], []
     if f.get("from"):
         where.append("t.at >= ?"); args.append(f["from"])
@@ -241,6 +268,11 @@ def entries(con, f, limit=50):
         args += [f["entity_id"]] * 3
     if f.get("tbl"):
         where.append(_has_row("r.tbl = ?")); args += [f["tbl"]] * 2
+    if f.get("rec"):  # a kind of record of the page's Record filter: any of its tables, or a file of its kind opened
+        _, tables, reads = RECORD_GROUPS[f["rec"]]
+        cond = f"r.tbl IN ({', '.join('?' * len(tables))})" + (
+            f" OR (r.tbl = 'read' AND r.op = 'event' AND r.row_key IN ({', '.join('?' * len(reads))}))" if reads else "")
+        where.append(_has_row(f"({cond})")); args += [*tables, *reads] * 2
     if f.get("source"):
         where.append("t.source = ?"); args.append(f["source"])
     for word in (f.get("q") or "").split():
@@ -394,10 +426,32 @@ def check(con):
     return {**v, "ok": ok, "replay": rp}
 
 
+BACKUPS_SHOWN = 5
+
+
+def _backup_out(r):
+    d = json.loads(r["after"] or "{}")
+    return {"at": r["at"], "entry": r["entry"], "file": d.get("file") or r["row_key"], "encrypted": bool(d.get("encrypted")),
+            "size": d.get("size"), "copied_to": d.get("copied_to"), "copy_failed": d.get("copy_failed")}
+
+
+def backups(con, limit=BACKUPS_SHOWN):
+    """The backups made, as the audit trail recorded each (app.backup's event): {recent: the newest first, at most limit,
+    each {at, entry, file, encrypted, size, copied_to, copy_failed}; last_encrypted: the newest encrypted one, however far
+    back, or None; count: every backup the trail holds}. A backup made before the trail recorded backups isn't known here."""
+    sql = """SELECT r.id, r.at, r.row_key, r.after, t.id AS entry FROM audit_row r LEFT JOIN audit_tx t ON t.token = r.token
+             WHERE r.tbl = 'backup' AND r.op = 'event' {} ORDER BY r.id DESC LIMIT ?"""
+    recent = _fetch(con, sql.format(""), (limit,))
+    enc = _fetch(con, sql.format("AND json_extract(r.after, '$.encrypted') = 1"), (1,))
+    n = con.execute("SELECT COUNT(*) FROM audit_row WHERE tbl = 'backup' AND op = 'event'").fetchone()[0]
+    return {"recent": [_backup_out(r) for r in recent], "last_encrypted": _backup_out(enc[0]) if enc else None, "count": n}
+
+
 def export_rows(con, f, show=False, cap=5000):
     """Rows for the Excel export: one per field changed (an event: one per detail), for the entries the filters find
-    (at most cap entries; baselines are summarised in one row)."""
-    rows, before_id, n, cut = [], None, 0, False
+    (at most cap entries; baselines are summarised in one row). A before_id in the filters (the trail opened on an entry)
+    is where it starts, as the list does."""
+    rows, before_id, n, cut = [], f.get("before_id"), 0, False
     while n < cap:
         page = entries(con, {**f, "before_id": before_id}, limit=min(500, cap - n))
         for e in page["entries"]:

@@ -542,6 +542,8 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   const fire = (type, target) => { for (const f of listeners[type] || []) f({ type, target, preventDefault() {}, stopPropagation() {} }); };
   sandbox.__click = click;
   const el = id => byId(id);
+  // the words of a result block the page writes as markup (slice 9b: the Backup page's and the audit pack's results)
+  const wordsOf = id => unesc((el(id)?.innerHTML || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() || el(id)?.textContent || "";
   const set = (id, v) => { const e = el(id); if (!e) throw new Error("no #" + id); e.value = v; return e; };
   const W = (match, body, status = 200) => { NET.reply = (p, m) => m !== "GET" && match.test(p) ? [status, body] : NET.extra ? NET.extra(p, m) : undefined; };
   const R = { review: () => { NET.extra = p => p.startsWith("/api/recon/review") ? [200, RV] : undefined; } };
@@ -941,7 +943,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   await tryit("result:a backup made, still on its page", async () => {
     fresh(); await open("settings"); NET.reply = (p, m) => m !== "GET" ? [200, { file: "made-up-backup.zip" }] : undefined; toasts().length = 0;
     click({ id: "doBackup" }); await settle();
-    return { written: el("setOut")?.textContent || "", toasts: toasts().length };
+    return { written: wordsOf("setOut"), toasts: toasts().length };
   });
   await tryit("result:a pair's refusal, its review left meanwhile", async () => {
     fresh(); await openRV(); run(`state.recon.rv.d.summary.pairs = [{ key: "k1", nil: true, reason: "reversal", docs: [], confirmed_at: null }]`);
@@ -1044,7 +1046,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     });
     await tryit(`D:pack:${k}`, async () => {
       fresh(); await open("audit"); NET.reply = (p, m) => m !== "GET" ? rep : undefined; click({ id: "buildPack" }); await settle();
-      return { text: (el("packOut")?.textContent || "") + toasts().map(t => t.msg).join(" ") };
+      return { text: (el("packOut")?.innerHTML || "") + toasts().map(t => t.msg).join(" ") };
     });
     await tryit(`D:bulk:${k}`, async () => {
       fresh(); await open("entity"); NET.reply = (p, m) => m !== "GET" ? rep : undefined; NET.afterWrite = "500"; run(`regState().picked = [${FX.PAY}]; regPaint()`); set("regBulkDate", FX.MONTH + "-05"); run(`regBulk("date")`); await settle();
@@ -1179,7 +1181,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
   for (const [name, then, pageMs] of [["another page opened", () => go("audit"), 0], ["another page slow to read", () => go("audit"), 900], ["Backup asked for again", () => go("settings"), 900], ["its page staying", () => {}, 0]]) await tryit(`E:docCheck:${name}`, async () => {
     fresh(); await open("settings"); NET.reply = INTEGRITY; NET.delay = p => p === "/api/integrity" ? 600 : p.startsWith("/api/activity") || p.startsWith("/api/audit-readiness") ? pageMs : 0; toasts().length = 0;
     click({ id: "doCheck" }); await settle(now + 100); then(); await settle();
-    return { written: el("setOut")?.textContent || "", msgs: toasts().map(t => t.msg) };
+    return { written: wordsOf("docOut"), msgs: toasts().map(t => t.msg) };
   });
 
   // E5. an e-Invoices zip that can't be made: in its card while that is on show, else in a message too
@@ -1289,7 +1291,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     NET.reply = (p, m) => m !== "GET" ? reply : undefined; NET.delay = (p, m) => m !== "GET" ? 500 : 0; toasts().length = 0; NET.writes.length = 0;
     if (kind === "encrypted") { set("bkPw", "made-up words for a test"); set("bkPw2", "made-up words for a test"); }
     click({ id: kind === "encrypted" ? "doBackupEnc" : "doBackup" }); await settle(now + 100); if (where === "left") go("audit"); await settle();
-    return { said: where === "left" ? msgs().join(" | ") : el("setOut")?.textContent || "", error: reply[1].error, writes: NET.writes.length };
+    return { said: where === "left" ? msgs().join(" | ") : wordsOf("setOut"), error: reply[1].error, writes: NET.writes.length };
   });
 
   await settle(); await turn();
@@ -1553,7 +1555,8 @@ for name, words in (("the auditor package's link, the page asked for again while
         check(f"C: {name}: it is still said", words in r["said"].replace("&#39;", "'"), r["said"][-900:])
 r = ran("result:a backup made, still on its page")
 if r is not None:
-    check("C: a backup made while its page stays is written under the buttons, with no message", r == {"written": "Saved made-up-backup.zip", "toasts": 0}, r)
+    check("C: a backup made while its page stays is written under the buttons, with no message",
+          "Saved made-up-backup.zip" in r["written"] and r["toasts"] == 0, r)
 newer = [k for k in o if k.startswith("newer:") and not k.startswith("newer:files ")]
 check("C: every case of a dialog opened since was tried", len(newer) == 9, newer)
 for key in newer:
@@ -1690,8 +1693,10 @@ LOST = "1 of 3 documents are missing or changed: made-up/lost.pdf"
 for name in ("another page opened", "another page slow to read", "Backup asked for again", "its page staying"):
     r = ran(f"E:docCheck:{name}")
     if r is not None:
-        want = {"written": LOST, "msgs": []} if name == "its page staying" else {"written": "", "msgs": ["Document check: " + LOST]}
-        check(f"E: the document check, with {name} before it answers: its result is " + ("written under the buttons" if name == "its page staying" else "said in a message"), r == want, r)
+        # slice 9b: under the buttons, the count with each file named on a line of its own
+        ok = (r["written"].startswith("1 of 3 documents are missing or changed") and "made-up/lost.pdf" in r["written"] and r["msgs"] == []) if name == "its page staying" \
+            else r =={"written": "", "msgs": ["Document check: " + LOST]}
+        check(f"E: the document check, with {name} before it answers: its result is " + ("written under the buttons" if name == "its page staying" else "said in a message"), ok, r)
 
 ZIP = f"The zip couldn't be made (500)."
 for name in ("another page opened", "another company's e-Invoices opened", "its card staying"):
@@ -1739,6 +1744,7 @@ for kind in ("plain", "encrypted", "failed"):
         r = ran(f"F:backup:{kind}:{where}")
         if r is not None:
             want = ("Backup: " if where == "left" else "") + r["error"] + (" It isn't known whether it was saved: check before doing it again." if kind == "failed" else "")
+            want += " Try again" if where == "staying" else ""  # slice 9b: the result block has its Try again
             check(f"F: any other server failure of a backup, the page {where}, still says it isn't known whether it was made" if kind == "failed" else
                   f"F: {'an encrypted' if kind == 'encrypted' else 'a plain'} backup the server says was not made, the page {where}: only the server's words, never that it isn't known",
                   r["said"] == want and r["writes"] == 1, r)

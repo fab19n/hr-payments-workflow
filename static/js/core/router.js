@@ -8,7 +8,7 @@
    never a name, an amount or anything personal. ROUTES is the one table of pages (state.view is the page's key in it);
    addrOf(place) writes a place as an address and parseAddr(hash) reads one back (null when it is not one of ours).
    A place is { view, entity (id, "all" or null), month, sub, id, params }: sub and id are the Setup section and record, or the
-   payment to open on the register; params are the filters (mark, pay, task, as_at, filter, account, tab, from, to).
+   payment to open on the register; params are the filters (mark, pay, task, as_at, filter, account, tab, from, to, and the audit trail's entry).
    navigate(place) writes the address and applies the place; applyPlace(place) sets the state and draws; go() and goTo() call
    navigate. Setup's section for recurring payments (#/admin/setup/payees) is the Recurring page; goSetupRecord() (pages/setup.js) opens a Setup record by its address. Known departure from the design: Setup is #/admin/setup[/<kind>[/<id>]] with today's server kind names; the design's
    #/<CODE>/admin/setup/<group>/<page> (companies, hr/approvers) comes with the Setup HR group. Where the page has no real location or history (the test stand-ins) a place is applied with no address. */
@@ -28,6 +28,7 @@ const PARAM_RULES = {
   mark: v => /^[a-z0-9][a-z0-9_-]{0,40}$/.test(v), pay: v => IDS_RE.test(v), task: v => IDS_RE.test(v),
   as_at: v => DATE_RE.test(v), filter: (v, view) => view === "parties" ? v === "overdue" || v === "due" : v === "to_explain", account: v => /^\d{1,9}$/.test(v),
   tab: (v, view) => (PAGE_TABS[view] || BOOKS_TABS).includes(v), from: v => DATE_RE.test(v), to: v => DATE_RE.test(v),
+  entry: v => /^[1-9]\d{0,11}$/.test(v),  // the audit trail opened on one entry (Check this pack's Open in the audit trail)
 };
 // view (the page's key in state.view) -> its address. company: "any" (a code or all), "one" (a code) or "none"; month: the
 // page is one month's. The draw function is looked up when it is wanted: the page scripts come after this one.
@@ -41,7 +42,7 @@ const ROUTES = {
   books: { area: "accounting", page: "books", company: "one", month: false, params: ["tab", "from", "to"], draw: () => viewBooks },
   payroll: { area: "hr", page: "payroll/workbook", company: "one", month: true, params: [], draw: () => viewPayroll },
   audit: { area: "admin", page: "audit-pack", company: "one", month: true, params: [], draw: () => viewAudit },
-  trail: { area: "admin", page: "audit-trail", company: "none", month: false, params: [], draw: () => viewTrail },
+  trail: { area: "admin", page: "audit-trail", company: "none", month: false, params: ["entry"], draw: () => viewTrail },
   settings: { area: "admin", page: "backup", company: "none", month: false, params: [], draw: () => viewSettings },
   setup: { area: "admin", page: "setup", company: "none", month: false, params: [], draw: () => viewSetup },
   // The pages the menu adds (step 0e). Staff, Leave, Claims and advances, Approvals and To pay are not built yet (Coming soon);

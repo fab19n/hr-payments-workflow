@@ -30,12 +30,20 @@ Google Drive.
 
 On **Backup & log**, type a password (at least 12 characters) twice and press **Make encrypted backup**. This writes
 `HR-Records backup <date> (encrypted).zip` (AES-256) in the `backups\` folder, then opens it again and checks every file.
-The password is typed each time; it is never saved or logged. **Backup on this PC only (not encrypted)** makes a plain zip.
+The password is typed each time; it is never saved or logged. As it is typed, the page ticks off the two rules (at least
+12 characters, both the same) and a meter says how strong it is (guidance only). **Backup on this PC only (not
+encrypted)** asks first, then makes a plain zip.
+
+The top of the page says whether you are backed up: the newest encrypted backup the audit trail recorded (today, a few
+days ago, or older than the reminder set in Setup › General settings), or none yet. **Recent backups** lists the last
+five from the trail, each saying whether it was encrypted, its size, where it was copied and whether the file is still
+in the `backups\` folder. **Check documents haven't changed** names each document whose file is missing or changed since
+it was uploaded. The activity log says who did each thing.
 
 **Backup folder (optional)** is where encrypted backups are also copied (saved in `settings.json` as `backup_dir`). Put it
 inside your OneDrive folder, for example `C:\Users\<you>\OneDrive\HR-Backup`, and OneDrive uploads it. Only encrypted
 backups are copied there; a plain backup stays on this PC. After you mark a month as filed, the app offers to make an
-encrypted backup.
+encrypted backup, and the Audit pack page shows it as the **Next step** until one has been made since the filing.
 
 `settings.json` is kept in the program folder. When the `HRP_DATA_DIR` environment variable is set (the tests do this),
 the settings are kept in that folder instead and the program folder's file is neither read nor written.
@@ -230,9 +238,12 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    a filed month stays there, unless the start date or last day is changed: then it moves on in the same way.
    The pack has three books pages after the bank reconciliation: the SQL books check, the statutory payables check and
    the trial balance against SQL (possibly out of date when a later journal was fetched, as on the Books page).
+   **Books pages in the PDF** on the page says what those three pages would say if the pack were built now.
    **Auditor package** builds a zip in the `exports` folder with a fresh pack, the month report, the original files and
    a `Books` folder of Excel files: the month's trial balance, general ledger, profit and loss, balance sheet,
-   customers and suppliers, and statutory payables check.
+   customers and suppliers, and statutory payables check. It names each file it left out (changed or missing) and what
+   it belongs to. The last build's result (or why it failed, with a button to the payment or checklist item whose file
+   stopped it) stays under the build button for that company and month until the next build, while the app is open.
 
 **Months before tracking.** Each company has a **First month tracked** in Setup › Companies. Months before it are never
 set up on their own and nothing in them counts as overdue; SQL documents from them are kept in the books but listed
@@ -257,7 +268,11 @@ after it a note.
   program are accepted with `.venv\Scripts\python -m hrp.trail accept "why"`. An update step that drops a column or
   rebuilds a table calls `audit.drop_triggers(con)` first (see the module's notes).
   In the app: **Filing › Audit trail** lists every entry (filters, search, Excel export, **Check the audit trail**,
-  and accepting changes made outside the app); payments and recurring payments have a **History** section, and budget
+  and accepting changes made outside the app); its status says whether the trail needs attention, has not been checked
+  in full yet, or is intact with the day of the last full check; the **Record** filter picks a kind of record (Payroll
+  checks and Months among them, with the reads and exports logged for each); the filters in use show as chips, and the
+  export follows them. The check's result stays on the page until the next check. **Open in the audit trail** in Check
+  this pack opens the trail on that entry (`#/admin/audit-trail?entry=<id>`). Payments and recurring payments have a **History** section, and budget
   lines a **History** button. Audit pack covers carry the trail's check code, and each backup zip a `manifest.json`.
   **Check this pack** under Recent packs on the Audit pack page (`hrp/packcheck.py`) says whether the file is still the
   one built and what changed since in what it reads, each change with its trail entry; a pack's entry records what
@@ -297,12 +312,12 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  accounting_pages_test, addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
-  einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
+  accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_kinds_test, statutory_test, topbar_test, trail_view_test and types_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_kinds_test, statutory_test, topbar_test, trail_filters_test, trail_view_test and types_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.
