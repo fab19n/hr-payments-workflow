@@ -436,8 +436,9 @@ def auditor_package(con, entity, month, built=None):
     """Builds a fresh audit pack and the zip for the auditor: the pack, the month report with a Files sheet, the month's
     books as Excel files in Books/ (books_workbooks: trial balance, general ledger, profit and loss, balance sheet,
     customers and suppliers, statutory payables), and the original files. A file whose fingerprint no longer matches is left out and listed. Returns (zip path, files in it,
-    files left out). built: filled with what built the pack, as auditpack.build does, and with pack_path, the pack
-    file just built (for its trail event; take it out before the event is written)."""
+    files left out). built: filled with what built the pack, as auditpack.build does, with pack_path, the pack
+    file just built (for its trail event; take it out before the event is written), and with left_out_files, each file
+    left out as "name (what it belongs to)", when any was (take it out too)."""
     pack = auditpack.build(con, entity, month, built)
     if built is not None:
         built["pack_path"] = pack
@@ -458,6 +459,8 @@ def auditor_package(con, entity, month, built=None):
         src = path_of(d)
         if _fingerprint(src) != d["sha256"]:
             left_out += 1
+            if built is not None:  # named on the page's result, as the Files sheet names it
+                built.setdefault("left_out_files", []).append(f"{d['original_name']} ({belongs})")
             files.append({"name": "", "folder": folder, "belongs": belongs, "type": label, "sha256": d["sha256"],
                           "note": f"changed or missing on disk: {d['original_name']} left out"})
             continue

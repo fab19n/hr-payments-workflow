@@ -2454,7 +2454,7 @@ def books_ledger():
         return err(str(ex))
     account = (request.args.get("account") or "").strip().upper() or None
     return jsonify({**books.ledger_report(c, eid, account, d_from, d_to), "account": account,
-                    "choices": books.account_choices(c, eid)})
+                    "choices": books.account_choices(c, eid), "has_books": books.has_books(c, eid)})
 
 
 @app.get("/api/books/trial-balance")
@@ -2468,7 +2468,7 @@ def books_trial_balance():
         return err(str(ex))
     rollup = (request.args.get("rollup") or "") in ("1", "true", "yes")
     return jsonify({**books.trial_balance(c, eid, d_from, d_to, rollup=rollup),
-                    "check": books.check_against_sql(c, eid, d_from, d_to)})
+                    "check": books.check_against_sql(c, eid, d_from, d_to), "has_books": books.has_books(c, eid)})
 
 
 @app.get("/api/books/profit-and-loss")
@@ -2479,7 +2479,8 @@ def books_profit_and_loss():
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
     try:
         d_from, d_to = _books_period(c, eid)
-        return jsonify(finstatements.profit_and_loss(c, eid, d_from, d_to, (request.args.get("columns") or "total").strip()))
+        return jsonify({**finstatements.profit_and_loss(c, eid, d_from, d_to, (request.args.get("columns") or "total").strip()),
+                        "has_books": books.has_books(c, eid)})
     except ValueError as ex:
         return err(str(ex))
 
@@ -2494,7 +2495,7 @@ def books_balance_sheet():
         as_at = _books_as_at(c, eid)
     except ValueError as ex:
         return err(str(ex))
-    return jsonify(finstatements.balance_sheet(c, eid, as_at))
+    return jsonify({**finstatements.balance_sheet(c, eid, as_at), "has_books": books.has_books(c, eid)})
 
 
 def _books_as_at(c, eid):
@@ -2516,12 +2517,24 @@ def _books_as_at(c, eid):
 def books_parties():
     """Customers and suppliers: who owes what for a period (default: this financial year to date), side=customers or
     suppliers (both when empty), with the ageing at the To date and the totals checked against the control accounts in
-    the trial balance. Read-only."""
+    the trial balance. view=overdue (side customers: the Overview's Customers overdue) or view=due (side suppliers: its
+    Suppliers due) adds what that card counts per code (receivables.view) as at the To date given, else as at today, as the
+    card counts (the period's To, with no date given, stays the last day SQL's reports reach). Read-only."""
     c = con()
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
+    side, which = request.args.get("side"), (request.args.get("view") or "").strip()
+    if which and (which, side) not in (("overdue", "customers"), ("due", "suppliers")):
+        return err("The overdue view is of customers, the due view of suppliers.")
     try:
         d_from, d_to = _books_period(c, eid)
-        return jsonify(receivables.balances(c, eid, d_from, d_to, request.args.get("side")))
+        out = receivables.balances(c, eid, d_from, d_to, side)
+        out["has_books"] = books.has_books(c, eid)
+        if which:
+            # as at the To date given, else today: what the Overview's card counts as at, while the period's To stays
+            # the last day SQL's reports reach (the balances and their ageing are at that)
+            as_at = d_to if (request.args.get("to") or "").strip() else date.today().isoformat()
+            out["view"] = receivables.view(c, eid, side, as_at, ovcards.SUPPLIERS_AHEAD)
+        return jsonify(out)
     except ValueError as ex:
         return err(str(ex))
 
@@ -2617,16 +2630,23 @@ def payroll_check_export():
 @app.post("/api/statutory/use-suggested")
 def statutory_use_suggested():
     """Use these accounts: the accounts the chart suggests become the company's statutory accounts, as if each were
-    added in Setup (so each has its history)."""
+    added in Setup (so each has its history). With kind and payable_code, Use this account: only that suggestion."""
     b = _body()
     eid = b.get("entity_id")
     if not isinstance(eid, int) or isinstance(eid, bool):
         return err("Choose a company.")
+    kind, code = b.get("kind"), b.get("payable_code")
+    if (kind is None) != (code is None) or (kind is not None and not (isinstance(kind, str) and isinstance(code, str))):
+        return err("Say which suggested account to use: its kind and its payable account.")
 
     def run(c):
         if not c.execute("SELECT 1 FROM entities WHERE id = ?", (eid,)).fetchone():
             raise masters.Refused("There is no such company.", 404)
         found = statutory.suggest(c, eid)
+        if kind is not None:
+            found = [x for x in found if x["kind"] == kind and x["payable_code"] == code.strip().upper()]
+            if not found:
+                raise masters.Refused("That account isn't suggested any more: it may have been added already. Nothing was added.", 409)
         if not found:
             raise masters.Refused("The chart of accounts suggests no statutory account that isn't added already.")
         ids = [masters.create(c, "statutory_accounts", {k: x[k] for k in ("kind", "label", "payable_code", "employer_code", "due_day")
@@ -3088,7 +3108,7 @@ def audit_pack():
     try:
         path = auditpack.build(c, e, month_from(b.get("month")), built)
     except auditpack.PackError as ex:
-        return err(str(ex))
+        return _pack_err(ex)
     db.log(c, f"Built audit pack {path.name}")
     _pack_event(c, e, b.get("month"), path, built)
     c.commit()
@@ -3106,6 +3126,12 @@ def _pack_event(c, e, month, path, built, **more):
 
 def _pack_url(path):
     return f"/api/audit-pack/file?name={path.parent.name}/{path.name}"
+
+
+def _pack_err(ex):
+    """A pack that wasn't built: its words, and where the file that stopped it is fixed (PackError.where) for the page's
+    Open link."""
+    return jsonify({"error": str(ex), **(ex.where or {})}), 400
 
 
 @app.get("/api/audit-pack/check")
@@ -3134,8 +3160,33 @@ def audit_readiness():
     if r["pack"]:
         r["pack"]["url"] = _pack_url(PACKS_DIR / e["code"] / r["pack"]["name"])
     held = c.execute("SELECT COUNT(*) FROM payments WHERE entity_id = ? AND month = ?", (e["id"], month)).fetchone()[0]
+    closed = db.closed_at(c, e["id"], month)
+    # Filed and no encrypted backup made since: the page's Next step offers one (the trail's backup events, after the trail
+    # row that filed this company's month; closed_at is to the second, so a time alone can't order the two within one second).
+    # With no such row (filed before the trail recorded it), a backup counts only from the second after the filing: both are
+    # compared to the second, and one made in the same second is not taken as after.
+    backed = False
+    if closed:
+        filed = c.execute("""SELECT MAX(id) FROM audit_row WHERE tbl = 'months' AND op = 'update'
+                             AND json_extract(after, '$.entity_id') = ? AND json_extract(after, '$.month') = ?
+                             AND json_extract(after, '$.closed_at') = ?""", (e["id"], month, closed)).fetchone()[0]
+        backed = c.execute(
+            f"""SELECT 1 FROM audit_row WHERE tbl = 'backup' AND op = 'event' AND json_extract(after, '$.encrypted') = 1
+                AND {'id > ?' if filed else 'substr(at, 1, 19) > substr(?, 1, 19)'} LIMIT 1""", (filed or closed,)).fetchone() is not None
     return jsonify({"entity": dict(e), "month": month, "label": db.month_label(month), "set_up": _set_up(c, e["id"], month),
-                    "payments": held, "closed_at": db.closed_at(c, e["id"], month), **r})
+                    "payments": held, "closed_at": closed, "backup_after_filed": backed, **r})
+
+
+@app.get("/api/audit-pack/books")
+def audit_pack_books():
+    """What the pack's three books pages would say if the pack were built now (auditpack.books_checks), for the Audit
+    pack page's books panel. Reads only."""
+    c = con()
+    e = entity(c, id_from(request.args.get("entity_id") or request.args.get("entity") or ""))
+    month = month_from(request.args.get("month"))
+    chk = auditpack.books_checks(c, e, month)
+    return jsonify({"entity": e["code"], "month": month, "label": db.month_label(month), "kept_here": not e["uses_sql"],
+                    "pages": list(auditpack.BOOKS_PAGES), **chk})
 
 
 @app.get("/api/audit-pack/file")
@@ -3243,16 +3294,17 @@ def auditor_export():
     try:
         path, n, left_out = reports.auditor_package(c, e, month, built)
     except auditpack.PackError as ex:
-        return err(str(ex))
+        return _pack_err(ex)
     db.log(c, f"Built auditor package {path.name} ({n} files{f', {left_out} left out' if left_out else ''}), with a fresh audit pack")
     pack = built.pop("pack_path")  # the fresh audit pack the package was built with, also kept in audit-packs
+    left_names = built.pop("left_out_files", [])  # the files left out, for the page: not part of the pack event
     _pack_event(c, e, month, pack, built, via="auditor package")
     audit.event(c, "export", path.name, {"kind": "auditor package", "company": e["code"], "month": month, "file": path.name,
                                          "files": n, "left_out": left_out, "sha256": audit.file_sha256(path),
                                          "size": path.stat().st_size}, entity_id=e["id"])
     c.commit()
     return jsonify({"name": path.name, "url": f"/api/auditor-export/file?name={path.parent.name}/{path.name}", "files": n,
-                    "left_out": left_out})
+                    "left_out": left_out, "left_out_files": left_names, "pack": pack.name, "pack_url": _pack_url(pack)})
 
 
 @app.get("/api/auditor-export/file")
@@ -3376,9 +3428,30 @@ def backup():
                                            "size": target.stat().st_size, "copied_to": folder if copied else None,
                                            "copy_failed": str(failed) if failed else None})
     c.commit()
+    made = {"file": str(target), "name": target.name, "size": target.stat().st_size, "encrypted": encrypted}  # name, size: the page says them
     if failed:
-        return jsonify({"file": str(target), "encrypted": encrypted, "warning": f"Backup saved on this PC, but copying to {folder} failed: {failed}"})
-    return jsonify({"file": str(target), "encrypted": encrypted, "copied": copied, "not_copied": not_copied})
+        return jsonify({**made, "warning": f"Backup saved on this PC, but copying to {folder} failed: {failed}"})
+    return jsonify({**made, "copied": copied, "not_copied": not_copied})
+
+
+@app.get("/api/backup/status")
+def backup_status():
+    """The Backup page's extras (slice 9b), read from the audit trail's backup events (auditread.backups): the recent backups,
+    newest first, each with whether its file is still in the backups folder; the newest encrypted one, how many days old it
+    is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general settings, or more); the
+    records and backup folders; and how many documents the document check reads. Reads only."""
+    c = con()
+    b = auditread.backups(c)
+    every = appsettings.get("backup_reminder_days")
+    last = b["last_encrypted"]
+    days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
+    state = "never" if last is None else "today" if days <= 0 else "stale" if days >= every else "recent"
+    for x in b["recent"]:
+        name = x["file"] or ""
+        x["exists"] = bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()  # a name alone, never a path
+    return jsonify({**b, "state": state, "days": days, "every": every, "data_dir": str(DATA_DIR),
+                    "backup_dir": SETTINGS.get("backup_dir") or "",
+                    "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})
 
 
 @app.post("/api/settings/backup-dir")
@@ -3889,14 +3962,16 @@ def audit_status():
     st = audit.status(c)
     if request.args.get("quick"):
         return jsonify(st)
-    last = c.execute("SELECT after FROM audit_row WHERE tbl = 'audit' AND row_key = 'check' ORDER BY id DESC LIMIT 1").fetchone()
-    return jsonify({**st, "check": audit.verify(c, last=200), "last_full_check": json.loads(last[0]) if last else None})
+    last = c.execute("SELECT after, at FROM audit_row WHERE tbl = 'audit' AND row_key = 'check' ORDER BY id DESC LIMIT 1").fetchone()
+    # the last full check, with when it was run (the page says "last checked 11 Nov")
+    return jsonify({**st, "check": audit.verify(c, last=200),
+                    "last_full_check": {**json.loads(last[0]), "at": last[1]} if last else None})
 
 
 def _trail_filters():
     a = request.args
     f = {"q": (a.get("q") or "").strip()[:200], "source": a.get("source") or None, "tbl": a.get("tbl") or None,
-         "before_id": a.get("before_id", type=int)}
+         "rec": a.get("rec") or None, "before_id": a.get("before_id", type=int)}
     for k in ("from", "to"):
         f[k] = iso_day(a.get(k)) if a.get(k) else None
     eid = a.get("entity_id", type=int)
@@ -3905,13 +3980,17 @@ def _trail_filters():
         abort(make_response(*err("That isn't a source of changes.")))
     if f["tbl"] and f["tbl"] not in auditread.TABLE_LABELS:
         abort(make_response(*err("That isn't a kind of record.")))
+    if f["rec"] and f["rec"] not in auditread.RECORD_GROUPS:
+        abort(make_response(*err("That isn't a kind of record.")))
     return f
 
 
 @app.get("/api/audit")
 def audit_entries():
-    """Audit trail entries, newest first: filters from, to, entity_id, tbl, source, q; before_id for the next page."""
-    labels = {"tables": {k: v[0] for k, v in auditread.TABLE_LABELS.items()}, "sources": auditread.SOURCES}
+    """Audit trail entries, newest first: filters from, to, entity_id, tbl (one table), rec (a kind of record of the page's
+    Record filter), source, q; before_id for the next page. labels.records: the Record filter's kinds, in its order."""
+    labels = {"tables": {k: v[0] for k, v in auditread.TABLE_LABELS.items()}, "sources": auditread.SOURCES,
+              "records": [[k, v[0]] for k, v in auditread.RECORD_GROUPS.items()]}
     return jsonify({**auditread.entries(con(), _trail_filters()), "labels": labels})
 
 
@@ -4000,16 +4079,24 @@ def audit_accept_outside():
 
 @app.get("/api/activity")
 def activity():
+    """The activity log's last 200 lines, newest first, each with who: the person of the audit trail entry that added the line
+    (None for a line from before the trail, or one added outside the app and not accepted yet)."""
     c = con()
-    return jsonify(rows(c.execute("SELECT * FROM activity ORDER BY id DESC LIMIT 200")))
+    return jsonify(rows(c.execute("""SELECT a.*, (SELECT t.actor FROM audit_row r JOIN audit_tx t ON t.token = r.token
+                                       WHERE r.tbl = 'activity' AND r.row_key = CAST(a.id AS TEXT) AND r.op = 'insert'
+                                       ORDER BY r.id LIMIT 1) AS who
+                                     FROM activity a ORDER BY a.id DESC LIMIT 200""")))
 
 
 @app.get("/api/integrity")
 def integrity():
     """Re-checks every stored document against its upload fingerprint."""
     c = con()
-    bad = [dict(d) for d in c.execute("SELECT * FROM documents") if not verify(d)]
-    return jsonify({"checked": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0], "problems": bad})
+    # each problem says which it is: the file gone from its place, or there and changed since it was uploaded
+    bad = [{**dict(d), "why": "changed since it was uploaded" if path_of(d).exists() else "missing"}
+           for d in c.execute("SELECT * FROM documents") if not verify(d)]
+    return jsonify({"checked": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0], "problems": bad,
+                    "at": datetime.now().isoformat(timespec="minutes")})
 
 
 def audit_warnings(trail):

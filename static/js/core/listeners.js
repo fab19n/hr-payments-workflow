@@ -82,7 +82,10 @@ document.addEventListener("input", ev => {
   if (id) { listState(id).q = ev.target.value; if (id.startsWith("setup-")) setupMoreReset(id); LIST_REDRAW[id]?.(); }  // a changed search shows the first 25 again
 });
 document.addEventListener("input", ev => { if (ev.target.id === "sqlPaste") state.sqlPaste[state.entity] = ev.target.value; });
-document.addEventListener("input", ev => { if (ev.target.id === "trailReason") state.trail.reason = ev.target.value; });  // kept across redraws
+document.addEventListener("input", ev => {
+  if (ev.target.id === "trailReason") { state.trail.reason = ev.target.value; if (ev.target.value.trim() && $("#trailReasonErr")) { $("#trailReasonErr").innerHTML = ""; ev.target.removeAttribute?.("aria-invalid"); } }  // kept across redraws
+  if (ev.target.id === "bkPw" || ev.target.id === "bkPw2") bkMeter();  // Backup: the password's checks and strength as it is typed
+});
 // The SQL box holds one listing: pasting replaces what is in it, so a listing left there can't run into the next one.
 document.addEventListener("paste", ev => {
   const text = ev.target.id === "sqlPaste" && ev.clipboardData?.getData("text");

@@ -157,7 +157,7 @@ const document = {
   vm.runInContext(fs.readFileSync(appPath, "utf8"), ctx);
   for (const [id, tag] of [["nav", "nav"], ["monthLabel", "span"], ["pageTitle", "span"], ["main", "main"]]) { const n = new Node(tag); n.id = id; body.appendChild(n); }
   run(`globalThis.__drawn = []; globalThis.__opened = []; globalThis.__realEinvoices = viewEinvoices;
-    for (const v of ["Overview", "Entity", "Checklist", "Budget", "Payees", "Bank", "Sql", "Einvoices", "Books", "Payroll", "Audit", "Trail", "Settings", "Setup"])
+    for (const v of ["Overview", "Entity", "Checklist", "Budget", "Payees", "Bank", "Sql", "Einvoices", "Books", "Parties", "Statutory", "Payroll", "Audit", "Trail", "Settings", "Setup"])
       globalThis["view" + v] = async main => { globalThis.__drawn.push(state.view + ":" + state.entity + ":" + state.month); };
     trailNotice = () => {};
     openSetup = async (kind, id) => { globalThis.__opened.push([kind, id]); state.setup.id = id; syncAddr(); };
@@ -226,8 +226,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     ["#/BBB/2026-10/accounting/bank", s => s.view === "bank" && s.entity === 2 && !s.bankOnly],
     ["#/AAA/2026-10/accounting/sql", s => s.view === "sql"],
     ["#/AAA/accounting/books?tab=gl&from=2026-01-01&to=2026-03-31", s => s.view === "books" && s.tab === "ledger" && s.from === "2026-01-01" && s.to === "2026-03-31"],
-    ["#/AAA/accounting/books?tab=suppliers", s => s.view === "books" && s.tab === "parties" && s.side === "suppliers" && !s.from],
-    ["#/AAA/accounting/books?tab=statutory", s => s.view === "books" && s.tab === "statutory"],
+    ["#/AAA/accounting/parties?tab=suppliers&filter=due&from=2026-01-01", s => s.view === "parties" && s.pside === "suppliers" && s.pfilter === "due" && s.pfrom === "2026-01-01" && !s.pto],
+    ["#/AAA/accounting/statutory?from=2026-09-01&to=2026-10-05", s => s.view === "statutory" && s.sfrom === "2026-09-01" && s.sto === "2026-10-05"],
     ["#/AAA/2026-10/hr/payroll/workbook", s => s.view === "payroll"],
     ["#/AAA/2026-10/admin/audit-pack", s => s.view === "audit"],
     ["#/admin/audit-trail", s => s.view === "trail"],
@@ -239,7 +239,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ];
   const snap = () => run(`({ view: state.view, entity: state.entity, month: state.month, open: state.openPayment, markPay: !!state.mark?.pay, markTask: !!state.mark?.task,
     markIds: state.mark?.pay ? [1, 2, 21, 22, 23].filter(i => state.mark.pay({ id: i })).join(",") : "", asAt: state.asAt, bankOnly: state.bankOnly, focus: state.focusBank?.account ?? null,
-    tab: state.books.tab, side: state.books.side, from: state.books.from, to: state.books.to, kind: state.setup.kind, setupId: state.setup.id, all: state.addr.all,
+    tab: state.books.tab, from: state.books.from, to: state.books.to, kind: state.setup.kind, setupId: state.setup.id, all: state.addr.all,
+    pside: state.parties.side, pfilter: state.parties.filter, pfrom: state.parties.from, pto: state.parties.to, sfrom: state.stat.from, sto: state.stat.to,
     opened: (__opened[__opened.length - 1] || []).join(":"), tab2: state.addr.params.tab || null })`);
   for (const [a, test] of ADDRS) {
     run("__opened.length = 0");
@@ -263,9 +264,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // ---- the pages the menu adds (0e): their addresses round-trip; the interim landings apply today's page and tab ----
   const NEWPAGES = [["staff", 1, "#/AAA/hr/staff", null], ["leave", 1, "#/AAA/hr/leave", null], ["claims", 1, "#/AAA/hr/claims", null], ["approvals", 1, "#/AAA/payments/approvals", null],
-    ["topay", 1, "#/AAA/payments/to-pay", null], ["einvoices", 1, "#/AAA/2026-10/accounting/einvoices", "2026-10"], ["parties", 1, "#/AAA/2026-10/accounting/parties", "2026-10"],
-    ["statutory", 1, "#/AAA/2026-10/accounting/statutory", "2026-10"], ["sales", 2, "#/BBB/accounting/sales", null], ["purchases", 2, "#/BBB/accounting/purchases", null],
+    ["topay", 1, "#/AAA/payments/to-pay", null], ["einvoices", 1, "#/AAA/2026-10/accounting/einvoices", "2026-10"], ["parties", 1, "#/AAA/accounting/parties", null],
+    ["statutory", 1, "#/AAA/accounting/statutory", null], ["sales", 2, "#/BBB/accounting/sales", null], ["purchases", 2, "#/BBB/accounting/purchases", null],
     ["journals", 2, "#/BBB/accounting/journals", null], ["close", 2, "#/BBB/accounting/period-close", null]];
+  run("state.parties.from = state.parties.to = state.stat.from = state.stat.to = null");  // (the dates the addresses above set are kept per company)
   for (const [view, ent, want, month] of NEWPAGES) {
     await run(`go("${view}", ${ent})`); await settle();
     const g = E.got(), back = run(`parseAddr(${JSON.stringify(want)})`);
@@ -276,20 +278,32 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok("a Coming soon page says so, names what it will do, and offers the Overview", /Staff is coming soon/.test(E.body.querySelector("#main").innerHTML) && /data-view="overview"/.test(E.body.querySelector("#main").innerHTML));
   await run(`go("sales", 2)`); await settle();
   ok("a Kept here placeholder is drawn for a company kept here, with its menu links as real addresses", /Sales is not built yet/.test(E.body.querySelector("#main").innerHTML) && /Kept here/.test(E.body.querySelector("#main").innerHTML)
-    && /href="#\/BBB\/2026-10\/accounting\/parties"/.test(E.body.querySelector("#main").innerHTML), E.body.querySelector("#main").innerHTML.slice(0, 300));
+    && /href="#\/BBB\/accounting\/parties"/.test(E.body.querySelector("#main").innerHTML), E.body.querySelector("#main").innerHTML.slice(0, 300));
   for (const [a, label] of [["#/AAA/accounting/sales", "Sales"], ["#/AAA/accounting/purchases", "Purchases"], ["#/AAA/accounting/journals", "Journals"], ["#/AAA/accounting/period-close", "Period close"]]) {
     await visit("#/AAA/2026-10/payments/budget"); clearToasts(); await visit(a); const t = toasts();
     ok(`${a} for a company Kept in SQL Account: the Overview and the existing toast (the 0c rule)`, E.got().view === "overview" && t.length === 1 && t[0].includes(`${label} ${label === "Period close" ? "isn't" : "aren't"} used for AAA (Kept in SQL Account)`) && loc.hash === "#/all/2026-10/overview", t.slice(-1) + loc.hash);
   }
-  await visit("#/AAA/2026-10/accounting/parties");
-  ok("Customers and suppliers lands on Books, Customers and suppliers tab, customers side, and keeps its own address", run("state.view") === "parties" && run("state.books.tab") === "parties" && run("state.books.side") === "customers" && loc.hash === "#/AAA/2026-10/accounting/parties", loc.hash);
+  // Customers and suppliers and Statutory payables are their own pages since slice 7, with no month in their address.
+  await visit("#/AAA/accounting/parties");
+  ok("Customers and suppliers is its own page (slice 7), customers side, at its own address", run("state.view") === "parties" && run("state.parties.side") === "customers" && !run("state.parties.filter")
+    && run("ROUTES.parties.draw() === viewParties") && loc.hash === "#/AAA/accounting/parties", loc.hash);
+  await visit("#/AAA/accounting/parties?filter=overdue");
+  ok("...the Overview's Customers overdue card opens it filtered", run("state.parties.side") === "customers" && run("state.parties.filter") === "overdue" && loc.hash === "#/AAA/accounting/parties?filter=overdue", loc.hash);
+  await visit("#/AAA/accounting/parties?tab=suppliers&filter=due");
+  ok("...and its Suppliers due card on the suppliers side", run("state.parties.side") === "suppliers" && run("state.parties.filter") === "due" && loc.hash === "#/AAA/accounting/parties?tab=suppliers&filter=due", loc.hash);
+  ok("...a filter of another page is not kept", run(`JSON.stringify(parseAddr("#/AAA/accounting/parties?filter=to_explain").params)`) === "{}" && run(`JSON.stringify(parseAddr("#/AAA/2026-10/accounting/bank?filter=overdue").params)`) === "{}");
   await visit("#/AAA/2026-10/accounting/parties?tab=suppliers");
-  ok("...the suppliers side by its filter", run("state.books.side") === "suppliers" && loc.hash === "#/AAA/2026-10/accounting/parties?tab=suppliers", loc.hash);
-  await visit("#/AAA/2026-10/accounting/statutory?from=2026-01-01&to=2026-02-01");
-  ok("Statutory payables lands on the Books Statutory tab with its dates", run("state.view") === "statutory" && run("state.books.tab") === "statutory" && run("state.books.from") === "2026-01-01" && run("state.books.to") === "2026-02-01"
-    && loc.hash === "#/AAA/2026-10/accounting/statutory?from=2026-01-01&to=2026-02-01", loc.hash);
-  await run(`state.books.tab = "tb"; syncAddr()`);
-  ok("a Books tab picked on it makes the page Books again, with the Books address", run("state.view") === "books" && loc.hash === "#/AAA/accounting/books?tab=tb&from=2026-01-01&to=2026-02-01", loc.hash);
+  ok("...an address of before slice 7, with a month, still opens it, written without the month", run("state.view") === "parties" && run("state.parties.side") === "suppliers" && loc.hash === "#/AAA/accounting/parties?tab=suppliers", loc.hash);
+  await visit("#/AAA/accounting/statutory?from=2026-01-01&to=2026-02-01");
+  ok("Statutory payables is its own page (slice 7), with its dates", run("state.view") === "statutory" && run("state.stat.from") === "2026-01-01" && run("state.stat.to") === "2026-02-01"
+    && run("ROUTES.statutory.draw() === viewStatutory") && loc.hash === "#/AAA/accounting/statutory?from=2026-01-01&to=2026-02-01", loc.hash);
+  await visit("#/AAA/accounting/books?tab=statutory&from=2026-03-01");
+  ok("a Books address of before slice 7 naming its Statutory tab opens Statutory payables, with its dates", run("state.view") === "statutory" && run("state.stat.from") === "2026-03-01"
+    && loc.hash === "#/AAA/accounting/statutory?from=2026-03-01", loc.hash);
+  await visit("#/AAA/accounting/books?tab=suppliers");
+  ok("...and one naming its Suppliers tab opens Customers and suppliers on the suppliers side", run("state.view") === "parties" && run("state.parties.side") === "suppliers" && loc.hash === "#/AAA/accounting/parties?tab=suppliers", loc.hash);
+  await visit("#/AAA/accounting/books?tab=customers");
+  ok("...its Customers tab the customers side", run("state.view") === "parties" && run("state.parties.side") === "customers" && loc.hash === "#/AAA/accounting/parties", loc.hash);
   { run("__drawn.length = 0"); await visit("#/AAA/2026-10/accounting/einvoices");
     ok("e-Invoices for a company Kept in SQL Account is its own page (slice 6), drawn once at its own address, not the SQL import page", run("__drawn").length === 1 && run("__drawn")[0] === "einvoices:1:2026-10" && run("ROUTES.einvoices.draw() === viewEinvoices") && run("ROUTES.einvoices.draw() !== viewSql") && loc.hash === "#/AAA/2026-10/accounting/einvoices", run("__drawn") + loc.hash);
     run("__drawn.length = 0; globalThis.__stubEinvoices = viewEinvoices; viewEinvoices = __realEinvoices"); await visit("#/BBB/2026-10/accounting/einvoices"); run("viewEinvoices = __stubEinvoices");
@@ -299,7 +313,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     ok("...a tab it doesn't have is not kept", run(`JSON.stringify(parseAddr("#/AAA/2026-10/accounting/einvoices?tab=unpaid").params)`) === "{}" && run(`JSON.stringify(parseAddr("#/AAA/2026-10/accounting/einvoices?tab=received").params)`) === '{"tab":"received"}'); }
   await visit("#/AAA/2026-10/payments/checklist");
   ok("Monthly checklist is its own page from slice 2", loc.hash === "#/AAA/2026-10/payments/checklist" && E.got().view === "checklist");
-  for (const bad of ["#/AAA/2026-10/hr/staff", "#/AAA/hr/staff/S1", "#/all/hr/staff", "#/AAA/accounting/parties", "#/AAA/2026-10/accounting/statutory/x", "#/AAA/2026-10/accounting/sales"])
+  for (const bad of ["#/AAA/2026-10/hr/staff", "#/AAA/hr/staff/S1", "#/all/hr/staff", "#/AAA/accounting/einvoices", "#/AAA/accounting/statutory/x", "#/all/accounting/parties", "#/AAA/2026-10/accounting/sales"])
     ok(`${bad} is not an address`, run(`parseAddr(${JSON.stringify(bad)})`) === null, run(`JSON.stringify(parseAddr(${JSON.stringify(bad)}))`));
 
   // ---- Back and Forward ----
@@ -359,8 +373,12 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok("closing the drawer takes it out again", loc.hash === "#/admin/setup/guess_words" && run("state.setup.id") === null, loc.hash);
   await run(`go("books", 1)`); await run(`state.books.entity = 2; state.books.tab = "pl"; state.books.from = "2026-01-01"; syncAddr()`);
   ok("a Books tab change is written in place (dates belong to the company they were set for)", loc.hash === "#/AAA/accounting/books?tab=pl", loc.hash);
-  await run(`state.books.entity = 1; state.books.from = "2026-01-01"; state.books.to = "2026-02-28"; state.books.tab = "parties"; state.books.side = "suppliers"; syncAddr()`);
-  ok("Books dates and the suppliers side are written", loc.hash === "#/AAA/accounting/books?tab=suppliers&from=2026-01-01&to=2026-02-28", loc.hash);
+  await run(`state.books.entity = 1; state.books.from = "2026-01-01"; state.books.to = "2026-02-28"; state.books.tab = "bs"; syncAddr()`);
+  ok("Books dates are written", loc.hash === "#/AAA/accounting/books?tab=bs&from=2026-01-01&to=2026-02-28", loc.hash);
+  await run(`go("parties", 1)`); await run(`state.parties.from = "2026-01-01"; state.parties.side = "suppliers"; state.parties.filter = "due"; syncAddr()`);
+  ok("Customers and suppliers writes its side, the card's view and its dates", loc.hash === "#/AAA/accounting/parties?tab=suppliers&filter=due&from=2026-01-01", loc.hash);
+  await run(`go("statutory", 1)`); await run(`state.stat.from = "2026-04-01"; state.stat.to = "2026-05-20"; syncAddr()`);
+  ok("Statutory payables writes its dates", loc.hash === "#/AAA/accounting/statutory?from=2026-04-01&to=2026-05-20", loc.hash);
   await run(`go("bank", 1)`); await run(`state.addr.params.account = "9"; syncAddr()`);
   ok("a bank account pick is written", loc.hash === "#/AAA/2026-10/accounting/bank?account=9", loc.hash);
 
@@ -406,7 +424,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     [{ view: "budget", as_at: "2026-10-05" }, "#/AAA/2026-10/payments/budget?as_at=2026-10-05"],
     [{ view: "sql" }, "#/AAA/2026-10/accounting/sql"],
     [{ view: "audit" }, "#/AAA/2026-10/admin/audit-pack"],
-    [{ view: "books", tab: "statutory", from: "2026-09-01", to: "2026-10-05" }, "#/AAA/accounting/books?tab=statutory&from=2026-09-01&to=2026-10-05"],
+    [{ view: "statutory", from: "2026-09-01", to: "2026-10-05" }, "#/AAA/accounting/statutory?from=2026-09-01&to=2026-10-05"],
+    [{ view: "parties", filter: "overdue" }, "#/AAA/accounting/parties?filter=overdue"],
+    [{ view: "books", tab: "gl", from: "2026-09-01" }, "#/AAA/accounting/books?tab=gl&from=2026-09-01"],
     [{ view: "payroll" }, "#/AAA/2026-10/hr/payroll/workbook"],
     [{ view: "settings", entity_id: null, month: null }, "#/admin/backup"],
   ];
@@ -414,15 +434,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const g = { entity_id: 1, month: "2026-10", ...g0, view: lands || g0.view }, p = run(`linkPlace(${JSON.stringify({ entity_id: 1, month: "2026-10", ...g0 })})`), a = run(`addrOf(linkPlace(${JSON.stringify({ entity_id: 1, month: "2026-10", ...g0 })}))`), q = run(`parseAddr(${JSON.stringify(a)})`);
     ok(`Next up go ${JSON.stringify(g0)} is ${want}`, a === want, a);
     ok(`...and ${a} reads back to the same place`, q && q.view === g.view && same(q.params, run(`cleanParams(${JSON.stringify(g.view)}, ${JSON.stringify(p.params)})`)) && String(q.id ?? "") === String(p.id ?? "")
-       && (["settings", "trail", "setup"].includes(g.view) ? q.entity === null : q.entity === 1) && (["settings", "books"].includes(g.view) ? q.month === null : q.month === "2026-10"), JSON.stringify(q));
+       && (["settings", "trail", "setup"].includes(g.view) ? q.entity === null : q.entity === 1) && (["settings", "books", "parties", "statutory"].includes(g.view) ? q.month === null : q.month === "2026-10"), JSON.stringify(q));
     await visit("#/BBB/2026-03/overview");
     await run(`goTo(${JSON.stringify({ entity_id: 1, month: "2026-10", ...g0 })})`); await settle();
     const s = snap();
-    ok(`goTo(${JSON.stringify(g0)}) lands there and writes it`, loc.hash === want && s.view === g.view && (g.view === "settings" || s.entity === 1) && (["settings", "books"].includes(g.view) || s.month === "2026-10")
+    ok(`goTo(${JSON.stringify(g0)}) lands there and writes it`, loc.hash === want && s.view === g.view && (g.view === "settings" || s.entity === 1) && (["settings", "books", "parties", "statutory"].includes(g.view) || s.month === "2026-10")
        && (g0.payment_id ? s.open === 21 : s.open == null) && (g0.payment_ids ? s.markIds === "21,22" : g0.filter === "overdue_tasks" ? s.markTask && !s.markPay : g0.filter && g.view === "entity" ? s.markPay : g0.task_id ? s.markTask : true)
        && (g0.tab ? s.tab2 === g0.tab : true)
        && (g.view === "bank" ? s.bankOnly === (g0.filter === "to_explain") && s.focus === (g0.account_id || null) : true)
-       && (g.view === "budget" ? s.asAt === g0.as_at : true) && (g.view === "books" ? s.tab === "statutory" && s.from === g0.from && s.to === g0.to : true), JSON.stringify(s) + loc.hash);
+       && (g.view === "budget" ? s.asAt === g0.as_at : true) && (g.view === "books" ? s.tab === "ledger" && s.from === g0.from : true)
+       && (g.view === "statutory" ? s.sfrom === g0.from && s.sto === g0.to : true) && (g.view === "parties" ? s.pfilter === g0.filter && s.pside === "customers" : true), JSON.stringify(s) + loc.hash);
   }
   for (const [kind, want] of [["paid_missing", "#/AAA/2026-10/admin/audit-pack"], ["unmatched_lines", "#/AAA/2026-10/accounting/bank?filter=to_explain"], ["not_in_sql", "#/AAA/2026-10/payments/register?tab=nosql"],
     ["part_paid", "#/AAA/2026-10/payments/register?mark=part_paid&tab=attention"], ["overdue_tasks", "#/AAA/2026-10/payments/checklist?mark=overdue_tasks"], ["not_on_statement", "#/AAA/2026-10/payments/register?mark=not_on_statement"],
@@ -434,13 +455,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // ---- refresh: booting with an address ----
   const BOOTS = [["#/AAA/2026-09/payments/register?mark=past_legal", s => s.view === "entity" && s.month === "2026-09" && s.entity === 1 && s.markPay],
     ["#/BBB/2026-07/accounting/bank?filter=to_explain&account=5", s => s.view === "bank" && s.entity === 2 && s.month === "2026-07" && s.bankOnly && s.focus === 5],
-    ["#/AAA/accounting/books?tab=statutory&from=2026-01-01&to=2026-02-01", s => s.view === "books" && s.tab === "statutory" && s.from === "2026-01-01"],
+    ["#/AAA/accounting/statutory?from=2026-01-01&to=2026-02-01", s => s.view === "statutory" && s.sfrom === "2026-01-01" && s.sto === "2026-02-01"],
+    ["#/AAA/accounting/parties?tab=suppliers&filter=due", s => s.view === "parties" && s.pside === "suppliers" && s.pfilter === "due"],
+    ["#/AAA/accounting/books?tab=gl&from=2026-01-01", s => s.view === "books" && s.tab === "ledger" && s.from === "2026-01-01"],
     ["#/admin/setup/entities/2", s => s.view === "setup" && s.opened === "entities:2"], ["#/admin/audit-trail", s => s.view === "trail"],
     ["#/all/2026-06/overview", s => s.view === "overview" && s.month === "2026-06" && s.all]];
   for (const [a, test] of BOOTS) {
     const F = mkEnv(a), r = F.run;
     await r("routerBoot()"); await wait(25);
     const s = r(`({ view: state.view, entity: state.entity, month: state.month, markPay: !!state.mark?.pay, bankOnly: state.bankOnly, focus: state.focusBank?.account ?? null, tab: state.books.tab, from: state.books.from,
+      sfrom: state.stat.from, sto: state.stat.to, pside: state.parties.side, pfilter: state.parties.filter,
       opened: (__opened[__opened.length - 1] || []).join(":"), all: state.addr.all })`);
     ok(`refresh on ${a} lands on the page, month and filter`, test(s) && F.loc.hash === a && F.hist.e.length === 1 && F.drawn() === 1, JSON.stringify(s) + F.loc.hash);
     E.seen.push(...F.seen);

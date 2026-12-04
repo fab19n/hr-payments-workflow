@@ -44,7 +44,9 @@ function setupNavHtml(T, active, groups = setupGroups(T)) {
 // The head of a Setup page: the group, the section, its sentence, and its buttons (design/canvas/Setup.dc.html).
 function setupHead(kind, spec, { title, intro, actions = "" } = {}) {
   const words = intro === undefined ? spec?.intro : intro;
-  return `<div class="pg-head st-head"><div class="pg-words"><span class="eyebrow">${esc(setupGroupOf(kind))}</span><h1 id="pg-h1" tabindex="-1">${esc(title ?? sectionLabel(spec))}</h1>${words ? `<p class="note">${esc(words)}</p>` : ""}</div>${actions ? `<div class="row pg-actions">${actions}</div>` : ""}</div>`;
+  // Statutory accounts says where they are checked: Accounting › Statutory payables (slice 7, SetupStatutory.dc.html).
+  const checked = spec?.checked_on ? `<p class="note">Checked on <a href="${esc(menuHref(MENU_BY_PAGE["accounting/statutory"]))}">Accounting › Statutory payables</a>, where a kind with no account here shows as Not set up.</p>` : "";
+  return `<div class="pg-head st-head"><div class="pg-words"><span class="eyebrow">${esc(setupGroupOf(kind))}</span><h1 id="pg-h1" tabindex="-1">${esc(title ?? sectionLabel(spec))}</h1>${words ? `<p class="note">${esc(words)}</p>` : ""}${checked}</div>${actions ? `<div class="row pg-actions">${actions}</div>` : ""}</div>`;
 }
 
 // A section for companies Kept in SQL Account only, reached by an old link or bookmark for a company Kept here: the page says it is

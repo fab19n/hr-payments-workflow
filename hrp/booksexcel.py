@@ -50,7 +50,7 @@ def last_read(con, ent):
 def source_line(con, ent):
     """Where the figures come from, in one sentence."""
     if ent["uses_sql"] is not None and not ent["uses_sql"]:
-        return "Books kept in this app: this company's books are not kept in SQL Account."
+        return "Kept here: this company's books are entered in this app"
     at = last_read(con, ent)
     if not at:
         return "Mirrored from SQL Account: nothing has been read from SQL yet."
@@ -99,6 +99,12 @@ def _notes(ws, r, notes):
     return r
 
 
+TB_STATE_WORDS = {"balanced": "Balances: the debits and credits are equal.",
+                  "unbalanced": "Doesn't balance (see the notes below).",
+                  "unknown": "Can't be totalled: an opening balance is missing (see the notes below).",
+                  "empty": "Nothing to total: no account has a balance or a line in this period."}
+
+
 def _file(ent, words, day, at=False):
     """A safe file name: '<CODE> Trial balance to 31-01-2026.xlsx'. Only the words are shortened when they are long (an
     account code typed into the address), so the date always stays in the name."""
@@ -134,7 +140,7 @@ def trial_balance(con, ent, d_from=None, d_to=None, rollup=False):
     vals = ["Total", "", _rm(t["opening_dr_sen"]), _rm(t["opening_cr_sen"]), _rm(t["dr_sen"]), _rm(t["cr_sen"])]
     vals += ([_rm(t["reset_sen"])] if resets else []) + [_rm(t["closing_dr_sen"]), _rm(t["closing_cr_sen"])]
     r = _row(ws, r, vals, fmts, bold=True) + 1
-    _put(ws, r, 1, "Balances: the debits and credits are equal." if d["balanced"] else "Doesn't balance (see the notes below).", bold=True)
+    _put(ws, r, 1, TB_STATE_WORDS[d["state"]], bold=True)
     r += 1
     if ent["uses_sql"]:
         ch = books.check_against_sql(con, ent["id"], d["from"], d["to"])

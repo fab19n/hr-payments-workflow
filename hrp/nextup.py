@@ -391,11 +391,16 @@ _COLLECTED_WITH = {"socso": ("socso", "eis", "skbbk")}
 def _unpaid_statutory(con, e):
     """{(kind, payroll month)} of the company's statutory payments entered and not paid yet, in months open (not filed, not
     before tracking): rule 14 says nothing about these, as their own payment row stands for them (the one-row rule). A
-    payment whose name names no kind stands for none, so rule 14 still shows."""
+    payment whose name names no kind stands for none, so rule 14 still shows. An unpaid payment of a pay type (a salary,
+    which has no legal due day of its own) stands for its month's net pay (Net salaries payable)."""
     R, out = rulebook.get(con), set()
     for p in con.execute("""SELECT p.*, y.name AS payee_name FROM payments p LEFT JOIN payees y ON y.id = p.payee_id
                             WHERE p.entity_id = ? AND p.direction = 'out' AND p.paid_date IS NULL""", (e["id"],)):
-        if not db.legal_due(p, R) or db.before_tracking(e, p["month"]) or db.closed_at(con, e["id"], p["month"]):
+        if db.before_tracking(e, p["month"]) or db.closed_at(con, e["id"], p["month"]):
+            continue
+        if _is_pay(con, R, p):
+            out.add(("net", p["month"]))
+        if not db.legal_due(p, R):
             continue
         kinds = statutory.kinds_of_name(p["description"]) or statutory.kinds_of_name(p["payee_name"])
         for kind in kinds:  # every kind the name speaks of ("SOCSO & EIS", "KWSP & PERKESO")
@@ -570,13 +575,14 @@ def _checklist(e, m, tasks, B=checklistbook.FROZEN):
 
 
 def _statutory(con, e, today, covered=None):
-    """Rule 14: a statutory payable not paid by its due day, or paid short, in a month tracked (Accounting › Books ›
-    Statutory, statutory.next_up): one row per account and month. Nothing until the company's statutory accounts are
-    confirmed in Setup. Each row opens the tab on its own month to today's, so the month it names is listed there
-    whatever period the tab showed last (its default, this financial year, may start after it). The one-row rule (19
-    November): a kind and month with a statutory payment entered and not paid yet (covered, _unpaid_statutory) has no row
-    here, as that payment's own row stands for it; the row shows when there is no payment to point at (paid short, or
-    never entered)."""
+    """Rule 14: a statutory payable not paid by its due day, or paid short, in a month tracked (Accounting › Statutory
+    payables, statutory.next_up): one row per account and month, "...Check it on Statutory payables." Nothing until the
+    company's statutory accounts are confirmed in Setup. Each row opens Statutory payables on its own month to today's,
+    so the month it names is listed there whatever period the page showed last (its default, this financial year, may
+    start after it). The one-row rule (19 November): a kind and month with a statutory payment entered and not paid yet
+    (covered, _unpaid_statutory) has no row here, as that payment's own row stands for it; the row shows when there is
+    no payment to point at (paid short, or never entered). Net salaries payable is pay: its row says only whether the
+    month's net pay was paid by its due day or in full, with no amount (the "Never on the Overview" list)."""
     if not statutory.ready(con):
         return []
     rows = []
@@ -585,8 +591,14 @@ def _statutory(con, e, today, covered=None):
     for p in found:
         if (p["kind"], p["month"]) in covered:
             continue
-        rows.append(_row(14, e, p["month"], f"{e['code']}: {p['text']} Check it on the Statutory tab.", p["due"], P1,
-                         {"view": "books", "tab": "statutory", "from": f"{p['month']}-01", "to": today.isoformat()},
+        go = {"view": "statutory", "from": f"{p['month']}-01", "to": today.isoformat()}
+        if p["kind"] == "net":
+            words = (f"Net pay for {db.month_label(p['month'])} wasn't paid by {statutory.day_words(p['due'])}."
+                     if p["status"] == "late" else f"Net pay for {db.month_label(p['month'])} isn't paid in full.")
+            rows.append(_row(14, e, p["month"], f"{e['code']}: {words} Check it on Statutory payables.", p["due"], P1, go,
+                             f"{p['kind']}:{p['payable_code']}"))
+            continue
+        rows.append(_row(14, e, p["month"], f"{e['code']}: {p['text']} Check it on Statutory payables.", p["due"], P1, go,
                          f"{p['kind']}:{p['payable_code']}",
                          amount=-p["difference_sen"] / 100, currency="MYR"))
     return rows
