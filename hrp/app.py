@@ -3142,14 +3142,17 @@ def audit_readiness():
     held = c.execute("SELECT COUNT(*) FROM payments WHERE entity_id = ? AND month = ?", (e["id"], month)).fetchone()[0]
     closed = db.closed_at(c, e["id"], month)
     # Filed and no encrypted backup made since: the page's Next step offers one (the trail's backup events, after the trail
-    # row that filed the month; closed_at is to the second, so a time alone can't order the two within one second).
+    # row that filed this company's month; closed_at is to the second, so a time alone can't order the two within one second).
+    # With no such row (filed before the trail recorded it), a backup counts only from the second after the filing: both are
+    # compared to the second, and one made in the same second is not taken as after.
     backed = False
     if closed:
         filed = c.execute("""SELECT MAX(id) FROM audit_row WHERE tbl = 'months' AND op = 'update'
-                             AND json_extract(after, '$.closed_at') = ?""", (closed,)).fetchone()[0]
+                             AND json_extract(after, '$.entity_id') = ? AND json_extract(after, '$.month') = ?
+                             AND json_extract(after, '$.closed_at') = ?""", (e["id"], month, closed)).fetchone()[0]
         backed = c.execute(
             f"""SELECT 1 FROM audit_row WHERE tbl = 'backup' AND op = 'event' AND json_extract(after, '$.encrypted') = 1
-                AND {'id > ?' if filed else 'at > ?'} LIMIT 1""", (filed or closed,)).fetchone() is not None
+                AND {'id > ?' if filed else 'substr(at, 1, 19) > substr(?, 1, 19)'} LIMIT 1""", (filed or closed,)).fetchone() is not None
     return jsonify({"entity": dict(e), "month": month, "label": db.month_label(month), "set_up": _set_up(c, e["id"], month),
                     "payments": held, "closed_at": closed, "backup_after_filed": backed, **r})
 

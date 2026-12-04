@@ -133,6 +133,11 @@ async function viewTrail(main) { return pageDraw("main", draw => trailDraw(draw,
 async function trailDraw(draw, main) {
   const T = state.trail;
   let asked, st, page, outside;
+  // Opened on an entry (Check this pack's Open in the audit trail, or its address): the filters left from before go, once for
+  // that entry, so none of them hides it; filters picked after that stay when the page is drawn again.
+  const at = trailEntryParam();
+  if (at && T.entryFor !== at) T.f = {};
+  T.entryFor = at;
   // The filters and the bank details switch of the page still on show can be changed while this reads: the list and the changes
   // made outside the app are read again until they are the ones for what the boxes painted below will say.
   do {
@@ -171,9 +176,9 @@ function trailFiltersHtml() {
     <label class="field at-q"><span>Search</span><input type="search" data-tf="q" value="${esc(T.f.q || "")}" placeholder="A name, amount, ref or reason"></label>
     <label class="field"><span>From</span><input type="date" data-tf="from" value="${esc(T.f.from || "")}"></label>
     <label class="field"><span>To</span><input type="date" data-tf="to" value="${esc(T.f.to || "")}"></label>
-    <label class="field"><span>Company</span><select data-tf="entity_id">${opt("", "All")}${state.meta.entities.map(e => opt(e.id, e.code, T.f.entity_id)).join("")}</select></label>
-    <label class="field"><span>Record</span><select data-tf="rec">${opt("", "All records")}${(T.labels?.records || []).map(([k, v]) => opt(k, v, T.f.rec)).join("")}</select></label>
-    <label class="field"><span>Made by</span><select data-tf="source">${opt("", "All")}${Object.entries(T.labels?.sources || {}).map(([k, v]) => opt(k, v, T.f.source)).join("")}</select></label>
+    <label class="field"><span>Company</span><select data-tf="entity_id">${opt("", "All", T.f.entity_id)}${state.meta.entities.map(e => opt(e.id, e.code, T.f.entity_id)).join("")}</select></label>
+    <label class="field"><span>Record</span><select data-tf="rec">${opt("", "All records", T.f.rec)}${(T.labels?.records || []).map(([k, v]) => opt(k, v, T.f.rec)).join("")}</select></label>
+    <label class="field"><span>Made by</span><select data-tf="source">${opt("", "All", T.f.source)}${Object.entries(T.labels?.sources || {}).map(([k, v]) => opt(k, v, T.f.source)).join("")}</select></label>
   </div>`;
 }
 // The filters in use, each a chip that takes it away; the entry the trail was opened on is one too.

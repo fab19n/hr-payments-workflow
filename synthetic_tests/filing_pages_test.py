@@ -276,6 +276,11 @@ const hook = what => server("POST", "/__test/" + what, {});
       again: !!$("#packOut").querySelector("[data-ap-again]"), alert: $("#packOut").querySelector(".ap-res")?.getAttribute("role"), button: words("#buildPack"), disabled: $("#buildPack").disabled, toasts: toasts() };
     await open("settings"); await open("audit");
     r.kept = words("#packOut");
+    // the build fails while the page is being drawn again: the page's draw says it, once, and no message says it too
+    calm();
+    const ev = dispatch($("#buildPack"), { type: "click", button: 0 }); const drawing = run(`render()`);
+    await ev.done; await drawing; await idle();
+    r.redrawn = { toasts: toasts(), out: words("#packOut"), whole: run(`pageWhole()`) };
     await hook("mend"); calm();
     await click($("#packOut").querySelector("[data-ap-again]"));
     r.built = { out: words("#packOut"), writes: writes() };
@@ -304,15 +309,22 @@ const hook = what => server("POST", "/__test/" + what, {});
 
   /* ======== Check this pack's Open in the audit trail: the trail on that entry ======== */
   await tryit("entry", async () => {
+    // filters left on the trail from before, one of which would hide the pack's entry
+    run(`state.trail.f = { rec: "payment", q: "Shelving" }`);
     await open("audit");
     await click(main().querySelector("#ap-packs [data-pack-check]"));
     const id = $("#drawer").querySelector("[data-trail-entry]").dataset.trailEntry;
     await click($("#drawer").querySelector("[data-trail-entry]"));
     await idle(200);
     const first = main().querySelector(".tr-head");
-    return { id, view: run(`state.view`), param: run(`state.addr.params.entry`), drawer: $("#drawer").hidden, first: first?.dataset.tx, open: first?.getAttribute("aria-expanded"),
-      body: words(".tr-row .tr-body"), chips: words("#trailChips"), hash: location.hash,
+    const r = { id, view: run(`state.view`), param: run(`state.addr.params.entry`), drawer: $("#drawer").hidden, first: first?.dataset.tx, open: first?.getAttribute("aria-expanded"),
+      body: words(".tr-row .tr-body"), chips: words("#trailChips"), hash: location.hash, f: run(`JSON.stringify(state.trail.f)`),
       older: main().querySelectorAll(".tr-head").every(b => +b.dataset.tx <= +id) };
+    // a filter picked once there stays when the page is drawn again
+    await pick(main().querySelector('select[data-tf="rec"]'), "files");
+    await run(`render()`); await idle();
+    r.picked = { rec: main().querySelector('select[data-tf="rec"]').value, selected: main().querySelectorAll('select[data-tf="rec"] option').filter(o => o.hasAttribute("selected")).map(o => o.value), first: main().querySelector(".tr-head")?.dataset.tx, chips: words("#trailChips") };
+    return r;
   });
 
   /* ======== Mark as filed: what is still open is asked about; then the Next step ======== */
@@ -382,6 +394,7 @@ const hook = what => server("POST", "/__test/" + what, {});
 
   /* ======== the Audit trail ======== */
   await tryit("trail", async () => {
+    run(`state.trail.f = {}`);  // the filter the entry case picked
     await open("trail");
     const rec = main().querySelector('select[data-tf="rec"]');
     const r = { status: words(".at-status"), tone: main().querySelector(".at-status")?.className, recs: rec.querySelectorAll("option").map(o => [o.value, o.textContent]),
@@ -529,6 +542,8 @@ holds("a build that fails says so under the button, with the server's words, a w
       and f["open"]["id"] in (str(shelves), str(taps)) and f["again"] is True and f["alert"] == "alert" and f["toasts"] == [], f)
 holds("the button is ready again after the failure", lambda: f["button"] == "Build audit pack PDF" and f["disabled"] is False, f)
 holds("the failure stays with its company and month when the page is left and opened again", lambda: has(f["kept"], "The pack wasn't built"), f["kept"])
+holds("a build that fails while the page is being drawn again is said once, by the page, with no message as well",
+      lambda: has(f["redrawn"]["out"], "The pack wasn't built") and f["redrawn"]["toasts"] == [] and f["redrawn"]["whole"] is True, f["redrawn"])
 holds("Try again builds it", lambda: has(f["built"]["out"], "Audit pack built") and f["built"]["writes"] == ["POST /api/audit-pack"], f["built"])
 
 p = o["pack"]
@@ -549,6 +564,10 @@ holds("Open in the audit trail opens the trail on that entry: the drawer closes,
       lambda: e["view"] == "trail" and e["param"] == e["id"] and e["drawer"] is True and e["first"] == e["id"] and e["open"] == "true"
       and has(e["body"], f"Entry {e['id']}") and "entry=" in e["hash"], e)
 holds("and the list goes back from it, with a chip saying so", lambda: e["older"] is True and has(e["chips"], f"Entry {e['id']} and older"), e["chips"])
+holds("filters left on the trail from before go when it is opened on the entry, so none hides it",
+      lambda: e["f"] == "{}" and e["first"] == e["id"] and "Record:" not in e["chips"] and "Search:" not in e["chips"], (e["f"], e["first"], e["chips"]))
+holds("a filter picked once there stays when the page is drawn again",
+      lambda: e["picked"]["rec"] == "files" and e["picked"]["selected"] == ["files"] and e["picked"]["first"] == e["id"] and has(e["picked"]["chips"], "Record: Packs, backups and exports", f"Entry {e['id']} and older"), e["picked"])
 
 m = o["filed"]
 holds("Mark as filed asks first, naming what is still open, then offers an encrypted backup",

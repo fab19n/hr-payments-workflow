@@ -192,6 +192,18 @@ function apRepaint(k) {
   return !!out;
 }
 
+// A build that failed is said once: under the button while the page is on show, drawn whole; while that page is being drawn
+// again, by its own draw, which draws the kept result (a message only if that draw doesn't come to be shown); with the page
+// left, in a message.
+async function apFailSaid(k, here, res) {
+  if (here() && apRepaint(k)) return;
+  if (here()) {
+    await pageSettled(here);
+    if (here() && pageWhole() && $("#packOut")) return;
+  }
+  toast(`${res.title}: ${res.text}`, true, { ms: 0 });
+}
+
 async function packBuild() {
   const k = apKey(), me = apMine(k), entity = state.entity, month = state.month, here = pageHere();
   if (me.busy) return;
@@ -203,9 +215,8 @@ async function packBuild() {
     me.res = e.unsure
       ? { kind: "packFail", title: "It isn't known whether the pack was built", text: `${errorWords(e)} Look under Recent packs before building it again.` }
       : { kind: "packFail", title: "The pack wasn't built", text: e.message, where: e.data };
-    // The reason stays under the button while the page is on show; else a message says it.
-    if (!(here() && apRepaint(k))) toast(`${me.res.title}: ${me.res.text}`, true, { ms: 0 });
-    return;
+    // The reason stays under the button while the page is on show; else a message says it (once: apFailSaid).
+    return apFailSaid(k, here, me.res);
   }
   me.busy = null;
   const now = new Date();
@@ -231,8 +242,7 @@ async function packAuditor() {
     me.res = e.unsure
       ? { kind: "audFail", title: "It isn't known whether the package was built", text: `${errorWords(e)} Check before building it again.` }
       : { kind: "audFail", title: "The package wasn't built", text: e.message, where: e.data };
-    if (!(here() && apRepaint(k))) toast(`${me.res.title}: ${me.res.text}`, true, { ms: 0 });
-    return;
+    return apFailSaid(k, here, me.res);
   }
   me.busy = null;
   const said = `Auditor package built (${r.files} files${r.left_out ? `, ${r.left_out} left out because they changed or are missing` : ""})`;

@@ -29,6 +29,7 @@ config.SETTINGS.pop("backup_dir", None)  # no copy anywhere else
 
 (tmp / "seed.json").write_text(json.dumps({"entities": [
     {"code": "QMH", "name": "Quillmoor Holdings Sdn Bhd", "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-410"}]},
+    {"code": "QMN", "name": "Quillmoor Notions Sdn Bhd", "uses_sql": False, "accounts": [{"label": "Current", "bank": "Sample Bank", "number": "000-420"}]},
 ]}), encoding="utf-8")
 db.init()
 
@@ -140,5 +141,42 @@ check("a backup on this PC only after filing doesn't count",
       j("get", "/api/audit-readiness?entity_id=1&month=2026-10")["backup_after_filed"] is False)
 j("post", "/api/backup", json={"password": PW})
 check("an encrypted backup after filing does", j("get", "/api/audit-readiness?entity_id=1&month=2026-10")["backup_after_filed"] is True)
+
+# ---------- the filing looked up is this company's month's, never another's filed in the same second ----------
+real_now = db.now
+SAME = "2026-11-20T09:30:00"
+for e in (1, 2):
+    j("post", "/api/months/open", json={"entity_id": e, "month": "2026-11", "auto": True})
+db.now = lambda: SAME
+j("post", "/api/months/close", json={"entity_id": 1, "month": "2026-11", "closed": True})
+db.now = real_now
+j("post", "/api/backup", json={"password": PW})
+db.now = lambda: SAME
+j("post", "/api/months/close", json={"entity_id": 2, "month": "2026-11", "closed": True})  # another company, the same second, after the backup
+db.now = real_now
+r1 = j("get", "/api/audit-readiness?entity_id=1&month=2026-11")
+r2 = j("get", "/api/audit-readiness?entity_id=2&month=2026-11")
+check("two companies' months filed in the same second: each is told by its own filing",
+      r1["closed_at"] == r2["closed_at"] == SAME and r1["backup_after_filed"] is True and r2["backup_after_filed"] is False,
+      (r1["backup_after_filed"], r2["backup_after_filed"]))
+
+# ---------- a month filed with no filing in the trail: a backup counts only from the second after ----------
+import sqlite3  # noqa: E402
+with sqlite3.connect(config.DB_PATH) as raw:
+    last = raw.execute("SELECT at FROM audit_row WHERE tbl = 'backup' AND op = 'event' ORDER BY id DESC LIMIT 1").fetchone()[0]
+    same_second = last[:19]
+    t = last[11:19].split(":")
+    secs = int(t[0]) * 3600 + int(t[1]) * 60 + int(t[2]) - 1
+    second_before = f"{last[:11]}{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}" if secs >= 0 else None
+    # rows put in by another program: no update row of the trail files them
+    raw.execute("INSERT INTO months (entity_id, month, generated_at, closed_at) VALUES (2, '2026-08', ?, ?)", (same_second, same_second))
+    if second_before:
+        raw.execute("INSERT INTO months (entity_id, month, generated_at, closed_at) VALUES (2, '2026-07', ?, ?)", (second_before, second_before))
+r = j("get", "/api/audit-readiness?entity_id=2&month=2026-08")
+check("with no filing in the trail, a backup made in the same second as the filing is not taken as after it",
+      r["closed_at"] == same_second and r["backup_after_filed"] is False, (last, r["closed_at"], r["backup_after_filed"]))
+if second_before:
+    r = j("get", "/api/audit-readiness?entity_id=2&month=2026-07")
+    check("and one made the second after is", r["backup_after_filed"] is True, (last, r["closed_at"]))
 
 print(f"\n{len(passed)} passed")

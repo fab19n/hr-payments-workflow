@@ -84,5 +84,6 @@ function fixIt(where, id) {
 // Open in the audit trail: the trail on that entry (and older ones), with the entry opened.
 async function openTrailEntry(id) {
   if (!(await closeDrawer())) return;
+  state.trail.entryFor = null;  // the trail's draw clears the filters left from before, so none hides the entry (pages/trail.js)
   return navigate({ view: "trail", entity: null, month: state.month, sub: null, id: null, params: { entry: String(id) } }, { fresh: true });
 }

@@ -105,4 +105,22 @@ actor = q("SELECT actor FROM audit_tx ORDER BY id DESC LIMIT 1")[0]["actor"]
 check("each activity line says who added it, as the trail entry that added it names them",
       act and all("who" in a for a in act) and any(a["who"] == actor for a in act), act[:3])
 
+# ---------- the trail opened on an entry: the Excel export starts there, as the list does ----------
+import io  # noqa: E402
+
+from openpyxl import load_workbook  # noqa: E402
+
+for _ in range(3):
+    j("post", "/api/audit/check")
+every = [e["id"] for e in j("get", "/api/audit")["entries"]]
+at = every[2]
+listed = [e["id"] for e in j("get", f"/api/audit?before_id={at + 1}")["entries"]]
+xr = client.get(BASE + f"/api/audit/export.xlsx?before_id={at + 1}", headers=H)
+sheet = load_workbook(io.BytesIO(xr.data)).active
+head = [c.value for c in next(sheet.iter_rows(min_row=1, max_row=1))]
+col = next(i for i, v in enumerate(head) if v and "entry" in str(v).lower())
+exported = sorted({r[col] for r in sheet.iter_rows(min_row=2, values_only=True) if isinstance(r[col], int)}, reverse=True)
+check("opened on an entry, the export holds that entry and older ones, the same as the list, never a newer one",
+      listed and listed[0] == at and exported == sorted(listed, reverse=True) and max(exported) == at, (at, listed[:5], exported[:5], head))
+
 print(f"\n{len(passed)} passed")

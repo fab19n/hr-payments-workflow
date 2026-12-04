@@ -449,8 +449,9 @@ def backups(con, limit=BACKUPS_SHOWN):
 
 def export_rows(con, f, show=False, cap=5000):
     """Rows for the Excel export: one per field changed (an event: one per detail), for the entries the filters find
-    (at most cap entries; baselines are summarised in one row)."""
-    rows, before_id, n, cut = [], None, 0, False
+    (at most cap entries; baselines are summarised in one row). A before_id in the filters (the trail opened on an entry)
+    is where it starts, as the list does."""
+    rows, before_id, n, cut = [], f.get("before_id"), 0, False
     while n < cap:
         page = entries(con, {**f, "before_id": before_id}, limit=min(500, cap - n))
         for e in page["entries"]:
