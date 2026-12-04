@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 tmp = Path(tempfile.mkdtemp(prefix="hrp-parties-view-test-"))
@@ -30,6 +31,7 @@ config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings
 
 (tmp / "seed.json").write_text(json.dumps({"entities": [
     {"code": "QCV", "name": "Quillmoor Ledger Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-461"}]},
+    {"code": "QCW", "name": "Quillmoor Ageing Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-462"}]},
 ]}), encoding="utf-8")
 
 
@@ -125,6 +127,39 @@ bad = j("get", f"/api/books/parties?entity={QCV}&side=suppliers&view=overdue", e
 check("...the overdue view is of customers, the due view of suppliers, said in words", "overdue view is of customers" in bad["error"], bad)
 check("...and reading writes nothing", q("SELECT COUNT(*) AS n FROM audit_row")[0]["n"] == trail)
 
+# ---------- 2b. a card link carries no To date: the view is as at today, as the card counts ----------
+# A company whose journal kept ends 4 days ago, with an invoice of 1,000.00 dated 33 days ago: 29 days old at the
+# journal's end (not overdue), 33 days old today, so the Overview's card (as at today) counts it overdue. The period's
+# To stays the journal's last day; the view is worked out as at today.
+QCW = q("SELECT id FROM entities WHERE code = 'QCW'")[0]["id"]
+TODAY = date.today()
+E, INV = (TODAY - timedelta(days=4)).isoformat(), (TODAY - timedelta(days=33)).isoformat()
+con.arm("user", "test: a company whose journal kept ends before today")
+START = (TODAY - timedelta(days=60)).isoformat()
+for a in (("100-0000", "SHARE CAPITAL", "equity", None, "CP"), ("300-0000", "TRADE DEBTORS", "asset", "debtor_control", "CA"),
+          ("310-1000", "BANK-EXAMPLE 0002", "asset", "bank", "CA"), ("500-0000", "SALES", "income", None, "SL")):
+    con.execute("INSERT INTO gl_accounts (entity_id, code, name, type, special, sql_type) VALUES (?, ?, ?, ?, ?, ?)", (QCW, *a))
+tw = ledger.new_batch(con, QCW, origin="sql", report="trial_balance", sql_import_id=imp, file_name="tb-w.xlsx", period_from=START, period_to=E)
+ledger.put_openings(con, QCW, tw, START, "sql_tb", [{"code": "310-1000", "dr_sen": S(100), "cr_sen": 0},
+                                                    {"code": "100-0000", "dr_sen": 0, "cr_sen": S(100)}], True)
+con.execute("INSERT INTO parties (entity_id, kind, name, sql_code, gl_code) VALUES (?, 'customer', 'Example Damson Goods - sample', '300-D0001', '300-0000')", (QCW,))
+jw = ledger.new_batch(con, QCW, origin="sql", report="journal", sql_import_id=imp, file_name="jot-w.xlsx", period_from=START,
+                      period_to=E, period_source="printed", sections=[{"label": "Sales Journal", "book": "sales"}])
+ledger.put_document(con, QCW, jw, {"doc_no": "IV-0101", "doc_date": INV, "book": "sales", "lines": [
+    {"code": "300-D0001", "dr_sen": S(1000), "cr_sen": 0}, {"code": "500-0000", "dr_sen": 0, "cr_sen": S(1000)}]})
+con.commit()
+con.disarm()
+ent_w = con.execute("SELECT * FROM entities WHERE id = ?", (QCW,)).fetchone()
+cw = overview.customers(con, ent_w, TODAY.isoformat()[:7], TODAY)
+check("(the Overview's card, as at today, counts the 33-day-old invoice overdue)", cw["overdue_sen"] == S(1000) and cw["overdue_count"] == 1, cw)
+dw = j("get", f"/api/books/parties?entity={QCW}&side=customers&view=overdue")
+check("a filter view asked for with no To date is worked out as at today, the card's own figure",
+      dw["view"]["as_at"] == TODAY.isoformat() and dw["view"]["card"]["overdue_sen"] == cw["overdue_sen"]
+      and dw["view"]["card"]["overdue_count"] == cw["overdue_count"] and dw["view"]["codes"]["300-D0001"]["overdue_sen"] == S(1000), dw["view"])
+check("...while the period's To stays the journal's last day", dw["to"] == E, dw.get("to"))
+dw2 = j("get", f"/api/books/parties?entity={QCW}&to={E}&side=customers&view=overdue")
+check("...and a To date given still sets the day the view is as at", dw2["view"]["as_at"] == E and dw2["view"]["card"]["overdue_sen"] == 0, dw2["view"])
+
 # ---------- 3. the page draws exactly what the card counts ----------
 bundle = app_bundle(tmp / "app.js")
 probe = r"""
@@ -135,20 +170,21 @@ const document = { querySelector: () => el("x"), querySelectorAll: () => [], get
 const ctx = vm.createContext({ document, fetch: () => new Promise(() => {}), console, setTimeout, clearTimeout, URLSearchParams, FormData: class {},
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, window: { print() {} } });
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
-const [cust, sup, all] = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
-ctx.__a = cust; ctx.__b = sup; ctx.__c = all;
+const [cust, sup, all, late] = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+ctx.__a = cust; ctx.__b = sup; ctx.__c = all; ctx.__d = late;
 vm.runInContext(`state.meta = { entities: [{ id: 1, code: "QCV", name: "Quillmoor Ledger Sdn Bhd", uses_sql: 1, active: 1, accounts: [] }] }; state.entity = 1;`, ctx);
 const out = {};
 out.over = vm.runInContext(`Object.assign(state.parties, { side: "customers", filter: "overdue" }); partiesHtml(__a)`, ctx);
 out.due = vm.runInContext(`Object.assign(state.parties, { side: "suppliers", filter: "due" }); partiesHtml(__b)`, ctx);
 out.all = vm.runInContext(`Object.assign(state.parties, { side: "customers", filter: null }); partiesHtml(__c)`, ctx);
+out.late = vm.runInContext(`Object.assign(state.parties, { side: "customers", filter: "overdue" }); partiesHtml(__d)`, ctx);
 console.log(JSON.stringify(out));
 """
 (tmp / "probe.js").write_text(probe, encoding="utf-8")
 plain = j("get", f"/api/books/parties?entity={QCV}&to={AS_AT}&side=customers")
-(tmp / "answers.json").write_text(json.dumps([d, ds, plain]), encoding="utf-8")
+(tmp / "answers.json").write_text(json.dumps([d, ds, plain, dw]), encoding="utf-8")
 out = subprocess.run(["node", str(tmp / "probe.js"), bundle, str(tmp / "answers.json")], capture_output=True, text=True, encoding="utf-8", timeout=60)
-h = json.loads(out.stdout) if out.returncode == 0 else {"over": "", "due": "", "all": ""}
+h = json.loads(out.stdout) if out.returncode == 0 else {"over": "", "due": "", "all": "", "late": ""}
 check("the page drew the three lists", all(h.values()), out.stderr[:800])
 o = h["over"]
 check("Customers overdue lists the customers the card counts, not the one with nothing older than 30 days",
@@ -165,5 +201,8 @@ check("Suppliers due names what is overdue and what is due within 14 days, and t
 a = h["all"]
 check("with no filter every customer is listed, with no filter strip",
       all(f'data-bk-party="300-A000{i}"' in a for i in (1, 2, 3)) and "data-pt-fclear" not in a and "Customers overdue" not in a, a[:600])
+w = h["late"]
+check("a card link's page quotes the card's own figure as at today: 1 balance, 1,000.00, and lists that customer",
+      "card counts them: 1 balance, 1,000.00." in w and 'data-bk-party="300-D0001"' in w, w[:900])
 con.close()
 print("All parties view tests passed.")

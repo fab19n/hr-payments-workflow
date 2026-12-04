@@ -116,7 +116,8 @@ function partiesHtml(d) {
   };
   let strip = "";
   if (V) {
-    const card = V.card, n = d.controls.reduce((a, c) => a + c.rows.filter(inView).length, 0);
+    // the card's own figures, as at the day it counts (today, or the To date given), never a count of the rows shown
+    const card = V.card, n = card.overdue_count;
     const bt = card.before_tracking_sen ? ` Balances from before tracking (${rmPlain(card.before_tracking_sen)}) are shown apart, never as overdue.` : "";
     const text = filt === "overdue"
       ? `As at ${fmtDate(V.as_at)}, as the Overview's Customers overdue card counts them: ${n} ${n === 1 ? "balance" : "balances"}, ${rmPlain(card.overdue_sen)}. Customers with nothing older than 30 days are hidden.${bt}`

@@ -161,7 +161,18 @@ function stCard(d, a) {
     <p class="note">Owed at ${esc(fmtDate(a.opening_day))}: ${esc(owed)}</p>
     <div class="tbl-wrap bk-wide"><table class="st-table"><caption class="sr-only">${esc(caption)}</caption><thead><tr><th scope="col">${net ? "Payroll month" : "Month"}</th><th scope="col" class="num">${net ? "Net pay" : "Withheld"}</th>${hasEmp ? `<th scope="col" class="num">Employer share</th>` : ""}<th scope="col" class="num">Paid</th><th scope="col" class="num">Difference</th><th scope="col" class="num">Balance at due date</th><th scope="col">Status</th><th scope="col">Payment voucher</th><th scope="col">Tracker payment</th></tr></thead>
     <tbody>${body || `<tr><td colspan="${span}" class="empty">No months in this period.</td></tr>`}</tbody></table></div>
-    ${bkNotes(a.notes)}</div>`;
+    ${stOther(a)}${bkNotes(a.notes)}</div>`;
+}
+
+// Net pay only: the entries on the account that aren't net pay (a credit from a document that isn't a payroll journal, and
+// the debits that clear it), listed apart: the check leaves them out.
+function stOther(a) {
+  if (!a.other || !a.other.length) return "";
+  const rows = a.other.map(x => `<tr><td data-label="Date">${esc(fmtDate(x.date))}</td><td data-label="Document"><span class="mono">${esc(x.doc_no)}</span></td><td data-label="Description">${esc(x.description || "")}</td>
+    <td class="num" data-label="Credit">${x.amount_sen > 0 ? rmPlain(x.amount_sen) : ""}</td><td class="num" data-label="Debit">${x.amount_sen < 0 ? rmPlain(-x.amount_sen) : ""}</td></tr>`).join("");
+  return `<details class="st-other"><summary>Other entries on this account (${a.other.length})</summary><p class="note">${esc(a.other_text || "")}</p>
+    <div class="tbl-wrap"><table class="st-table"><caption class="sr-only">Other entries on ${esc(a.payable_code)}, not net pay</caption><thead><tr><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Description</th><th scope="col" class="num">Credit</th><th scope="col" class="num">Debit</th></tr></thead>
+    <tbody>${rows}</tbody></table></div></details>`;
 }
 
 // Use these accounts (all suggestions), or Use this account (one): added as Setup would add them, then the check is drawn.

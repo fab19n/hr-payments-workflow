@@ -84,7 +84,8 @@ CHART = [("100-0000", "SHARE CAPITAL", "equity", None, "CP"), ("150-0000", "RETA
          ("400-0000", "TRADE CREDITORS", "liability", "creditor_control", "CL"), ("420-1001", "EPF - PAYABLE", "liability", None, "CL"),
          ("420-1006", "ZAKAT PAYABLE", "liability", None, "CL"), ("420-2001", "SALARY PAYABLE", "liability", None, "CL"),
          ("500-0000", "SALES", "income", None, "SL"), ("600-0000", "PURCHASES", "expense", None, "CO"),
-         ("900-E001", "EPF - EMPLOYER", "expense", None, "EP"), ("9S0-T002", "SALARY - EXAMPLE", "expense", None, "EP")]
+         ("900-E001", "EPF - EMPLOYER", "expense", None, "EP"), ("9S0-T002", "SALARY - EXAMPLE", "expense", None, "EP"),
+         ("9A0-0001", "AUDIT FEE - EXAMPLE", "expense", None, "EP")]
 con = db.connect()
 con.arm("user", "test: the made-up books")
 for e in (QAB, QAN, QAE, QAK):
@@ -115,6 +116,8 @@ for m in ("2026-01", "2026-02", "2026-03", "2026-04", "2026-05"):
     doc(QAB, jb, f"PV{t}-010", f"{n}-10", "bank", [("420-1001", 500, 0), ("900-E001", 550, 0), ("310-1000", 0, 1050)])
     paid = 2500 if m == "2026-04" else 3000  # April's net pay paid short
     doc(QAB, jb, f"PN{t}-005", f"{n}-05", "bank", [("420-2001", paid, 0), ("310-1000", 0, paid)])
+# an audit fee accrued to the same account: not a payroll journal, so not net pay (listed apart as another entry)
+doc(QAB, jb, "JV2605-009", "2026-05-31", "general", [("9A0-0001", 800, 0), ("420-2001", 0, 800)])
 acct = q("SELECT id FROM accounts WHERE entity_id = ?", (QAB,))[0]["id"]
 pid = con.execute("""INSERT INTO payments (entity_id, month, account_id, category, description, amount, due_date, paid_date, created_at)
                      VALUES (?, '2026-05', ?, 'statutory', 'EPF May - sample', 1050, '2026-06-15', '2026-06-10', ?)""", (QAB, acct, db.now())).lastrowid
@@ -331,6 +334,9 @@ if o:
     check("...which opens them", o.get("sUnfold") and "Hide January to March 2026 (3 months)" in o["sUnfold"] and o["sFoldFocus"] and o["sFoldFocus"].startswith("bsx-fold-"))
     check("a tracker payment linked to the voucher: Agrees, and Open the payment", f'data-st-pay="{fixture["pay"]} 2026-05"' in sb and "Agrees" in sb)
     check("each row labelled for the narrow screen", 'data-label="Status"' in sb and 'data-label="Net pay"' in sb and 'data-label="Withheld"' in sb)
+    check("an entry on the net pay account that isn't a payroll journal is listed apart, as Other entries on this account, and May isn't Short",
+          "Other entries on this account (1)" in sb and '<span class="mono">JV2605-009</span>' in sb and "the check leaves them out" in sb
+          and "Net pay for May 2026: RM" not in sb, sb[sb.find("Other entries") - 200:sb.find("Other entries") + 600] if "Other entries" in sb else sb[:300])
     check("a document's lines open under its row on the check too", "The account lines of JV2604-001" in o["sDoc"], o["sDoc"][:200])
     nb = o["sNewBody"]
     check("nothing confirmed: the suggestions from the chart, each with Use this account, and Use these accounts",

@@ -44,13 +44,26 @@ it, as one voucher to PERKESO may pay SOCSO, SKBBK and EIS together).
 
 Net salaries payable (kind 'net', update 45) is checked the same way: the payroll journal credits it with the net pay
 of the month (its "taken off"), the salary payments debit it, and a month's net pay is due by the 7th of the next month
-(Employment Act s.19), so its status says whether each run's net pay was paid in full. A document that credits it is a
-payroll journal, never a correction, whatever else it posts to. Zakat (kind 'zakat') is a deduction like PCB, with no
-employer's share.
+(Employment Act s.19), so its status says whether each run's net pay was paid in full. What differs for net pay:
+- only a payroll journal's credit is net pay owed: a document crediting the account that also credits another statutory
+  payable of the company (an account in Setup › Statutory accounts) or debits a salary or wages account (the chart's
+  name says SALARY, SALARIES, WAGE, WAGES, GAJI or UPAH, on an account it doesn't type as a balance-sheet one). It is a
+  payroll journal, never a correction, whatever else it posts to. Any other credit (an accrual of an audit fee to the
+  same accruals account, say) and the debits that clear it (one reversing it to an expense that isn't salaries or wages,
+  or a payment of exactly its amount when no month owes that amount) are 'other entries on this account': listed apart,
+  left out of the check. A debit that credits a salary or wages account is a correction of the net pay, as above;
+- salaries are often paid before the month's payroll journal (paid on the 28th, the journal dated the month's last day),
+  so a month's payroll journal is taken before that month's payments: a payment pays its own month when that month's
+  payroll journal comes later in the same month. The statutory kinds keep the date order.
+Zakat (kind 'zakat') is a deduction like PCB, with no employer's share.
 
 For a company kept in SQL Account the books here are only as complete as the GL Journal of Transaction reads kept: a
-month before the first day they cover, or after the last, is 'not_covered' (shown, never judged), and so is a month not
-paid in full whose due day the reads don't reach yet. A company kept here has every month judged.
+month the reads don't cover from its first day to its last (one before the first day they cover, one after the last, or
+one they reach only part of) is 'not_covered' (shown, never judged), and so is a month not paid in full whose due day the
+reads don't reach yet. Documents pasted from SQL's journal grid (batches 'grid' and 'legacy') are read like any other,
+but a paste carries no period, so it never says a month is complete: a company with only pasted lines has every month
+not covered, said in words. GL Ledger and trial balance reads hold no documents (they check the lines and give the
+openings), so they cover nothing either. A company kept here has every month judged.
 
 All amounts are whole sen, so every comparison is exact.
 """
@@ -304,12 +317,32 @@ def _tracker(con, eid, doc_nos):
 
 # ---------- one payable account ----------
 
-def _kind_of_doc(ch, nets, all_codes, net_codes=()):
+SALARY_WORDS = re.compile(r"\b(SALAR(?:Y|IES)|WAGES?|GAJI|UPAH)\b", re.I)
+
+
+def _salary_account(ch, code):
+    """An account the chart names as salaries or wages (SALARY_WORDS in its name) and doesn't type as a balance-sheet
+    one, so SALARIES is and SALARY PAYABLE or ACCRUED SALARIES isn't."""
+    a = ch.accounts.get(code)
+    return bool(a and ch.kind(code) not in ("bs", "re") and SALARY_WORDS.search(a["name"] or ""))
+
+
+def _payroll_doc(ch, nets, pay, payables):
+    """Whether a document crediting the net salaries payable `pay` is a payroll journal: it also credits another
+    statutory payable of the company (payables: every payable account in Setup › Statutory accounts) or debits a salary
+    or wages account (_salary_account). Only a payroll journal's credit is net pay owed."""
+    if nets.get(pay, 0) >= 0:
+        return False
+    return (any(v < 0 for c, v in nets.items() if c in payables and c != pay)
+            or any(v > 0 and _salary_account(ch, c) for c, v in nets.items() if c != pay))
+
+
+def _kind_of_doc(ch, nets, all_codes, net_codes=(), payables=()):
     """What a document is to the statutory accounts, from its lines on other accounts (see the module's notes):
     'correction' (all on income or expense), 'money' (none on income or expense: a payment or a refund), or 'usual'
-    (both, or an account the chart doesn't type: a debit pays, a credit takes off). A document crediting the net
-    salaries payable is the payroll journal: 'usual'."""
-    if any(nets.get(c, 0) < 0 for c in net_codes):
+    (both, or an account the chart doesn't type: a debit pays, a credit takes off). A payroll journal crediting the net
+    salaries payable (_payroll_doc) is 'usual'."""
+    if any(_payroll_doc(ch, nets, c, payables) for c in net_codes):
         return "usual"
     kinds = {ch.kind(c) for c, v in nets.items() if c not in all_codes and v}
     if kinds == {"pl"}:
@@ -362,11 +395,13 @@ def _share(total, parts):
     return out
 
 
-def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, net_codes=(), judged=None):
+def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, net_codes=(), judged=None, payables=()):
     """The months m_from..m_to of one payable account (see the module's notes). judged(month, due, status): None when
-    the journal kept lets the month be judged, else the words saying why it isn't."""
+    the journal kept lets the month be judged, else the words saying why it isn't. payables: every payable account of
+    the company's statutory accounts (a payroll journal to the net salaries payable credits another of them)."""
     from .ledger import _key
     pay, emp = _key(row["payable_code"]), _key(row["employer_code"]) if row["employer_code"] else None
+    is_net = row["kind"] == "net"
     start = _first(m_from)
     bf_month = db.shift_month(m_from, -1)
     opening = B.balance(pay, start)
@@ -382,7 +417,29 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, ne
         owed[bf_month] = withheld[bf_month] = -opening
     paid = {m: [] for m in months}
     last_w = bf_month if withheld[bf_month] else None  # the month of the last withholding so far
-    for d in docs.values():
+    other, other_open = [], []  # net pay only: the other entries on the account; the credits among them not cleared yet
+
+    def put_other(d, net):
+        other.append({"doc_no": d["doc_no"], "origin": d["origin"], "date": d["date"], "amount_sen": -net,
+                      "description": d["description"]})
+        if net < 0:
+            other_open.append(-net)
+            return
+        left = net  # a debit clears the open credit of its amount, else the oldest first
+        if left in other_open:
+            other_open.remove(left)
+            return
+        while left and other_open:
+            take = min(left, other_open[0])
+            other_open[0] -= take
+            left -= take
+            if not other_open[0]:
+                other_open.pop(0)
+
+    seq = list(docs.values())
+    if is_net:  # each month's payroll journal before that month's payments (paid on the 28th, the journal on the 31st)
+        seq.sort(key=lambda d: (_month(d["date"]), not _payroll_doc(B.ch, d["nets"], pay, payables)))
+    for d in seq:
         net = d["nets"].get(pay, 0)
         if not net:
             continue
@@ -390,7 +447,17 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, ne
         if dm > through:
             continue
         natural = db.shift_month(dm, -1)
-        what = _kind_of_doc(B.ch, d["nets"], all_codes, net_codes)
+        what = _kind_of_doc(B.ch, d["nets"], all_codes, net_codes, payables)
+        if is_net:  # only a payroll journal's credit is net pay; other entries and what clears them are left out
+            if net < 0 and what != "money" and not _payroll_doc(B.ch, d["nets"], pay, payables):
+                put_other(d, net)
+                continue
+            if net > 0 and what == "correction" and not any(v < 0 and _salary_account(B.ch, c) for c, v in d["nets"].items()):
+                put_other(d, net)
+                continue
+            if net > 0 and what != "correction" and net in other_open and not any(owed[x] == net for x in months if x <= dm):
+                put_other(d, net)
+                continue
         credit = {"doc_no": d["doc_no"], "origin": d["origin"], "date": d["date"], "amount_sen": -net, "description": d["description"]}
         if what == "correction":  # changes what was taken off the month it corrects, paid or not
             to = last_w if last_w and last_w >= natural else dm
@@ -409,6 +476,9 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, ne
                 if not left:
                     break
             net = -left
+            if is_net and net < 0:  # what no overpaid month takes back isn't net pay owed
+                put_other(d, net)
+                net = 0
         if net < 0:
             # A salary is withheld for the payroll month it pays, which its description names: a September salary paid
             # late on 16 October ("... SEPT 26 (07/09/26 - 15/09/26)") is contributed with September's, so it counts
@@ -478,6 +548,10 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, ne
             "brought_forward": {"owed_sen": withheld[bf_month], "paid_sen": sum(x["amount_sen"] for x in bf_paid),
                                 "still_owed_sen": owed[bf_month] if opening is not None else None, "payments": bf_paid},
             "months": out,
+            "other": other,
+            "other_text": ("Credits from documents that are not a payroll journal (they credit no other statutory payable "
+                           "and debit no salary or wages account), and the debits that clear them. They are not net pay, so "
+                           "the check leaves them out." if other else None),
             "notes": [] if opening is not None else [f"No opening balance of {pay} is kept at {day_words(start)}, so what "
                                                      "was owed before then is unknown and its balances can't be shown. "
                                                      "Fetch SQL's trial balance for that day."]}
@@ -531,7 +605,12 @@ def _judge(con, B, today):
         return None, None
     cover = _coverage(con, B.eid)
     if not cover:
-        return (lambda m, due, status: "Not covered: no GL Journal of Transaction is kept for this company yet."), {"from": None, "to": None}
+        pasted = con.execute("""SELECT 1 FROM ledger_docs d JOIN ledger_batches b ON b.id = d.batch_id WHERE d.entity_id = ?
+                                AND d.state = 'current' AND b.report IN ('grid', 'legacy') LIMIT 1""", (B.eid,)).fetchone()
+        words = ("Not covered: only journal lines pasted from SQL are kept for this company, and a paste doesn't say a "
+                 "month is complete. Fetch SQL's GL Journal of Transaction to have the months judged." if pasted
+                 else "Not covered: no GL Journal of Transaction is kept for this company yet.")
+        return (lambda m, due, status: words), {"from": None, "to": None}
     start, end = cover[0][0], max(b for _, b in cover)
 
     def judged(m, due, status):
@@ -539,6 +618,9 @@ def _judge(con, B, today):
             return f"Not covered by the journal kept (from {day_words(start)})."
         if _first(m) > end:
             return f"Not covered by the journal kept (to {day_words(end)})."
+        if _last(m) > end:  # only part of the month: its payroll journal may be dated after the day the reads reach
+            return (f"Not covered in full: the journal kept runs to {day_words(end)}, before the month's last day, so "
+                    "the month isn't judged.")
         if status in ("due", "late", "short") and end < min(due, today.isoformat()):
             return (f"Not covered yet: the journal kept runs to {day_words(end)}, before the due day {day_words(due)}, "
                     "so payments made after it aren't seen.")
@@ -583,12 +665,13 @@ def report(con, eid, m_from=None, m_to=None, today=None):
     codes = sorted({_key(r["payable_code"]) for r in rows} | {_key(r["employer_code"]) for r in rows if r["employer_code"]})
     all_codes = set(codes)
     net_codes = {_key(r["payable_code"]) for r in rows if r["kind"] == "net"}
+    payables = {_key(r["payable_code"]) for r in rows}
     judged, reach = _judge(con, B, today)
     docs = _docs(con, eid, codes, _first(m_from))
     latest = max((_month(d["date"]) for d in docs.values()), default=m_to)
     through = max(m_to, latest, _month(today.isoformat()))
     tracker = _tracker(con, eid, sorted({d["doc_no"] for d in docs.values() if d["origin"] == "sql"}))
-    accounts = [_one(B, ent, r, docs, all_codes, tracker, m_from, m_to, through, today, net_codes, judged) for r in rows]
+    accounts = [_one(B, ent, r, docs, all_codes, tracker, m_from, m_to, through, today, net_codes, judged, payables) for r in rows]
     postings = misposted(B, rows, docs, m_from, m_to, ent)
     problems = [{"kind": a["kind"], "label": a["label"], "payable_code": a["payable_code"], "month": x["month"], "status": x["status"],
                  "difference_sen": x["difference_sen"], "due": x["due"], "text": x["text"]}

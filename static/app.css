@@ -1954,6 +1954,8 @@ body.first-run .side, body.first-run .top { display: none; }
 .st-off { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
 .st-off > div { flex: 1 1 320px; min-width: 0; }
 .st-off h3 { margin: 0 0 2px; }
+details.st-other { margin-top: 10px; }
+details.st-other summary { cursor: pointer; font-weight: 600; }
 .st-off > .glyph { width: 22px; height: 22px; color: var(--muted); }
 .st-table td { vertical-align: top; }
 .st-fold td { background: var(--bg); }

@@ -195,11 +195,15 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    here with nothing posted says **No books yet**. Two pages of their own share its period bar, Excel link and document
    lines (slice 7, `static/js/pages/parties.js` and `statutory.js`): **customers and suppliers** (Accounting › Customers and suppliers: who owes
    what, with its ageing at the To date and a statement for each code; the Overview's Customers overdue and Suppliers due
-   cards open it filtered to exactly what they count, a balance from before tracking shown apart, never as overdue) and
+   cards open it filtered to exactly what they count, as at today as the cards count, a balance from before tracking shown
+   apart, never as overdue) and
    the **statutory payables** check (Accounting › Statutory payables, `hrp/statutory.py`: a card per authority, Net salaries payable, EPF, SOCSO, EIS,
    Lindung 24 Jam (SKBBK), PCB, zakat and HRDF, each payroll month's withholding, or the payroll journal's net pay,
    against what was paid by the due day; a kind with no account in Setup › Statutory accounts says Not set up, and a month
-   the GL Journal of Transaction kept doesn't reach is Not covered, never judged). **Excel** downloads the
+   the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
+   payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
+   account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
+   their own month). **Excel** downloads the
    report on screen for the same dates (`hrp/booksexcel.py`); a file the server couldn't make is said under the bar.
    The financial year starts in the month set for the
    company in **Setup › Companies** (keep it the same as in SQL Account). A statutory payable not paid by its due day, or

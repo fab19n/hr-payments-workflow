@@ -2518,7 +2518,8 @@ def books_parties():
     """Customers and suppliers: who owes what for a period (default: this financial year to date), side=customers or
     suppliers (both when empty), with the ageing at the To date and the totals checked against the control accounts in
     the trial balance. view=overdue (side customers: the Overview's Customers overdue) or view=due (side suppliers: its
-    Suppliers due) adds what that card counts per code at the To date (receivables.view). Read-only."""
+    Suppliers due) adds what that card counts per code (receivables.view) as at the To date given, else as at today, as the
+    card counts (the period's To, with no date given, stays the last day SQL's reports reach). Read-only."""
     c = con()
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
     side, which = request.args.get("side"), (request.args.get("view") or "").strip()
@@ -2529,7 +2530,10 @@ def books_parties():
         out = receivables.balances(c, eid, d_from, d_to, side)
         out["has_books"] = books.has_books(c, eid)
         if which:
-            out["view"] = receivables.view(c, eid, side, d_to, ovcards.SUPPLIERS_AHEAD)
+            # as at the To date given, else today: what the Overview's card counts as at, while the period's To stays
+            # the last day SQL's reports reach (the balances and their ageing are at that)
+            as_at = d_to if (request.args.get("to") or "").strip() else date.today().isoformat()
+            out["view"] = receivables.view(c, eid, side, as_at, ovcards.SUPPLIERS_AHEAD)
         return jsonify(out)
     except ValueError as ex:
         return err(str(ex))

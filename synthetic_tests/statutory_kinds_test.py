@@ -9,7 +9,14 @@ and zakat payables, no bank line) runs January to April; the net pay of January 
 late, March's short and April's never: the paid-in-full check says so month by month. Next up's rule 14 names the
 net pay months with no amount (a salary is one person's pay), opens Statutory payables on the month, and says nothing
 of a month whose salary payment is entered and not paid yet. Months the journal kept doesn't reach are Not covered,
-never judged; a company kept here has every month judged. Every company, account, document and amount is invented.
+never judged; a company kept here has every month judged.
+
+Then the review's faults, each on a company of its own: salaries paid on the 27th or 28th before the payroll journal
+dated the month's last day pay their own month (QPA); an audit fee accrued to the net pay account (not a payroll
+journal) is another entry, not net pay, and so is the payment that clears it (QPB); a month the journal kept reaches
+only part of isn't judged (QPC); a company with only pasted journal lines says why nothing is judged (QPD); and Setup's
+due day follows a kind changed while it was still the old kind's default. Every company, account, document and amount
+is invented.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.statutory_kinds_test
 """
@@ -34,6 +41,10 @@ config.SETTINGS_FILE = tmp / "settings.json"  # never the program's own settings
     {"code": "QPS", "name": "Quillmoor Payroll Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-451"}]},
     {"code": "QPT", "name": "Quillmoor Partial Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-452"}]},
     {"code": "QPK", "name": "Quillmoor Kept Sdn Bhd", "uses_sql": False, "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-453"}]},
+    {"code": "QPA", "name": "Quillmoor Advance Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-454"}]},
+    {"code": "QPB", "name": "Quillmoor Accruals Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-455"}]},
+    {"code": "QPC", "name": "Quillmoor Midmonth Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-456"}]},
+    {"code": "QPD", "name": "Quillmoor Pasted Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-457"}]},
 ]}), encoding="utf-8")
 
 TODAY = date(2026, 5, 20)
@@ -283,4 +294,143 @@ with db.connect() as r:
     after = sorted((x["key"].split(":")[-2], x["month"]) for x in nextup.items(r, TODAY, QPS) if x["rule"] == 14)
 check("a salary payment entered and not paid stands for its month's net pay: that month's row goes (the one-row rule)",
       after == [("net", "2026-03"), ("zakat", "2026-04")], after)
+
+# ---------- 5. the review's faults ----------
+QPA, QPB, QPC, QPD = (q("SELECT id FROM entities WHERE code = ?", (x,))[0]["id"] for x in ("QPA", "QPB", "QPC", "QPD"))
+MORE = CHART + [("9A0-0001", "AUDIT FEE - EXAMPLE", "expense"), ("9S0-T009", "STAFF COSTS - EXAMPLE", "expense")]
+write("four more made-up companies",
+      *[("INSERT INTO gl_accounts (entity_id, code, name, type) VALUES (?, ?, ?, ?)", (e, *a)) for e in (QPA, QPB, QPC, QPD) for a in MORE],
+      ("UPDATE gl_accounts SET sql_type = 'RE' WHERE code = '150-0000'", ()),
+      ("UPDATE entities SET first_month = '2026-01', fy_start = 1 WHERE id IN (?, ?, ?, ?)", (QPA, QPB, QPC, QPD)),
+      *[("INSERT INTO statutory_accounts (entity_id, kind, label, payable_code, due_day) VALUES (?, 'net', 'Net salaries payable', '420-2001', 7)", (e,))
+        for e in (QPA, QPB, QPC, QPD)],
+      ("INSERT INTO statutory_accounts (entity_id, kind, label, payable_code, employer_code, due_day) VALUES (?, 'epf', 'EPF (KWSP)', '420-1001', '900-E001', 15)", (QPB,)))
+con = db.connect()
+con.arm("import", "test: SQL documents of the four companies")
+
+
+def kept(eid, to, docs, report="journal"):
+    """SQL's documents of a company: a trial balance at 1 January and a journal read from then to `to` (or, report
+    'grid', documents pasted from the journal grid, with no period)."""
+    imp = con.execute("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'made-up.xlsx', ?, 0, 0)",
+                      (eid, db.now())).lastrowid
+    if report == "journal":
+        tb = ledger.new_batch(con, eid, report="trial_balance", sql_import_id=imp, period_from="2026-01-01", period_to="2026-01-31")
+        ledger.put_openings(con, eid, tb, "2026-01-01", "sql_tb", [{"code": "310-1000", "dr_sen": S(90000), "cr_sen": 0},
+                                                                  {"code": "150-0000", "dr_sen": 0, "cr_sen": S(90000)}], True)
+        jb = ledger.new_batch(con, eid, report="journal", sql_import_id=imp, period_from="2026-01-01", period_to=to)
+    else:
+        jb = ledger.new_batch(con, eid, report="grid", sql_import_id=imp)
+    for no, day, book, lines in docs:
+        if day <= to:
+            ledger.put_document(con, eid, jb, {"doc_no": no, "doc_date": day, "book": book, "lines": [
+                {"code": k, "dr_sen": S(dr), "cr_sen": S(cr), "description": "made up"} for k, dr, cr in lines]})
+    ledger.finish_batch(con, jb)
+
+
+LAST = {"2026-01": "31", "2026-02": "28", "2026-03": "31", "2026-04": "30"}
+# QPA: the salaries paid on the 27th or 28th, the payroll journal dated the month's last day
+kept(QPA, "2026-05-31", [x for m, last in LAST.items() for x in (
+    (f"PN{m[2:4]}{m[5:7]}-001", f"{m}-{'27' if m == '2026-02' else '28'}", "bank", [("420-2001", NET, 0), ("310-1000", 0, NET)]),
+    (f"JV{m[2:4]}{m[5:7]}-001", f"{m}-{last}", "general", [("9S0-T002", NET, 0), ("420-2001", 0, NET)]))])
+# QPB: the payroll journal on the 25th, the net pay paid on the 5th of the next month; an audit fee of 3,000 accrued to the
+# same account in March and paid on 15 April, one of 1,000 accrued in April and reversed in May; May's payroll journal debits
+# STAFF COSTS (no salary word) and credits EPF beside the net pay; 200 received into the account in May, no month overpaid
+QPB_DOCS = [x for m in ("2026-01", "2026-02", "2026-03", "2026-04") for x in (
+    (f"JV{m[2:4]}{m[5:7]}-001", f"{m}-25", "general", [("9S0-T002", NET, 0), ("420-2001", 0, NET)]),
+    (f"PN{m[2:4]}{m[5:7]}-005", f"{db.shift_month(m, 1)}-05", "bank", [("420-2001", NET, 0), ("310-1000", 0, NET)]))]
+QPB_DOCS += [("JV2603-009", "2026-03-31", "general", [("9A0-0001", 3000, 0), ("420-2001", 0, 3000)]),
+             ("PV2604-015", "2026-04-15", "bank", [("420-2001", 3000, 0), ("310-1000", 0, 3000)]),
+             ("JV2604-009", "2026-04-30", "general", [("9A0-0001", 1000, 0), ("420-2001", 0, 1000)]),
+             ("JV2605-009", "2026-05-10", "general", [("420-2001", 1000, 0), ("9A0-0001", 0, 1000)]),
+             ("OR2605-001", "2026-05-12", "bank", [("310-1000", 200, 0), ("420-2001", 0, 200)]),
+             ("JV2605-001", "2026-05-25", "general", [("9S0-T009", NET + 500, 0), ("420-2001", 0, NET), ("420-1001", 0, 500)])]
+kept(QPB, "2026-05-31", QPB_DOCS)
+# QPC: the journal kept stops on 20 April; each payroll journal is dated the 30th, paid on the 5th of the next month
+kept(QPC, "2026-04-20", [x for m in ("2026-01", "2026-02", "2026-03", "2026-04") for x in (
+    (f"JV{m[2:4]}{m[5:7]}-001", f"{m}-{min(LAST[m], '30')}", "general", [("9S0-T002", NET, 0), ("420-2001", 0, NET)]),
+    (f"PN{m[2:4]}{m[5:7]}-005", f"{db.shift_month(m, 1)}-05", "bank", [("420-2001", NET, 0), ("310-1000", 0, NET)]))])
+# QPD: only January's payroll journal and its payment, pasted from SQL's journal grid
+kept(QPD, "2026-12-31", [("JV2601-001", "2026-01-25", "general", [("9S0-T002", NET, 0), ("420-2001", 0, NET)]),
+                         ("PN2601-005", "2026-02-05", "bank", [("420-2001", NET, 0), ("310-1000", 0, NET)])], report="grid")
+con.commit()
+con.disarm()
+con.close()
+
+
+def months(eid, kind="net", m_to="2026-05"):
+    with db.connect() as r:
+        rep_ = statutory.report(r, eid, "2026-01", m_to, TODAY)
+    return rep_, {x["month"]: x for x in next(a for a in rep_["accounts"] if a["kind"] == kind)["months"]}
+
+
+# fix 2: paid before the month's payroll journal
+A, an = months(QPA)
+check("salaries paid on the 27th or 28th, before the payroll journal dated the month's last day, pay their own month",
+      [(an[m]["status"], an[m]["paid_sen"], an[m]["paid_late"]) for m in LAST] == [("cleared", S(NET), False)] * 4
+      and an["2026-01"]["text"] == "Net pay for January 2026 paid in full, on 28 Jan 2026."
+      and an["2026-02"]["payments"][0]["doc_no"] == "PN2602-001", {m: (an[m]["status"], an[m]["paid_sen"], an[m]["text"]) for m in an})
+check("...nothing is read as an overpayment of the month before, and no month is a problem",
+      all(an[m]["difference_sen"] == 0 for m in LAST) and A["problems"] == [], A["problems"])
+with db.connect() as r:
+    rows_a = [x for x in nextup.items(r, TODAY, QPA) if x["rule"] == 14]
+check("...so Next up raises no rule 14 row for them", rows_a == [], [x["text"] for x in rows_a])
+
+# fix 3: only a payroll journal's credit is net pay
+B_, bn = months(QPB)
+check("an audit fee accrued to the net pay account isn't net pay: March owes only the payroll journal's, paid on time",
+      bn["2026-03"]["withheld_sen"] == S(NET) and bn["2026-03"]["status"] == "cleared" and not bn["2026-03"]["paid_late"]
+      and [x["doc_no"] for x in bn["2026-03"]["credits"]] == ["JV2603-001"], bn["2026-03"])
+check("...the payment that clears it isn't net pay either, nor April's accrual and the journal reversing it to the audit fee in May",
+      bn["2026-04"]["status"] == "cleared" and bn["2026-04"]["withheld_sen"] == S(NET)
+      and all(x["doc_no"] != "PV2604-015" for m in bn for x in bn[m]["payments"]), bn["2026-04"])
+acct_b = next(a for a in B_["accounts"] if a["kind"] == "net")
+check("...they are listed apart as other entries on the account, with words saying the check leaves them out",
+      [(x["doc_no"], x["amount_sen"]) for x in acct_b["other"]]
+      == [("JV2603-009", S(3000)), ("PV2604-015", -S(3000)), ("JV2604-009", S(1000)), ("JV2605-009", -S(1000)), ("OR2605-001", S(200))]
+      and "not a payroll journal" in acct_b["other_text"] and "leaves them out" in acct_b["other_text"], acct_b["other"])
+check("...a payroll journal crediting EPF beside the net pay is net pay, whatever expense it debits (May: due by 7 June); money received isn't",
+      bn["2026-05"]["withheld_sen"] == S(NET) and bn["2026-05"]["status"] == "due", bn["2026-05"])
+check("...EPF is still checked on its own account", months(QPB, "epf")[1]["2026-05"]["withheld_sen"] == S(500))
+with db.connect() as r:
+    rows_b = [x for x in nextup.items(r, TODAY, QPB) if x["rule"] == 14]
+    ch_b = ledger._Chart(r, QPB)
+check("...no problem and no rule 14 row from the accruals", B_["problems"] == [] and rows_b == [], (B_["problems"], rows_b))
+check("the payroll journal test, by itself: another statutory payable credited, or a salary or wages account debited; a liability debited is neither",
+      [statutory._payroll_doc(ch_b, nets, "420-2001", {"420-2001", "420-1001"})
+       for nets in ({"9S0-T002": 100, "420-2001": -100}, {"9S0-T009": 120, "420-2001": -100, "420-1001": -20},
+                    {"9A0-0001": 100, "420-2001": -100}, {"420-2001": 100, "310-1000": -100},
+                    {"420-2000": 100, "420-2001": -100})] == [True, True, False, False, False])
+hint = next(f for f in masters.KINDS["statutory_accounts"]["fields"] if f["key"] == "payable_code")["hint"]
+check("Setup's hint on the payable account says only a payroll journal's credit counts as net pay",
+      "Only a payroll journal's credit counts as net pay" in hint and "listed apart" in hint, hint)
+
+# fix 4: a month the journal kept reaches only part of
+C_, cn = months(QPC, m_to="2026-04")
+check("a month the journal kept reaches only part of (to 20 April, the payroll journal dated the 30th) isn't judged",
+      cn["2026-04"]["status"] == "not_covered" and cn["2026-04"]["text"].startswith("Not covered in full: the journal kept runs to 20 Apr 2026"),
+      cn["2026-04"])
+check("...the months it covers to their last day are judged", [cn[m]["status"] for m in ("2026-01", "2026-02", "2026-03")] == ["cleared"] * 3,
+      {m: cn[m]["status"] for m in cn})
+
+# fix 5: only pasted journal lines
+D_, dn = months(QPD, m_to="2026-03")
+check("a company whose lines are only pasted from SQL's journal grid: the check reads them, and says why no month is judged",
+      dn["2026-01"]["withheld_sen"] == S(NET) and dn["2026-01"]["paid_sen"] == S(NET)
+      and all(x["status"] == "not_covered" and x["text"].startswith("Not covered: only journal lines pasted from SQL are kept") for x in dn.values()),
+      {m: (x["status"], x["text"]) for m, x in dn.items()})
+
+# fix 6: the due day follows a kind changed while it is still the old kind's default
+made = j("post", "/api/setup/statutory_accounts", json={"entity_id": QPC, "fields": {"kind": "other", "label": "Accrued pay - sample", "payable_code": "420-2000"}})
+due = lambda: q("SELECT due_day FROM statutory_accounts WHERE id = ?", (made["id"],))[0]["due_day"]  # noqa: E731
+check("(an Other statutory account added with no due day is due by the 15th)", due() == 15)
+j("patch", f"/api/setup/statutory_accounts/{made['id']}", json={"fields": {"kind": "net"}})
+check("changing its kind to Net salaries payable, the due day untouched, makes it the 7th", due() == 7, due())
+j("patch", f"/api/setup/statutory_accounts/{made['id']}", json={"fields": {"kind": "epf", "due_day": 7, "label": "Accrued pay - sample"}})
+check("...and back to a statutory kind with the form's other fields as they were, the 15th", due() == 15, due())
+j("patch", f"/api/setup/statutory_accounts/{made['id']}", json={"fields": {"due_day": 12}})
+j("patch", f"/api/setup/statutory_accounts/{made['id']}", json={"fields": {"kind": "net"}})
+check("...a due day entered by hand is kept when the kind changes", due() == 12, due())
+j("patch", f"/api/setup/statutory_accounts/{made['id']}", json={"fields": {"kind": "zakat", "due_day": 10}})
+check("...and a due day given with the kind is the one kept", due() == 10, due())
 print("All statutory kinds tests passed.")

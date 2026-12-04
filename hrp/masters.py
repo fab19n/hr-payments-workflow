@@ -259,7 +259,9 @@ KINDS["statutory_accounts"] = {
         _f("label", "Name", "text", required=True, wide=True, hint="As the check names it, e.g. EPF (KWSP)."),
         _f("payable_code", "Payable account", "sqlcode", required=True,
            hint="The liability the salary vouchers credit, e.g. 420-1001 EPF PAYABLE. For Net salaries payable, the one the "
-                "payroll journal credits with the net pay."),
+                "payroll journal credits with the net pay. Only a payroll journal's credit counts as net pay: one that also "
+                "credits another payable here or debits an account named for salaries or wages (SALARY, WAGES, GAJI, UPAH). "
+                "Other entries on the account (an accrual, say) are listed apart and left out of the check."),
         _f("employer_code", "Employer's share account", "sqlcode",
            hint="The expense the authority's voucher debits with the employer's share, e.g. 900-E001. Empty: none (PCB, zakat, "
                 "Net salaries payable)."),
@@ -583,11 +585,15 @@ def _gl_check(con, entity_id, vals, rec=None):
 def _statutory_check(con, entity_id, vals, rec=None):
     """A statutory account: accounts the company's books know (its chart, or a code SQL's account lines or opening
     balances name), a payable that isn't its own employer's share account, and a kind and payable not added already.
-    An emptied due day (or none, for one added) is the 15th, or the 7th for Net salaries payable."""
+    An emptied due day (or none, for one added) is the 15th, or the 7th for Net salaries payable; and a kind changed
+    while the due day is still the old kind's default (not given, or given as it was) takes the new kind's default."""
     from .statutory import default_due_day
     rec = rec or {}
     if ("due_day" in vals or not rec) and vals.get("due_day") is None:
         vals["due_day"] = default_due_day(vals.get("kind", rec.get("kind")))
+    elif (rec and vals.get("kind") and vals["kind"] != rec.get("kind") and vals.get("due_day", rec.get("due_day")) == rec.get("due_day")
+          and rec.get("due_day") == default_due_day(rec.get("kind"))):
+        vals["due_day"] = default_due_day(vals["kind"])
     for key, label in (("payable_code", "Payable account"), ("employer_code", "Employer's share account")):
         code = vals.get(key)
         if code and code != rec.get(key) and not _known_code(con, entity_id, code):
