@@ -1930,7 +1930,7 @@ body.first-run .side, body.first-run .top { display: none; }
 
 /* ---------- Accounting › Books, Customers and suppliers, Statutory payables (slice 7, pages/books.js, parties.js, statutory.js;
    design/canvas/Books*.dc.html) ---------- */
-.bk { display: grid; gap: 16px; min-width: 0; }
+.bk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }   /* one column that never outgrows the page: a wide table scrolls in its own box (phone) */
 .bk-bar { display: grid; gap: 12px; padding: 14px 18px; }
 .bk-period { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
 .bk-period .field { min-width: 150px; }
