@@ -24,7 +24,12 @@ LINE = 5
 
 
 class PackError(ValueError):
-    """The pack could not be built. The message names the document at fault, for showing to the user."""
+    """The pack could not be built. The message names the document at fault, for showing to the user; where says what holds
+    it, for the page's link to it: {fix: payment, task or account, id, title}, or None."""
+
+    def __init__(self, message, where=None):
+        super().__init__(message)
+        self.where = where
 
 
 _PROGRAM = None
@@ -218,7 +223,7 @@ def build(con, entity, month, built=None):
             if why:
                 not_merged.append((title, d["original_name"], why))
             else:
-                parts.append((f"{title} - {R.doc_label(d['doc_type'])}", d, pages))
+                parts.append((f"{title} - {R.doc_label(d['doc_type'])}", d, pages, title))
         index_rows.append((title, status, missing, docs, proofs, nc))
 
     out = PdfWriter()
@@ -242,7 +247,7 @@ def build(con, entity, month, built=None):
         out.add_page(pg)
     for i, title in enumerate(BOOKS_PAGES):
         out.add_outline_item(title, first + i)
-    for label, d, pages in parts:
+    for label, d, pages, owner in parts:
         first = len(out.pages)
         try:
             for pg in pages:
@@ -250,7 +255,14 @@ def build(con, entity, month, built=None):
         except Exception as ex:
             # A bank statement has no Replace, so there is nothing to tell the user to do with it.
             fix = "" if d["statement_id"] else " Open it, save it again as PDF, replace it and build the pack again."
-            raise PackError(f"'{d['original_name']}' ({label}) could not be added to the audit pack.{fix}") from ex
+            if d["payment_id"]:  # where it is fixed, named as its page names it (the page's Open link)
+                where = {"fix": "payment", "id": d["payment_id"], "title": con.execute(
+                    "SELECT description FROM payments WHERE id = ?", (d["payment_id"],)).fetchone()[0]}
+            elif d["task_id"]:
+                where = {"fix": "task", "id": d["task_id"], "title": owner}
+            else:
+                where = {"fix": "account", "id": d["account_id"] if "account_id" in d.keys() else None, "title": owner}
+            raise PackError(f"'{d['original_name']}' ({label}) could not be added to the audit pack.{fix}", where) from ex
         out.add_outline_item(label, first)
     target = PACKS_DIR / entity["code"]
     target.mkdir(parents=True, exist_ok=True)
@@ -321,7 +333,7 @@ def readiness(con, entity, month, cached=False):
     same counted in short lines, ready: nothing listed, pack: the latest pack built {name, when, changed} or None,
     pack_open: no pack built or one out of date, in words (None when it is up to date), still_open: the summary and
     pack_open, which marking the month as filed warns of and logs, to_print: the SQL vouchers the pack doesn't hold,
-    to print from SQL (to_print), or an empty string}."""
+    to print from SQL (to_print), or an empty string, documents: how many document files a pack built now would hold}."""
     R = rulebook.get(con)
     today = date.today().isoformat()
     items = []
@@ -394,6 +406,7 @@ def readiness(con, entity, month, cached=False):
     pack_open = ("No audit pack built yet" if not pack else
                  f"Pack out of date: {n} document{'s' if n > 1 else ''} added or removed since {pack['when']}" if n else None)
     return {"items": items, "summary": summary, "ready": not items,
+            "documents": sum(len(docs) for *_, docs in owners),  # the document files a pack built now would hold
             "pack": pack and {"name": pack["path"].name, "when": pack["when"], "changed": n},
             "pack_open": pack_open, "still_open": summary + ([pack_open] if pack_open else []),
             "to_print": to_print(sql_to_print(con, entity, [(p, evs[p["id"]]) for p in pays]), R)}
@@ -602,6 +615,8 @@ def books_checks(con, entity, month):
     else:
         sb = {"state": "not_checked", "text": why or (f"{month_label(month)} is before the first month tracked in this app, "
                                                        "so SQL's books are not checked for it.")}
+    if not entity["uses_sql"]:  # the pages name the company's kind as every screen does (AuditPackBooks.dc.html)
+        sb["text"] = "This company's books are Kept here, not in SQL Account, so nothing here can show this done: tick it by hand."
 
     none = "No statutory accounts are confirmed for this company yet, so nothing is checked."
     st = {"summary": none, "lines": []}
@@ -617,7 +632,7 @@ def books_checks(con, entity, month):
 
     if not entity["uses_sql"]:
         tb = {"outcome": "skipped", "source": None, "differences": [],
-              "text": "This company's books are kept here, not in SQL, so there is no SQL trial balance to check against."}
+              "text": "This company's books are Kept here, not in SQL Account, so there is no SQL trial balance to check against."}
     else:
         near = sqlbooks.nearest_tb(con, entity["id"], last) if ledger.ready(con) else None
         if near is None:
