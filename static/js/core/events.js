@@ -25,10 +25,19 @@ document.addEventListener("click", async ev => {
     if (ds.restore) return await openRestore(+ds.restore, ds.restoreTitle);
     if (ds.restoreGo) return await restoreGo(+ds.restoreGo, t);  // awaited: a refusal or a stopped app reaches the catch below, and is said
     if (ds.packFile) return await openPackCheck(ds.packCheck, ds.packFile);
+    if (ds.trailEntry) { ev.preventDefault(); return await openTrailEntry(+ds.trailEntry); }  // Check this pack's Open in the audit trail
     if (ds.tx) return toggleEntry(+ds.tx, t);
     if (ds.trailMore) return trailMore(t);
-    if (t.id === "trailCheck") return trailCheck(t);
+    if (t.id === "trailCheck" || ds.trailCheck) return trailCheck();
     if (t.id === "trailAccept") return trailAccept(t);
+    if (ds.tfClear) return trailClear(ds.tfClear);  // the audit trail's filter chips and Clear all
+    if (ds.apNotYet) return apNotYet();  // the Audit pack page (pages/audit.js)
+    if (ds.apList || ds.apBooks) return apToggle(ds.apBooks ? "books" : "list", t);
+    if (ds.apAgain) return ds.apAgain === "aud" ? await packAuditor() : await packBuild();
+    if (t.id === "bkShow") return bkShowToggle(t);  // the Backup page (pages/backup.js)
+    if (t.id === "bkPcOpen") return bkPcToggle(!BK.pcAsk);
+    if (t.id === "bkPcCancel") return bkPcToggle(false);
+    if (ds.setupSettings) { ev.preventDefault(); return navigate({ view: "setup", entity: null, month: state.month, sub: "settings", id: null, params: {} }, { fresh: true }); }
     if (ds.pill) return pillGo(ds.pill, +ds.entity);
     if (ds.nextGo) { const r = state.next?.get(ds.nextGo); return r && goTo(r.go); }
     if (ds.older) { const [e, m] = ds.older.split(" "); return goTo({ view: state.view === "checklist" ? "checklist" : "entity", entity_id: +e, month: m }); }
@@ -298,76 +307,12 @@ document.addEventListener("click", async ev => {
       toast(r.opened ? `${monthName(month)} is set up: its checklist and recurring payments were added` : `Added to ${monthName(month)}`);
       return afterSaved(render);
     }
-    if (t.id === "buildPack") {
-      t.disabled = true; t.textContent = "Building…"; $("#packOut").hidden = true;
-      const here = pageHere();
-      let r;
-      try { r = await api("/api/audit-pack", { json: { entity_id: state.entity, month: state.month } }); }
-      catch (e) {
-        // The button works again, and the reason (which document) stays under it after the message goes.
-        t.disabled = false; t.textContent = "Build audit pack PDF";
-        const out = here() && $("#packOut");
-        if (out) { out.textContent = e.unsure ? `It isn't known whether the pack was built: ${errorWords(e)} Look under Recent packs before building it again.` : `The pack wasn't built: ${e.message}`; out.hidden = false; }
-        throw changeThrown(e);
-      }
-      window.open(r.url, "_blank"); return afterSaved(render);
-    }
-    if (t.id === "auditorPack") {
-      if (!(await ask("The auditor package holds staff pay, bank and ID details. It stays on this PC until you send it. Build it now?", { title: "Build the auditor package?", yes: "Build package", no: "Cancel", tone: "warn", glyph: "pack" }))) return;
-      t.disabled = true; t.textContent = "Building…"; $("#packOut").hidden = true;
-      const here = pageHere();
-      let r;
-      try { r = await api("/api/auditor-export", { json: { entity_id: state.entity, month: state.month } }); }
-      catch (e) {
-        t.disabled = false; t.textContent = "Auditor package";
-        const words = e.unsure ? `It isn't known whether the package was built: ${errorWords(e)} Check before building it again.` : `The package wasn't built: ${e.message}`;
-        const out = here() && pageWhole() && $("#packOut");
-        if (!out) return toast(words, true);
-        out.textContent = words; out.hidden = false; return;
-      }
-      // The package also built a fresh audit pack: show it in Recent packs and Before you print, then the link. With the page left, asked for
-      // again while it was read back, or not read back, the link comes in a message that stays.
-      const built = `Auditor package built (${r.files} files${r.left_out ? `, ${r.left_out} left out because they changed or are missing` : ""})`;
-      const drawn = here() && await readBackPage();
-      const out = drawn && here() ? $("#packOut") : null;
-      if (!out) return toast(`${built}: ${r.name}. It also built a fresh audit pack, and it is in the exports folder on this PC.`, false, { ms: 0, action: { label: "Download", href: r.url } });
-      out.innerHTML = `${built}: <a href="${r.url}">${esc(r.name)}</a>. It also built a fresh audit pack, and it is in the exports folder on this PC.`;
-      out.hidden = false; return;
-    }
-    if (t.id === "doBackup" || t.id === "doBackupEnc") {
-      const enc = t.id === "doBackupEnc", out = $("#setOut");
-      let body = {};
-      if (enc) {
-        const pw = $("#bkPw").value;
-        if (pw.length < 12) return toast("The password needs at least 12 characters.", true);
-        if (pw !== $("#bkPw2").value) return toast("The two passwords are not the same.", true);
-        body = { password: pw };
-      }
-      t.disabled = true;
-      let said, bad = false;
-      try {
-        const r = await api("/api/backup", { json: body });
-        said = r.warning || `Saved ${r.file}${r.copied ? " and copied to " + r.copied : ""}${r.not_copied ? ". " + r.not_copied : ""}`;
-        bad = !!(r.warning || r.not_copied);
-      } catch (e) { said = changeError(e); bad = true; }
-      finally { body = null; if ($("#bkPw")) { $("#bkPw").value = ""; $("#bkPw2").value = ""; } t.disabled = false; }
-      // Written under the buttons while they are still on show; with the page left, or being read again, said in a message that stays.
-      if (out.isConnected !== false && pageWhole()) out.textContent = said; else toast(`Backup: ${said}`, bad, { ms: 0 });
-      return;
-    }
-    if (t.id === "saveBackupDir") {
-      const r = await api("/api/settings/backup-dir", { json: { backup_dir: $("#bkDir").value } });
-      state.meta.backup_dir = r.backup_dir; toast(r.backup_dir ? "Backup folder saved" : "Backup folder cleared"); return;
-    }
-    if (t.id === "doCheck") {
-      const here = pageHere();
-      const r = await api("/api/integrity");
-      const found = r.problems.length ? `${r.problems.length} of ${r.checked} documents are missing or changed: ${r.problems.map(p => p.stored_path).join(", ")}` : `All ${r.checked} documents match their upload fingerprints.`;
-      // Written under the buttons while their page is on show, drawn whole; with it left, or being read again, said in a message that stays.
-      const out = here() && pageWhole() && $("#setOut");
-      if (!out) return toast(`Document check: ${found}`, r.problems.length > 0, { ms: 0 });
-      out.textContent = found;
-    }
+    if (t.id === "buildPack") return await packBuild();  // the Audit pack page (pages/audit.js)
+    if (t.id === "auditorPack") return await packAuditor();
+    if (t.id === "doBackup" || t.id === "doBackupEnc") return await backupMake(t.id === "doBackupEnc");  // the Backup page (pages/backup.js)
+    if (t.id === "saveBackupDir" || t.id === "clearBackupDir") return await backupDir(t.id === "clearBackupDir", t);
+    if (t.id === "doCheck") return await docsCheck(t);
+
   } catch (e) { toast(e.message, true); }
 });
 

@@ -2,14 +2,20 @@
 /* ---------------- Audit trail ---------------- */
 // Every change to the records, as the server recorded it when it was saved (hrp/audit.py), newest first. An entry opens
 // to show what changed field by field; a record's own history shows in its drawer (payments, recurring payments) or from
-// its History button (budget lines). The page is drawn once; the filters redraw only the list. While the page is being
-// read again, what is picked on the one still on show is read by the page's own draw.
+// its History button (budget lines). The page is drawn once; the filters redraw only the list (and the chips that name
+// them). While the page is being read again, what is picked on the one still on show is read by the page's own draw.
+// Slice 9b (design/canvas/AuditTrail.dc.html): the status panel (needs attention, never checked in full, intact), the
+// check's result kept until the next check, the Record filter by kind of record (Payroll checks and Months among them),
+// the chips, and the trail opened on one entry (?entry=, from Check this pack).
 const SRC_TONE = { user: "", auto: "grey", import: "grey", migration: "grey", seed: "grey", system: "grey", outside: "bad" };
 const fmtWhen = iso => iso ? `${fmtDate(iso)} ${iso.slice(11, 16)}` : "—";
 const trailVal = v => v == null || v === "" ? `<span class="muted">empty</span>` : esc(typeof v === "object" ? JSON.stringify(v) : v);
+const fmtCount = n => Number(n || 0).toLocaleString("en-MY");
+// The entry the trail was opened on (Check this pack): the list starts there and goes back.
+const trailEntryParam = () => state.view === "trail" ? state.addr?.params?.entry || null : null;
 
 function trailQuery(extra = {}) {
-  const f = { ...state.trail.f, ...extra }, q = new URLSearchParams();
+  const at = trailEntryParam(), f = { ...(at ? { before_id: +at + 1 } : {}), ...state.trail.f, ...extra }, q = new URLSearchParams();
   for (const [k, v] of Object.entries(f)) if (v !== "" && v != null) q.set(k, v);
   if (state.trail.show) q.set("show", "1");
   return q.toString();
@@ -43,12 +49,13 @@ function restoreHtml(ch, shownKey) {
     ${shownKey == null || moved ? `<div class="row"><button class="ghost small" type="button" data-hist-open="${esc(f.table)}:${esc(other)}" data-hist-title="${esc(f.record || "")}">${label}</button></div>` : ""}</div>`;
 }
 
+// An entry's row: what it did and why, then how, who, which company and when. Sealed late is explained once the entry is opened.
 function entryHead(e) {
-  return `<span class="mono muted">${esc(fmtWhen(e.at))}</span>
-    <span class="tr-what">${esc(e.headline)}${e.reason ? `<span class="note"> · Why: ${esc(e.reason)}</span>` : ""}</span>
-    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span> ${esc(e.actor)}${e.company ? ` · ${esc(e.company)}` : ""}${e.late ? ` <span class="pill warn" title="Sealed at a later start, after the app stopped unexpectedly">Sealed late</span>` : ""}</span>`;
+  return `${icon("chevronRight", "ap-chev")}<span class="tr-what"><b>${esc(e.headline)}</b>${e.reason ? `<span class="note">Why: ${esc(e.reason)}</span>` : ""}</span>
+    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span><span>${esc(e.actor)}</span>${e.company ? `<span class="pill grey">${esc(e.company)}</span>` : ""}${e.late ? `<span class="pill warn">Sealed late</span>` : ""}<span class="mono muted">${esc(fmtWhen(e.at))}</span></span>`;
 }
-const entryHtml = e => `<div class="tr-row" id="tx-${e.id}"><button type="button" class="tr-head" data-tx="${e.id}" aria-expanded="false">${entryHead(e)}</button><div class="tr-body" hidden></div></div>`;
+const entryHtml = e => `<div class="tr-row" id="tx-${e.id}"><button type="button" class="tr-head" data-tx="${e.id}"${e.late ? ` data-late="1"` : ""} aria-expanded="false">${entryHead(e)}</button><div class="tr-body" hidden></div></div>`;
+const SEALED_LATE = "Sealed late: sealed at a later start, after the app stopped unexpectedly. The entry is complete and in order; it was sealed to the trail when the app next opened.";
 
 function toggleEntry(id, btn) { return pageDraw(null, page => entryToggle(page, id, btn)); }
 async function entryToggle(page, id, btn) {
@@ -60,22 +67,31 @@ async function entryToggle(page, id, btn) {
     const e = await page.read(api(`/api/audit/tx/${id}${state.trail.show ? "?show=1" : ""}`));
     // The activity log's own line is the entry's headline already; it shows here only when nothing else changed.
     const shown = e.changes.some(ch => ch.table !== "activity") ? e.changes.filter(ch => ch.table !== "activity") : e.changes;
-    body.innerHTML = `${shown.map(ch => changeHtml(ch)).join("") || `<div class="note">Nothing changed in the records (an event only).</div>`}
+    body.innerHTML = `${btn.dataset?.late ? `<div class="note at-late" role="note">${esc(SEALED_LATE)}</div>` : ""}${shown.map(ch => changeHtml(ch)).join("") || `<div class="note">Nothing changed in the records (an event only).</div>`}
       ${e.not_shown ? `<div class="note">And ${e.not_shown} more records as they stood.</div>` : ""}
       <div class="note mono">Entry ${e.id} · ${esc(e.action)}${e.machine ? ` · ${esc(e.machine)}` : ""} · check code ${esc(e.check_code)}</div>`;
   } catch (err) { page.check(); body.innerHTML = `<div class="note bad-text">${esc(err.message)}</div>`; }
 }
 
+// The status panel: the trail needs attention (with why, and what to do), the whole trail not checked yet, or intact; beside it,
+// the changes made outside the app waiting to be accepted.
 function statusHtml(st) {
-  const items = [];
-  if (st.head_behind) items.push("records.db is older than the last entry recorded beside it. That is expected after restoring a backup; otherwise entries may have been removed.");
-  if (st.head_rewritten) items.push("The last entry recorded beside records.db has a different fingerprint inside it: the trail may have been rebuilt.");
-  for (const p of st.check?.problems || []) items.push(p);
-  const last = st.last_full_check;
-  const lastLine = last ? `Last full check: ${last.ok ? "everything checked out" : "problems were found"}.` : "The whole trail hasn't been checked yet.";
-  return items.length
-    ? `<div class="banner bad"><b>The audit trail needs attention</b>${items.map(i => `<span>${esc(i)}</span>`).join("")}</div>`
-    : `<div class="banner ok"><b>${st.entries} entries · check code ${esc(st.check_code || "—")}</b><span>The last ${st.check?.checked ?? 0} entries check out. ${esc(lastLine)}</span></div>`;
+  const reasons = [], out = +st.outside || 0, last = st.last_full_check, warned = !!(st.head_behind || st.head_rewritten || st.check?.problems?.length);
+  if (st.head_behind) reasons.push("The records file is older than the last entry recorded beside it. That is expected after restoring a backup; otherwise entries may have been removed.");
+  if (st.head_rewritten) reasons.push("The last entry recorded beside the records file has a different fingerprint inside it: the trail may have been rebuilt.");
+  for (const p of st.check?.problems || []) reasons.push(p);
+  if (out) reasons.push(`${out === 1 ? "1 change was" : `${fmtCount(out)} changes were`} made to the records outside this app. Check ${out === 1 ? "it" : "them"} below, then accept ${out === 1 ? "it" : "them"} with the reason ${out === 1 ? "it was" : "they were"} made.`);
+  if (!reasons.length && last && !last.ok) reasons.push(`The last full check${last.at ? `, on ${shortDate(last.at)},` : ""} found problems. Run the check again to see them.`);
+  const code = `Check code <b class="mono">${esc(st.check_code || "—")}</b> is printed on audit pack covers.`;
+  const counter = out ? `<a href="#trailOutside" class="at-oc warn" data-go-field="trailReason"><span>Changes made outside this app</span><b>${fmtCount(out)}</b><span>waiting</span></a>`
+    : `<div class="at-oc"><span>Changes made outside this app</span><b>0</b></div>`;
+  const [tone, glyph, title, text] = reasons.length
+    ? ["bad", "alert", "The audit trail needs attention", `<ul class="at-reasons">${reasons.map(t => `<li>${esc(t)}</li>`).join("")}</ul><div class="note">${warned
+      ? "If you just put a backup back, this is expected. If not, run the check and tell the person who looks after the records."
+      : "Nothing is lost: every change stays in the trail, and these are shown as made outside the app."}</div>`]
+    : !last ? ["brand", "clock", "The whole trail has not been checked yet", `<div>${fmtCount(st.entries)} entries. The last ${fmtCount(st.check?.checked ?? 0)} check out, and each save is sealed to the one before. Run the check to read all of them. ${code}</div>`]
+    : ["ok", "verified", `Trail intact · last checked ${last.at ? shortDate(last.at) : ""}`.trim(), `<div>${fmtCount(st.entries)} entries, every save sealed to the one before. ${code}</div>`];
+  return `<section class="at-status ${tone}" aria-label="Trail status"><span class="at-st-icon">${icon(glyph)}</span><div class="at-st-words"><b role="status">${esc(title)}</b>${text}</div>${counter}</section>`;
 }
 
 // The changes made outside the app waiting to be accepted. Accept seals up to the last one listed (upto_id), never more.
@@ -83,73 +99,155 @@ function outsideHtml(o) {
   const T = state.trail;
   T.upto = o.upto_id;
   if (!o.total) return "";
-  const more = o.total - o.changes.length;
-  return `<div class="card" id="trailOutside"><h2>Changes made outside this app · ${o.total}</h2>
-    <div class="note">These were saved to records.db by another program (such as DB Browser for SQLite), or found by the check to differ from the trail, not made through this app. Check them, then accept them with the reason they were made. They stay in the trail either way.</div>
+  const listed = o.changes.length, more = o.total - listed;
+  return `<section class="card at-outside" id="trailOutside" aria-labelledby="at-out-h"><h2 id="at-out-h">Changes made outside this app · ${fmtCount(o.total)}</h2>
+    <div class="note">These were saved to the records by another program (such as DB Browser for SQLite), or found by the check to differ from the trail. They were not made through this app. Check them, then accept them with the reason they were made. They stay in the trail either way.</div>
     ${o.changes.map(ch => changeHtml(ch)).join("")}
-    ${more > 0 ? `<div class="note">${more} more are not listed. Accepting seals only the ${o.changes.length} listed above; the next ones then show here.</div>` : ""}
-    <div class="row"><label class="field" style="flex:1"><span>Why were they made?</span><input id="trailReason" maxlength="500" value="${esc(T.reason || "")}" placeholder="e.g. Corrected a payee's name in DB Browser"></label>
-      <button class="btn" id="trailAccept" style="align-self:end">Accept ${more > 0 ? `these ${o.changes.length}` : "these changes"}</button></div></div>`;
+    ${more > 0 ? `<div class="note">${fmtCount(more)} more are not listed. Accepting seals only the ${listed} listed above; the next ones then show here.</div>` : ""}
+    <div class="row at-accept"><label class="field"><span>Why were they made?</span><input id="trailReason" maxlength="500" value="${esc(T.reason || "")}" placeholder="e.g. Corrected a payee's name in DB Browser" aria-required="true" aria-describedby="trailReasonErr"></label>
+      <button class="btn" id="trailAccept" type="button">${more > 0 || listed > 1 ? `Accept these ${listed}` : "Accept this change"}</button></div>
+    <div id="trailReasonErr" class="field-err" role="alert"></div></section>`;
+}
+
+// What the check found, kept until the next check (state.trail.result): running, everything checks out, changes to review, or
+// problems found.
+function checkResultHtml(res) {
+  if (!res) return "";
+  if (res.running) return `<div class="at-res brand"><span class="spin dark" aria-hidden="true"></span><div><b>Checking ${fmtCount(res.n)} entries…</b>
+    <div class="ap-bar" role="progressbar" aria-label="Checking the audit trail"><i></i></div></div></div>`;
+  if (res.failed) return `<div class="at-res bad" role="alert">${icon("alert")}<div><b>The check didn't run</b><div>${esc(res.failed)}</div></div>
+    <button class="ghost small" type="button" data-trail-check="1">${icon("refresh")}Try again</button></div>`;
+  const r = res.r, when = `Checked at ${res.at}. This stays here until the next check.`;
+  if (r.ok) return `<div class="at-res ok">${icon("check")}<div><b>Everything checks out</b><div>All ${fmtCount(r.checked)} entries check out, and all ${fmtCount(r.replay.checked)} records match the trail. Check code ${esc(r.check_code)}.</div><div class="note">${when}</div></div></div>`;
+  const problems = [...r.problems, ...r.replay.problems.map(p => `${p.table_label} ${p.record} ${p.problem}.`)];
+  if (!r.problems.length && r.replay.count) return `<div class="at-res warn">${icon("alert")}<div><b>Checked, with changes to review</b>
+    <div>All ${fmtCount(r.checked)} entries check out, but the check found problems: ${r.replay.count === 1 ? "1 record differs" : `${fmtCount(r.replay.count)} records differ`} from the trail. They are listed under Changes made outside this app; accept them with the reason they were made.</div>
+    ${problems.length ? `<ul class="at-reasons">${problems.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}${r.replay.more ? `<div class="note">And ${fmtCount(r.replay.more)} more.</div>` : ""}<div class="note">${when}</div></div>
+    <a href="#trailOutside" class="ghost small" data-go-field="trailReason">Review the changes</a></div>`;
+  return `<div class="at-res bad" role="alert">${icon("alert")}<div><b>Problems found</b><ul class="at-reasons">${problems.map(p => `<li>${esc(p)}</li>`).join("")}</ul>
+    ${r.replay.more ? `<div class="note">And ${fmtCount(r.replay.more)} more.</div>` : ""}${r.replay.count ? `<div>Records that differ are listed under Changes made outside this app.</div>` : ""}<div class="note">${when}</div></div>
+    <button class="ghost small" type="button" data-trail-check="1">${icon("refresh")}Try again</button></div>`;
 }
 
 async function viewTrail(main) { return pageDraw("main", draw => trailDraw(draw, main)); }
 async function trailDraw(draw, main) {
   const T = state.trail;
   let asked, st, page, outside;
-  // The filters and the bank details tick of the page still on show can be changed while this reads: the list and the changes
+  // The filters and the bank details switch of the page still on show can be changed while this reads: the list and the changes
   // made outside the app are read again until they are the ones for what the boxes painted below will say.
   do {
-    asked = trailQuery();  // the filters, and show=1 with the tick
+    asked = trailQuery();  // the filters, and show=1 with the switch
     [st, page, outside] = await draw.read(Promise.all([st || api("/api/audit/status"), api("/api/audit?" + asked),
       api("/api/audit/outside" + (T.show ? "?show=1" : ""))]));
   } while (asked !== trailQuery());
-  T.entries = page.entries; T.more = page.more; T.labels = page.labels; T.seq = (T.seq || 0) + 1;
-  const opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur ?? "") === String(v) ? " selected" : ""}>${esc(label)}</option>`;
-  main.innerHTML = `
-    <div class="card"><div class="eyebrow">Filing</div><h1>Audit trail</h1>
-      <div class="note">Every change to the records is recorded here as it is saved: what changed, before and after, who made it, how and why. Entries can't be changed or removed, and each is sealed to the one before, so a change made afterwards shows up when the trail is checked. "Made by" is the Windows user running the app; there is no sign-in yet.</div>
-      ${statusHtml(st)}
-      <div class="row"><button class="btn" id="trailCheck">Check the audit trail</button>
-        <a class="ghost" id="trailExport" href="/api/audit/export.xlsx?${trailQuery()}">Export to Excel</a>
-        <label class="row tight"><input type="checkbox" id="trailShow"${T.show ? " checked" : ""}> Show bank details and account numbers</label></div>
-      <div id="trailOut" class="note"></div></div>
+  T.entries = page.entries; T.more = page.more; T.labels = page.labels; T.seq = (T.seq || 0) + 1; T.total = st.entries;
+  const entry = trailEntryParam();
+  main.innerHTML = `<div class="at">
+    <div class="pg-head at-head"><div class="pg-words"><span class="eyebrow">Every change, sealed in a hash chain</span><h1 id="pg-h1" tabindex="-1">Audit trail</h1>
+        <div class="at-who"><span class="cp mute">${icon("person")}Declared, not verified</span><span class="note">Until sign-in is built, each name is the Windows user running the app on this computer.</span></div></div>
+      <div class="row tight pg-actions"><a class="ghost" id="trailExport" href="/api/audit/export.xlsx?${trailQuery()}">${icon("download")}${trailExportWords()}</a>
+        ${trailCheckButton(T.result?.running)}</div></div>
+    <p class="note">Every change to the records is recorded here as it is saved: what changed, before and after, who made it, how and why. Entries can't be changed or removed, and each is sealed to the one before, so a change made afterwards shows up when the trail is checked.</p>
+    ${statusHtml(st)}
+    <div id="trailOut" aria-live="polite">${checkResultHtml(T.result)}</div>
     <div id="trailOutsideSlot">${outsideHtml(outside)}</div>
-    <div class="card">
-      <div class="form trail-filters">
-        <label class="field"><span>From</span><input type="date" data-tf="from" value="${esc(T.f.from || "")}"></label>
-        <label class="field"><span>To</span><input type="date" data-tf="to" value="${esc(T.f.to || "")}"></label>
-        <label class="field"><span>Company</span><select data-tf="entity_id">${opt("", "All")}${state.meta.entities.map(e => opt(e.id, e.code, T.f.entity_id)).join("")}</select></label>
-        <label class="field"><span>Record</span><select data-tf="tbl">${opt("", "All")}${Object.entries(T.labels.tables).map(([k, v]) => opt(k, v, T.f.tbl)).join("")}</select></label>
-        <label class="field"><span>Made by</span><select data-tf="source">${opt("", "All")}${Object.entries(T.labels.sources).map(([k, v]) => opt(k, v, T.f.source)).join("")}</select></label>
-        <label class="field"><span>Search</span><input type="search" data-tf="q" value="${esc(T.f.q || "")}" placeholder="A name, amount, ref or reason"></label>
-      </div>
+    <section class="card at-list" aria-label="Entries">
+      <div id="trailFilterBox">${trailFiltersHtml()}</div>
+      <div class="at-switch-row"><label class="switch${T.show ? " is-on" : ""}"><input type="checkbox" role="switch" id="trailShow"${T.show ? " checked" : ""}><span class="sw-track" aria-hidden="true"></span><span class="sw-label">Show bank details and account numbers</span><b class="sw-word" id="trailShowWord">${T.show ? "On" : "Off"}</b></label>
+        <span class="note">Export to Excel follows the filters and this switch.</span><span class="at-count note" id="trailCount" aria-live="polite">${esc(trailCountWords())}</span></div>
+      <div id="trailChips">${trailChipsHtml()}</div>
       <div id="trailList" class="tr-list" aria-live="polite">${listHtml(T.entries)}</div>
-      <div class="row" id="trailMoreRow"${T.more ? "" : " hidden"}><button class="ghost" data-trail-more="1">Show older</button></div>
-    </div>`;
+      <div class="row spread at-foot" id="trailMoreRow">${trailFootHtml()}</div>
+    </section></div>`;
+  // Opened on one entry (Check this pack): that entry opens, at the top of the list.
+  if (entry) { const b = document.querySelector?.(`[data-tx="${entry}"]`); if (b) toggleEntry(+entry, b); }
 }
-const listHtml = list => list.map(entryHtml).join("") || `<div class="empty">No entries match.</div>`;
+const trailCheckButton = busy => `<button class="btn" id="trailCheck" type="button"${busy ? ` disabled aria-busy="true"` : ""}>${busy ? `<span class="spin" aria-hidden="true"></span>Checking…` : `${icon("verified")}Check the audit trail`}</button>`;
 
-// The Export link takes the filters and the tick as they are now.
-function trailExportLink() { const a = $("#trailExport"); if (a) a.href = "/api/audit/export.xlsx?" + trailQuery(); }
+// The filters: what each box holds is the state's (state.trail.f); a change reads the list again (listeners.js).
+function trailFiltersHtml() {
+  const T = state.trail, opt = (v, label, cur) => `<option value="${esc(v)}"${String(cur ?? "") === String(v) ? " selected" : ""}>${esc(label)}</option>`;
+  return `<div class="form trail-filters">
+    <label class="field at-q"><span>Search</span><input type="search" data-tf="q" value="${esc(T.f.q || "")}" placeholder="A name, amount, ref or reason"></label>
+    <label class="field"><span>From</span><input type="date" data-tf="from" value="${esc(T.f.from || "")}"></label>
+    <label class="field"><span>To</span><input type="date" data-tf="to" value="${esc(T.f.to || "")}"></label>
+    <label class="field"><span>Company</span><select data-tf="entity_id">${opt("", "All")}${state.meta.entities.map(e => opt(e.id, e.code, T.f.entity_id)).join("")}</select></label>
+    <label class="field"><span>Record</span><select data-tf="rec">${opt("", "All records")}${(T.labels?.records || []).map(([k, v]) => opt(k, v, T.f.rec)).join("")}</select></label>
+    <label class="field"><span>Made by</span><select data-tf="source">${opt("", "All")}${Object.entries(T.labels?.sources || {}).map(([k, v]) => opt(k, v, T.f.source)).join("")}</select></label>
+  </div>`;
+}
+// The filters in use, each a chip that takes it away; the entry the trail was opened on is one too.
+function trailChips() {
+  const T = state.trail, f = T.f, out = [], recs = Object.fromEntries(T.labels?.records || []), at = trailEntryParam();
+  if (f.q) out.push(["q", `Search: ${f.q}`]);
+  if (f.from) out.push(["from", `From ${fmtDate(f.from)}`]);
+  if (f.to) out.push(["to", `To ${fmtDate(f.to)}`]);
+  if (f.entity_id) out.push(["entity_id", `Company: ${entCode(f.entity_id) || f.entity_id}`]);
+  if (f.rec) out.push(["rec", `Record: ${recs[f.rec] || f.rec}`]);
+  if (f.source) out.push(["source", `Made by: ${T.labels?.sources?.[f.source] || f.source}`]);
+  if (at) out.push(["entry", `Entry ${at} and older`]);
+  return out;
+}
+function trailChipsHtml() {
+  const chips = trailChips();
+  if (!chips.length) return "";
+  return `<div class="at-chips"><span class="eyebrow">Filters</span>${chips.map(([k, label]) => `<span class="chip">${esc(label)}<button type="button" class="at-chip-x" data-tf-clear="${k}" aria-label="Remove ${esc(label)}">${icon("close")}</button></span>`).join("")}
+    <button class="ghost small" type="button" data-tf-clear="*">Clear all</button></div>`;
+}
+const trailFiltered = () => trailChips().length > 0;
+const trailExportWords = () => trailFiltered() ? "Export filtered list to Excel" : "Export to Excel";
+const trailCountWords = () => { const n = state.trail.entries.length; return `${fmtCount(n)} ${n === 1 ? "entry" : "entries"}`; };
+function trailFootHtml(loading = false) {
+  const T = state.trail, n = T.entries.length;
+  const words = T.more ? (trailFiltered() ? "Showing the newest entries that fit the filters." : `Showing the newest ${fmtCount(n)} entries.`) : n ? "That is every entry for these filters." : "";
+  return `<span class="note">${esc(words)}</span>${T.more ? `<button class="ghost small" type="button" data-trail-more="1"${loading ? ` disabled aria-busy="true"` : ""}>${loading ? `<span class="spin" aria-hidden="true"></span>Loading older entries…` : "Show older"}</button>` : ""}`;
+}
+const listHtml = list => list.map(entryHtml).join("") || (trailFiltered()
+  ? `<div class="state compact at-empty" role="status">${stPlate("search", "mute")}<b>No entries match.</b><p>Nothing in the trail fits these filters. Clear them to see every entry again.</p><div class="state-actions"><button type="button" class="ghost" data-tf-clear="*">Clear all filters</button></div></div>`
+  : `<div class="empty">No entries match.</div>`);
+
+// The Export link takes the filters and the switch as they are now; the chips, the count and the foot follow the list.
+function trailExportLink() { const a = $("#trailExport"); if (a) { a.href = "/api/audit/export.xlsx?" + trailQuery(); a.innerHTML = `${icon("download")}${trailExportWords()}`; } }
+function trailListPaint() {
+  const T = state.trail;
+  if ($("#trailList")) $("#trailList").innerHTML = listHtml(T.entries);
+  if ($("#trailMoreRow")) $("#trailMoreRow").innerHTML = trailFootHtml();
+  if ($("#trailCount")) $("#trailCount").textContent = trailCountWords();
+  if ($("#trailChips")) $("#trailChips").innerHTML = trailChipsHtml();
+  trailExportLink();
+}
 
 // A filter changed: the list again from the newest, without redrawing the page (the box being typed in keeps its focus).
 // While the page is being read, its own draw writes the list, for what is picked by then (trailDraw).
-function refreshTrailList() { trailExportLink(); return pageWhole() ? pageDraw(null, trailListRead) : Promise.resolve(); }
+function refreshTrailList() {
+  trailExportLink(); if ($("#trailChips") && pageWhole()) $("#trailChips").innerHTML = trailChipsHtml();
+  return pageWhole() ? pageDraw(null, trailListRead) : Promise.resolve();
+}
 async function trailListRead(draw) {
   const T = state.trail, seq = T.seq = (T.seq || 0) + 1;
   try {
     const page = await draw.read(api("/api/audit?" + trailQuery()));
     if (seq !== T.seq || !$("#trailList")) return;  // a newer change, or another page, came first
     T.entries = page.entries; T.more = page.more;
-    $("#trailList").innerHTML = listHtml(T.entries);
-    $("#trailMoreRow").hidden = !T.more;
+    trailListPaint();
   } catch (e) { draw.check(); toast(e.message, true); }
+}
+// A chip's remove, or Clear all: the boxes, the chips and the list again. The entry the trail was opened on is in the address,
+// so taking it away opens the trail afresh.
+function trailClear(k) {
+  const T = state.trail;
+  if (k === "*") T.f = {}; else if (k !== "entry") delete T.f[k];
+  if ((k === "entry" || k === "*") && trailEntryParam()) return navigate({ view: "trail", entity: null, month: state.month, sub: null, id: null, params: {} });
+  if (!pageWhole()) return;  // the page's own draw is reading; it reads for the filters as they are now
+  if ($("#trailFilterBox")) $("#trailFilterBox").innerHTML = trailFiltersHtml();
+  return refreshTrailList();
 }
 
 async function trailMore(btn) {
   const T = state.trail, seq = T.seq, last = T.entries[T.entries.length - 1];
   if (!last || btn.disabled || !pageWhole()) return;  // while the page is read again, its draw writes the list
   btn.disabled = true;
+  if ($("#trailMoreRow")) $("#trailMoreRow").innerHTML = trailFootHtml(true);
   try {
     await pageDraw(null, async draw => {
       try {
@@ -157,44 +255,67 @@ async function trailMore(btn) {
         if (seq !== T.seq || !$("#trailList")) return;  // the filters changed meanwhile: that list is gone
         T.entries.push(...page.entries); T.more = page.more;
         $("#trailList").insertAdjacentHTML("beforeend", page.entries.map(entryHtml).join(""));
-        $("#trailMoreRow").hidden = !T.more;
-      } catch (e) { draw.check(); toast(e.message, true); }
+        if ($("#trailMoreRow")) $("#trailMoreRow").innerHTML = trailFootHtml();
+        if ($("#trailCount")) $("#trailCount").textContent = trailCountWords();
+      } catch (e) { draw.check(); toast(e.message, true); if (seq === T.seq && $("#trailMoreRow")) $("#trailMoreRow").innerHTML = trailFootHtml(); }
     });
   } finally { btn.disabled = false; }
 }
 
-async function trailCheck(btn) {
-  btn.disabled = true; btn.textContent = "Checking…";
+// Check the audit trail: every entry and every record against the trail. The result stays on the page until the next check.
+async function trailCheck() {
+  const T = state.trail;
+  if (T.result?.running) return;
   const here = pageHere();
-  try {
-    const r = await api("/api/audit/check", { json: {} });  // the check itself is noted in the audit trail
-    const text = r.ok ? `All ${r.checked} entries check out, and all ${r.replay.checked} records match the trail. Check code ${esc(r.check_code)}.`
-      : `<b class="bad-text">Problems found.</b> ${[...r.problems, ...r.replay.problems.map(p => `${p.table_label} ${p.record} ${p.problem}.`)].map(esc).join(" ")}${r.replay.more ? ` And ${r.replay.more} more.` : ""}${r.replay.count ? " Records that differ are listed under Changes made outside this app." : ""}`;
-    // The differences now wait to be accepted, so the page is read again. The result goes on the page while it is the one on show, drawn whole
-    // (never one about to be replaced by a reading of it asked for since); else it is said in a message.
-    const drawn = r.replay.count && here() ? await readBackPage() : pageWhole();
-    const out = here() && drawn ? $("#trailOut") : null;
-    if (out) out.innerHTML = text;
-    else toast(r.ok ? `Audit trail checked: all ${r.checked} entries check out.` : "The audit trail check found problems. Open the audit trail to see them.", !r.ok);
-  } catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; btn.textContent = "Check the audit trail"; }
+  T.result = { running: true, n: T.total || 0 };
+  trailCheckPaint();
+  let r;
+  try { r = await api("/api/audit/check", { json: {} }); }  // the check itself is noted in the audit trail
+  catch (e) {
+    T.result = { failed: changeError(e) };
+    if (!(here() && pageWhole() && trailCheckPaint())) toast(`The audit trail check didn't run: ${changeError(e)}`, true);
+    return;
+  }
+  const now = new Date();
+  T.result = { r, at: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` };
+  // The differences now wait to be accepted, and the status follows the check, so the page is read again. The result goes on the page
+  // while it is the one on show, drawn whole (never one about to be replaced by a reading of it asked for since); else it is said in a message.
+  const drawn = here() ? await readBackPage() : false;
+  if (!(here() && drawn && $("#trailOut"))) toast(r.ok ? `Audit trail checked: all ${r.checked} entries check out.` : "The audit trail check found problems. Open the audit trail to see them.", !r.ok);
+}
+// The check's button and result, drawn again in place while the page is on show, drawn whole.
+function trailCheckPaint() {
+  if (!(pageWhole() && state.view === "trail" && $("#trailOut"))) return false;
+  $("#trailOut").innerHTML = checkResultHtml(state.trail.result);
+  const b = $("#trailCheck"), busy = !!state.trail.result?.running;
+  if (b) {
+    b.disabled = busy; b.setAttribute("aria-busy", String(busy));
+    b.innerHTML = busy ? `<span class="spin" aria-hidden="true"></span>Checking…` : `${icon("verified")}Check the audit trail`;
+  }
+  return true;
 }
 
 async function trailAccept(btn) {
-  const reason = $("#trailReason").value.trim();
-  if (!reason) { toast("Say why these changes were made.", true); $("#trailReason").focus(); return; }
-  btn.disabled = true;
+  const inp = $("#trailReason"), errBox = $("#trailReasonErr"), reason = (inp?.value || "").trim();
+  if (!reason) {
+    if (errBox) errBox.innerHTML = `${icon("alert")}Say why these changes were made outside the app.`;
+    if (inp) { inp.setAttribute("aria-invalid", "true"); inp.focus(); }
+    return;
+  }
+  if (errBox) errBox.innerHTML = ""; inp?.removeAttribute?.("aria-invalid");
+  btn.disabled = true; btn.setAttribute("aria-busy", "true"); const was = btn.innerHTML; btn.innerHTML = `<span class="spin" aria-hidden="true"></span>Accepting…`;
   try {
     const r = await api("/api/audit/accept-outside", { json: { reason, upto_id: state.trail.upto } });
     state.trail.reason = ""; toast(`Accepted ${r.accepted} change${r.accepted === 1 ? "" : "s"}`);
-  } catch (e) { toast(changeError(e), true); btn.disabled = false; return; }
+  } catch (e) { toast(changeError(e), true); btn.disabled = false; btn.removeAttribute?.("aria-busy"); btn.innerHTML = was; return; }
   await afterSaved(render);
 }
 
 // Bank details on or off: the open entries and the outside card again; the list itself doesn't show them. While the page is
-// being read, its own draw writes them, as ticked by then.
+// being read, its own draw writes them, as switched by then.
 function trailShow(on) {
   state.trail.show = on; trailExportLink();
+  if ($("#trailShowWord")) $("#trailShowWord").textContent = on ? "On" : "Off";
   return pageWhole() ? pageDraw("trail-show", draw => trailShowDraw(draw, on)) : Promise.resolve();
 }
 async function trailShowDraw(draw, on) {

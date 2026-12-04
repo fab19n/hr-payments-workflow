@@ -26,7 +26,8 @@ async function api(path, opts = {}) {
     unread = true;
   }
   // a refusal or a failure often isn't JSON (an error page), and its status says enough; an OK answer that isn't JSON is an error, never an empty one
-  if (!r.ok) throw Object.assign(new Error(data?.error || `Something went wrong (${r.status}).`), { unsure: unsure && r.status >= 500 });
+  // data: the refusal's own fields beside its words (where an audit pack's file is fixed, say), for the page that wants them
+  if (!r.ok) throw Object.assign(new Error(data?.error || `Something went wrong (${r.status}).`), { unsure: unsure && r.status >= 500, data: data && typeof data === "object" ? data : null });
   if (unread) throw Object.assign(new Error(BAD_REPLY), { unsure });
   return data;
 }
