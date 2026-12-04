@@ -114,11 +114,12 @@ def due(con, e, month, today):
     today). Every open month counts (not filed, not before tracking). link_month: the month of the oldest of them, which
     the card's link opens (the register's Not paid tab until To pay comes with slice 11). A payment of a pay type (a salary, a
     director's allowance: budget.is_pay_payment, by its own type or its budget line's) is counted but never added to the amounts (pay_n), so no amount shown can be one
-    person's pay."""
+    person's pay. Nor is zakat (budget.is_zakat_payment, about 2.5% of pay, owner 4 December): counted apart (zakat_n),
+    never in the amounts, or the amounts less the bills Next up names would give it back."""
     iso, ahead = today.isoformat(), (today + timedelta(days=DUE_AHEAD)).isoformat()
     R = rulebook.get(con)
-    over = {"n": 0, "sums": {}, "pay_n": 0}
-    soon = {"n": 0, "sums": {}, "pay_n": 0}
+    over = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
+    soon = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
     first = None
     for p in con.execute("""SELECT * FROM payments WHERE entity_id = ? AND direction = 'out' AND paid_date IS NULL
                             AND due_date <= ? ORDER BY due_date, id""", (e["id"], ahead)).fetchall():
@@ -130,6 +131,9 @@ def due(con, e, month, today):
         if budget.is_pay_payment(con, R, p):
             box["pay_n"] += 1
             continue
+        if budget.is_zakat_payment(con, p):
+            box["zakat_n"] += 1
+            continue
         left = budget.payment_left(con, p, iso)
         if left is not None:
             box["sums"][p["currency"]] = round(box["sums"].get(p["currency"], 0) + left, 2)
@@ -140,8 +144,9 @@ def funds(con, e, month, today):
     """Still to pay for the month, excluding pay: what is still to pay in ringgit as the Budget counts it (budget.rows_as_at,
     its lines and the payments with no line), on the budget's balance date (else today), less every row that is a person's
     pay (budget.to_pay_without_pay: a payment that is pay by budget.is_pay_payment, the rule Due and overdue and Next up use too, and a
-    salary line that lost its payment), so bills_to_pay is everything still to pay except pay: bills and statutory payments,
-    and claims and consultant fees too, as only a type whose documents ask for a payslip is pay. Always given for a month
+    salary line that lost its payment), and less zakat (budget.is_zakat_row: about 2.5% of pay, owner 4 December), so
+    bills_to_pay is everything still to pay except pay and zakat: bills and the other statutory payments (PCB, EPF and
+    SOCSO among them), and claims and consultant fees too, as only a type whose documents ask for a payslip is pay. Always given for a month
     that is set up, whatever pay is
     still to pay. Nothing worked out with pay is here (no total, no funds to request or shortfall, no bank balance): any
     of them less the other bills Due and overdue and Next up show would give that pay. The Budget page has the full

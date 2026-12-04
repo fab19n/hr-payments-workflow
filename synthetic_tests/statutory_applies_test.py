@@ -154,7 +154,8 @@ check("the change is in the audit trail, with the company's record, its reason a
       and row["reason"] == REASON and row["route"] == "/api/statutory/applies" and row["source"] == "user", row)
 hist = j("get", f"/api/audit/record/entities/{QSA}")
 fields = [f for ch in hist["changes"] for f in ch.get("fields") or []]
-check("...and in the company's history, by its name", any(f["label"] == "Statutory kinds that don't apply" and f["after"] == "zakat,hrdf" for f in fields), fields[:4])
+check("...and in the company's history, by its name, the kinds in words", any(f["label"] == "Statutory kinds that don't apply"
+      and f["after"] == "Zakat, HRDF" and f["before"] is None for f in fields), fields[:4])
 again = j("post", "/api/statutory/applies", json={"entity_id": QSA, "not_applying": ["zakat", "hrdf"]})
 check("asked again with the same kinds: nothing changes", again["changed"] is False)
 with db.connect() as r:

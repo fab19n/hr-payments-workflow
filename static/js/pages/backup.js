@@ -59,8 +59,10 @@ async function backupDraw(page, main) {
 // only, a line says so and when the last encrypted one was (or that there is none yet).
 function bkStatusHtml(st) {
   if (st.error) return `<section class="bkp-status grey" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon("clock")}</span><div><h2 id="bk-st-title">Not known just now</h2><div class="note">${esc(st.error)}</div></div></section>`;
-  const last = st.last || st.last_encrypted, enc = !!last?.encrypted, day = last ? fmtDate(last.at) : "";
-  const how = enc ? "encrypted, every file checked" : "on this PC only (not encrypted)", ago = `${st.days} day${st.days === 1 ? "" : "s"} ago`;
+  // A backup known only from the activity log (made before the audit trail recorded backups) doesn't say whether it was encrypted.
+  const last = st.last || st.last_encrypted, enc = !!last?.encrypted, unknown = !!last && last.encrypted == null, day = last ? fmtDate(last.at) : "";
+  const how = enc ? "encrypted, every file checked" : unknown ? "as the activity log has it (whether it was encrypted isn't recorded)"
+    : "on this PC only (not encrypted)", ago = `${st.days} day${st.days === 1 ? "" : "s"} ago`;
   const [tone, glyph, title, text] = {
     today: ["ok", "verified", "You are backed up", `Last backup today, ${how}.`],
     recent: ["ok", "verified", "You are backed up", `Last backup ${day}, ${how}. That was ${ago}.`],
@@ -68,14 +70,14 @@ function bkStatusHtml(st) {
     never: ["bad", "alert", "No backup yet", "If this PC fails, the records and documents would be lost. Make an encrypted backup below."],
   }[st.state] || ["grey", "clock", "", ""];
   // the last one on this PC only: the encrypted backup is still the one to make (it alone can be copied off this PC)
-  const pcOnly = last && !enc ? (st.last_encrypted ? `Last encrypted backup ${fmtDate(st.last_encrypted.at)}. An encrypted backup can be kept off this PC; make one below.`
+  const pcOnly = last && !enc && !unknown ? (st.last_encrypted ? `Last encrypted backup ${fmtDate(st.last_encrypted.at)}. An encrypted backup can be kept off this PC; make one below.`
     : "No encrypted backup yet. Only an encrypted backup can be kept off this PC; make one below.") : "";
   return `<section class="bkp-status ${tone}" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon(glyph)}</span><div><h2 id="bk-st-title">${esc(title)}</h2><div class="note">${esc(text)}</div>${pcOnly ? `<div class="note" id="bkEncNote">${esc(pcOnly)}</div>` : ""}</div>
     <a class="ghost small" href="${esc(addrOf({ view: "setup", sub: "settings" }) || "#")}" data-setup-settings="1">Change the reminder in Setup</a></section>`;
 }
 function bkRecentHtml(st) {
   if (st.error) return `<div class="note bkp-none">${esc(st.error)}</div>`;
-  if (!st.recent?.length) return `<div class="note bkp-none">No backups yet.</div>`;
+  if (!st.recent?.length) return `<div class="note bkp-none">${st.last ? `None in the audit trail yet. The last backup, ${esc(fmtDate(st.last.at))}, is known from the activity log below (made before the trail recorded backups).` : "No backups yet."}</div>`;
   return `<ul class="bkp-list">${st.recent.map(b => {
     const enc = !!b.encrypted, bad = !!b.copy_failed, gone = b.exists === false;
     const sub = [fmtWhen(b.at), b.size != null ? pdSize(b.size) : "", enc ? "every file checked" : "saved on this PC only, not copied because it is not encrypted",

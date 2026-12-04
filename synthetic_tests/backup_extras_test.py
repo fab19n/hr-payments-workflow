@@ -3,7 +3,10 @@ are backed up (never, today, recent, stale against the reminder in Setup), the r
 still on this PC, the backup's name and size for the result, the document check saying which file is missing and which
 changed, and the Audit pack page's Next step (a filed month with no backup since). Since 4 December any backup counts,
 encrypted or on this PC only, with whether the last one was encrypted, and the page, the Next step and Next up's rule 13
-read the same backups (auditread.last_backup). Every backup is made in this test's own temp folder.
+read the same backups (auditread.last_backup). Records whose backups all predate the trail's backup events (update 17)
+take the activity log's last "Backup created" line instead, not known to be encrypted, so they aren't told "never"; Next
+up says "on this PC only" when the last backup wasn't encrypted; and a backup counts up to the end of its own second.
+Every backup is made in this test's own temp folder.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.backup_extras_test
 """
@@ -20,7 +23,7 @@ tmp = Path(tempfile.mkdtemp(prefix="hrp-backup-extras-test-"))
 os.environ["HRP_DATA_DIR"] = str(tmp)
 
 import hrp.app as hrp_app  # noqa: E402
-from hrp import config, db, nextup  # noqa: E402
+from hrp import auditread, config, db, nextup  # noqa: E402
 from hrp.app import app  # noqa: E402
 from hrp.docstore import path_of  # noqa: E402
 
@@ -94,6 +97,20 @@ check("with no backup the page says never, with the folders and the reminder", s
       and st["last"] is None and st["last_encrypted"] is None and st["every"] == 7 and st["data_dir"] == str(tmp) and st["count"] == 0, st)
 check("and so does Next up", rule13() == ["Last backup: never"], rule13())
 
+# ---------- records whose backups were all made before the trail recorded them: the activity log's line stands in ----------
+OLD = (REAL - timedelta(days=10)).isoformat()
+with db.connect() as r:
+    r.arm("user", "test: a backup logged before the trail recorded backups")
+    r.execute("INSERT INTO activity (at, what) VALUES (?, ?)", (f"{OLD}T09:30:00", nextup.BACKED_UP + "hrp-backup-old-sample.zip"))
+    r.commit()
+    r.disarm()
+st = j("get", "/api/backup/status")
+check("with no backup in the trail, the activity log's last backup counts, not known to be encrypted or not",
+      st["state"] == "stale" and st["days"] == 10 and st["last"]["file"] == "hrp-backup-old-sample.zip" and st["last"]["encrypted"] is None
+      and st["last"]["entry"] is None and st["last_encrypted"] is None and st["recent"] == [] and st["count"] == 0, st)
+check("...and Next up gives its day, not never, and doesn't say on this PC only",
+      rule13() == [f"Last backup: {db.short_day(OLD)}, 10 days ago"], rule13())
+
 # ---------- a backup on this PC only counts as a backup (owner, 4 December), and says it isn't encrypted ----------
 plain = j("post", "/api/backup", json={})
 check("a backup's result names its file and size", plain["name"] and plain["size"] > 0 and plain["encrypted"] is False, plain)
@@ -102,8 +119,10 @@ check("a backup on this PC only counts: backed up today, the last backup named, 
       and st["last"]["file"] == plain["name"] and st["last"]["encrypted"] is False and st["last_encrypted"] is None and st["count"] == 1
       and st["recent"][0]["file"] == plain["name"] and st["recent"][0]["encrypted"] is False and st["recent"][0]["exists"], st)
 check("Next up counts the same backup: no backup row today", rule13() == [], rule13())
-check("...and both say it is 7 days old a week on (the one source: the trail's backup events)",
-      rule13(7) and rule13(7)[0].endswith(", 7 days ago"), rule13(7))
+check("...and both say it is 7 days old a week on (the one source: the trail's backup events), Next up saying on this PC only",
+      rule13(7) == [f"Last backup: {db.short_day(REAL.isoformat())}, on this PC only, 7 days ago"], rule13(7))
+check("(the older line in the activity log no longer stands in, once the trail holds a backup)",
+      st["last"]["file"] == plain["name"] and st["count"] == 1, st)
 
 # ---------- an encrypted backup ----------
 enc = j("post", "/api/backup", json={"password": PW})
@@ -121,8 +140,14 @@ check("three days on: backed up, three days ago", st["state"] == "recent" and st
 days_on(7)
 st = j("get", "/api/backup/status")
 check("as many days on as the reminder: stale", st["state"] == "stale" and st["days"] == 7, st)
-check("...and Next up asks for one that day too", rule13(7) and rule13(7)[0].endswith(", 7 days ago"), rule13(7))
+check("...and Next up asks for one that day too, the last one encrypted (so not on this PC only)",
+      rule13(7) == [f"Last backup: {db.short_day(REAL.isoformat())}, 7 days ago"], rule13(7))
 hrp_app.date = date
+with db.connect() as r:
+    newest = auditread.last_backup(r)
+    same = auditread.last_backup(r, upto=newest["at"][:19])
+check("a backup counts up to the end of its own second (the trail keeps milliseconds, the day's end is to the second)",
+      same is not None and same["file"] == newest["file"] and len(newest["at"]) > 19, (newest, same))
 
 (config.BACKUP_DIR / plain["name"]).unlink()
 st = j("get", "/api/backup/status")

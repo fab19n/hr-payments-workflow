@@ -38,7 +38,7 @@ import os
 import re
 import sqlite3
 
-from . import appsettings, checklistbook, db, invoicepdf, masters, monthly, partybook, rulebook, rules, sqlfetch
+from . import appsettings, checklistbook, db, invoicepdf, masters, monthly, partybook, rulebook, rules, sqlfetch, statutory
 from .masters import MONTH, Refused
 
 FORMAT, VERSION = "hrp-setup", 1
@@ -111,6 +111,31 @@ def _version(con):
 
 def _has(con, table):
     return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone())
+
+
+def _off_out(ent, row):
+    """A company's row with the statutory kinds marked as not applying to it (update 46, statutory.not_applying), as a
+    list ("statutory_off": ["zakat", "hrdf"]); left out when every kind applies, or below update 46."""
+    kinds = [k for k in ((ent["statutory_off"] if "statutory_off" in ent.keys() else None) or "").split(",") if k]
+    if kinds:
+        row["statutory_off"] = kinds
+    return row
+
+
+def _off_in(con, r):
+    """The file's statutory kinds that don't apply to a company, checked against the kinds that may be marked
+    (statutory.OPTIONAL), as the company keeps them (statutory.set_not_applying's order); None when every kind applies."""
+    v = r.get("statutory_off")
+    if v is None or v == []:
+        return None
+    if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
+        raise Refused("Statutory kinds that don't apply: give a list of kinds.")
+    bad = [k for k in v if k not in statutory.OPTIONAL]
+    if bad:
+        raise Refused(f"Statutory kinds that don't apply: only {' or '.join(statutory.OPTIONAL)} can be marked, not {', '.join(bad)}.")
+    if not db._has_col(con, "entities", "statutory_off"):
+        raise Refused("its statutory kinds that don't apply can be imported once the records are updated.", 409)
+    return ",".join(k for k in statutory.KINDS if k in v)
 
 
 # ---------- export ----------
@@ -208,7 +233,7 @@ def export(con, what, payees=False, entity_id=None):
     party_ref = {}
     if full:
         left = []
-        out["entities"] = [_print_extras(con, r, _out(r, ENTITY_COLS), left)
+        out["entities"] = [_off_out(r, _print_extras(con, r, _out(r, ENTITY_COLS), left))
                            for r in con.execute("SELECT * FROM entities ORDER BY sort, id").fetchall()]
         if any(e.get("signature") for e in out["entities"]):
             out["holds"].append("The companies' signature images, as printed on their invoices.")
@@ -520,10 +545,13 @@ class _Import:
     def companies(self):
         for r in self.rows("entities"):
             with _At(f"Company {r.get('code')}"):
-                _only(r, ENTITY_COLS + ENTITY_EXTRAS)
+                _only(r, ENTITY_COLS + ENTITY_EXTRAS + ("statutory_off",))
                 if not invoicepdf.ready(self.con) and any(r.get(k) not in (None, "") for k in PRINT_ENTITY_COLS + ENTITY_EXTRAS):
                     raise Refused("its print settings can be imported once the records are updated.", 409)
+                off = _off_in(self.con, r)
                 vals = self.fields("entities", r, [c for c in ENTITY_COLS if c not in ("active", "sort")])
+                if off:
+                    vals["statutory_off"] = off
                 if vals["code"] in self.ents:
                     raise Refused("this company is in the file twice.")
                 masters._unique_code(self.con, vals["code"])
@@ -653,7 +681,8 @@ class _Import:
 
     def statutory(self):
         """The accounts the statutory payables check reads, each checked as Setup checks one added (its accounts in the
-        company's chart, which is imported first)."""
+        company's chart, which is imported first). Its In use goes into the check: a stopped HRDF or zakat account of a
+        company marking that kind as not applying (imported first too) is taken, an account in use is refused."""
         rows = self.rows("statutory_accounts")
         if rows and not _has(self.con, "statutory_accounts"):
             raise Refused("The file's statutory accounts can be imported once the records are updated.", 409)
@@ -662,8 +691,9 @@ class _Import:
                 _only(r, ("company",) + STAT_COLS)
                 eid = self.ent(r.get("company"))
                 vals = self.fields("statutory_accounts", r, ("kind", "label", "payable_code", "employer_code", "due_day", "notes"))
+                vals["active"] = _flag(r, "active", "In use")
                 masters._statutory_check(self.con, eid, vals)
-                vals.update(entity_id=eid, active=_flag(r, "active", "In use"), sort=_sort(r))
+                vals.update(entity_id=eid, sort=_sort(r))
                 _insert(self.con, "statutory_accounts", vals)
 
     def customers_and_suppliers(self):

@@ -27,7 +27,7 @@ DEADLINES, SUBMIT, PEOPLE = checklistbook.DEADLINES, checklistbook.SUBMIT, check
 # When the statement is due (rule 6) and the month is to be closed (rules 7, 9, 11): as the company's statement and
 # audit pack items are due that month; these for a company without them.
 STATEMENT_DUE, CLOSE_DUE = (1, 5), (1, 10)
-BACKED_UP = "Backup created: "  # how a backup is logged in the activity log (app.backup); rule 13 reads the trail's event
+BACKED_UP = auditread.BACKED_UP  # how a backup is logged in the activity log (app.backup); rule 13 reads auditread.last_backup
 # The menu item each rule's rows belong to (what the row asks the person to do), for the menu's badges: PAGE is the page key
 # (hrp/pages.py) and AREA the menu area it is in. Rule 1, 2 and 10 are the monthly checklist's items (joiner and leaver filings
 # are on it, as design/canvas/Sidebar.dc.html counts them), 3, 4, 5 and 8 payments (the register), 15 the payroll check (HR),
@@ -110,6 +110,13 @@ def _is_pay(con, R, p):
     (budget.is_pay_payment, the one rule the Overview's cards go by): its amount is one person's pay and its description names
     the person, so Next up (on the Overview) shows neither (the "Never on the Overview" list)."""
     return budget.is_pay_payment(con, R, p)
+
+
+def _is_zakat(con, p):
+    """A zakat payment (budget.is_zakat_payment, by its description or payee's name): about 2.5% of pay, so one payer's
+    amount would tell their pay (owner, 4 December). Rules 3, 4, 5 and 8 keep its name but show no amount, and leave it
+    out of any total, as they do pay (_is_pay)."""
+    return budget.is_zakat_payment(con, p)
 
 
 def _pay_words(ps, R):
@@ -272,8 +279,9 @@ def _not_found(con, e, pays, iso, soon, R):
     for (code, m, way), ps in groups.items():
         n, one = len(ps), len(ps) == 1
         same = len({p["currency"] for p in ps}) == 1 and all(p["amount"] is not None for p in ps)
-        # a group holding pay (a salary...) gives no total: it would show that pay (the "Never on the Overview" list)
-        total = round(sum(p["amount"] for p in ps), 2) if same and not any(_is_pay(con, R, p) for p in ps) else None
+        # a group holding pay (a salary...) or zakat gives no total: it would show that pay (the "Never on the Overview" list)
+        total = (round(sum(p["amount"] for p in ps), 2)
+                 if same and not any(_is_pay(con, R, p) or _is_zakat(con, p) for p in ps) else None)
         if code != "not_on_statement":
             legal = db.legal_due(ps[0], R)
             what = (f"{n} {e['code']} statutory payments are" if n > 3
@@ -305,7 +313,8 @@ def _to_pay(con, e, pays, iso, ahead):
     with what is still to pay (as the Budget page has it as at today, which Go opens; a stored budget counts its lines, and a payment with no line
     counts as it is), how many are estimates and how many have no amount yet. A date shared by two months says which month each row is for.
     Statutory payments are not given here: each has a row of its own (_statutory_pays). Pay-type payments (a salary, a
-    director's allowance) are one row per month, counted, with no name or amount: "Pay salaries for October (3 payments)"."""
+    director's allowance) are one row per month, counted, with no name or amount: "Pay salaries for October (3 payments)".
+    A zakat payment (_is_zakat) is a row of its own, named, with no amount, and in no other row's total."""
     groups, pay, rows = {}, {}, []
     R = rulebook.get(con)
     for x in pays:
@@ -313,6 +322,9 @@ def _to_pay(con, e, pays, iso, ahead):
         if p["direction"] == "out" and not p["paid_date"] and iso <= p["due_date"] <= ahead:
             if _is_pay(con, R, p):
                 pay.setdefault(p["month"], []).append(p)
+            elif _is_zakat(con, p):
+                rows.append(_row(5, e, p["month"], f"Pay {db._names([p], [p])} from {e['code']} by {db.short_day(p['due_date'])}",
+                                 p["due_date"], P1 if p["due_date"] == iso else P2, _pay_go([p]), f"zakat-{p['id']}"))
             else:
                 groups.setdefault((p["due_date"], p["currency"], p["month"]), []).append(p)
     for m, ps in sorted(pay.items()):
@@ -365,6 +377,11 @@ def _statutory_pays(con, e, pays, iso, ahead, open_months, R):
             why = f"legal deadline {db.short_day(legal)}"
         if _is_pay(con, R, p):
             pay.setdefault((p["month"], p["due_date"], why, unseen), []).append(p)
+            continue
+        if _is_zakat(con, p):  # named, with no amount (about 2.5% of pay)
+            text = (f"Pay {db._names([p], [p])} for {calendar.month_name[int(p['month'][5:7])]}"
+                    + (f" ({why}{': link its bank line or enter the paid date' if unseen else ''})" if why else ""))
+            rows.append(_row(4 if late else 5, e, p["month"], text, p["due_date"], P1, _pay_go([p]), f"stat-{p['id']}"))
             continue
         left = budget.payment_left(con, p, iso)
         notes = (["no amount yet"] if left is None else ["estimate"] if p["amount_is_estimate"] else [])
@@ -500,6 +517,10 @@ def _part_paid(con, e, mine):
                 rows.append(_row(8, e, p["month"], f"A {_pay_words([p], R)[2:]} is part paid: not all of it is found on the "
                                  f"{e['code']} statements", None, P2, _pay_go([p]), f"part-{p['id']}"))
                 continue
+            if _is_zakat(con, p):  # named, with no amount (about 2.5% of pay)
+                rows.append(_row(8, e, p["month"], f"{db._names([p], [p])} is part paid: not all of it is found on the "
+                                 f"{e['code']} statements", None, P2, _pay_go([p]), f"part-{p['id']}"))
+                continue
             found = db.linked_total(con, p)
             text = (f"{db._names([p], [p])} is part paid: {db.money(found, p['currency'])} of {db.money(p['amount'], p['currency'])} "
                     f"found on the {e['code']} statements")
@@ -630,18 +651,21 @@ def _payroll(con, e, months):
 def _backup(con, today):
     """Rule 13: no backup made in the last AHEAD days, or statements or SQL listings imported since the last one (up to the
     day given). Any backup counts, encrypted or on this PC only (owner, 4 December), read from the audit trail's backup
-    events (auditread.last_backup), the one source the Backup page's status and the Audit pack's Next step read too."""
+    events (auditread.last_backup, which falls back to the activity log when the trail holds no backup at all), the one
+    source the Backup page's status and the Audit pack's Next step read too. A backup known not to be encrypted says
+    "on this PC only"."""
     end = f"{today.isoformat()}T23:59:59"
     newest = auditread.last_backup(con, upto=end)
     last = newest["at"][:19] if newest else None
     if not last:
         return [_row(13, None, None, "Last backup: never", None, P3, {"view": "settings"}, "backup")]
+    pc_only = ", on this PC only" if newest["encrypted"] is False else ""
     days = (today - date.fromisoformat(last[:10])).days
     since = sum(con.execute(f"SELECT COUNT(*) FROM {t} WHERE imported_at > ? AND imported_at <= ?", (last, end)).fetchone()[0]
                 for t in ("statements", "sql_imports"))
     every = appsettings.get("backup_reminder_days")
     if days < every and not since:
         return []
-    text = (f"Last backup: {db.short_day(last[:10])}" + (f", {days} days ago" if days >= every else "")
+    text = (f"Last backup: {db.short_day(last[:10])}{pc_only}" + (f", {days} days ago" if days >= every else "")
             + (f"; {since} import{_s(since)} since" if since else ""))
     return [_row(13, None, None, text, None, P3, {"view": "settings"}, "backup")]

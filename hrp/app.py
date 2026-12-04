@@ -3203,7 +3203,9 @@ def audit_readiness():
                              AND json_extract(after, '$.closed_at') = ?""", (e["id"], month, closed)).fetchone()[0]
         since = {"after_row": filed} if filed else {"after_second": closed}
         after = auditread.last_backup(c, **since)
-        enc_after = after if after and after["encrypted"] else auditread.last_backup(c, encrypted=True, **since) if after else None
+        # one from the activity log (encrypted None: not known) isn't said to be on this PC only
+        enc_after = (after if after and after["encrypted"] is not False
+                     else auditread.last_backup(c, encrypted=True, **since) if after else None)
     # backup_after_filed_encrypted: whether an encrypted one is among them (else the page says the backup since is on this PC only)
     return jsonify({"entity": dict(e), "month": month, "label": db.month_label(month), "set_up": _set_up(c, e["id"], month),
                     "payments": held, "closed_at": closed, "backup_after_filed": after is not None,

@@ -393,7 +393,11 @@ const hook = what => server("POST", "/__test/" + what, {});
     const f = { closed_at: "2026-10-31T10:00:00", month: "2026-10" };
     return { next: !!main().querySelector(".ap-next"), banner: words(".ap-filed"),
       pcOnly: run(`apFiled(${JSON.stringify({ ...f, backup_after_filed: true, backup_after_filed_encrypted: false })})`),
-      none: run(`apFiled(${JSON.stringify({ ...f, backup_after_filed: false, backup_after_filed_encrypted: false })})`) };
+      none: run(`apFiled(${JSON.stringify({ ...f, backup_after_filed: false, backup_after_filed_encrypted: false })})`),
+      // the Backup page with only the activity log's line (backups made before the trail recorded them)
+      logged: run(`bkStatusHtml(${JSON.stringify({ state: "stale", days: 10, every: 7, recent: [], count: 0, last_encrypted: null,
+        last: { at: "2026-11-01T09:30:00", file: "hrp-backup-old-sample.zip", encrypted: null, entry: null } })}) + bkRecentHtml(${JSON.stringify(
+        { recent: [], count: 0, last: { at: "2026-11-01T09:30:00", encrypted: null } })})`) };
   });
 
   /* ======== the Audit trail ======== */
@@ -621,6 +625,10 @@ holds("once an encrypted backup is made after filing, the Next step is gone", la
 holds("a backup on this PC only since the filing counts too: no Next step, and the banner says it isn't encrypted",
       lambda: "ap-next" not in o["after"]["pcOnly"] and "Backed up since, on this PC only (not encrypted)." in o["after"]["pcOnly"]
       and "ap-next" in o["after"]["none"] and "Make an encrypted backup" in o["after"]["none"] and "on this PC only" not in o["after"]["none"], o["after"])
+holds("a backup known only from the activity log isn't called on this PC only: whether it was encrypted isn't recorded, and Recent backups says where it is known from",
+      lambda: "whether it was encrypted isn&#39;t recorded" in o["after"]["logged"] and "not encrypted)" not in o["after"]["logged"]
+      and "bkEncNote" not in o["after"]["logged"] and "No backups yet" not in o["after"]["logged"]
+      and "known from the activity log" in o["after"]["logged"], o["after"].get("logged"))
 
 # ---------- the Audit trail ----------
 t = o["trail"]
