@@ -157,7 +157,7 @@ const document = {
   vm.runInContext(fs.readFileSync(appPath, "utf8"), ctx);
   for (const [id, tag] of [["nav", "nav"], ["monthLabel", "span"], ["pageTitle", "span"], ["main", "main"]]) { const n = new Node(tag); n.id = id; body.appendChild(n); }
   run(`globalThis.__drawn = []; globalThis.__opened = [];
-    for (const v of ["Overview", "Entity", "Checklist", "Budget", "Payees", "Bank", "Sql", "Einvoices", "Books", "Payroll", "Audit", "Trail", "Settings", "Setup"])
+    for (const v of ["Overview", "Entity", "Checklist", "Budget", "Payees", "Bank", "Sql", "Einvoices", "Books", "Parties", "Statutory", "Payroll", "Audit", "Trail", "Settings", "Setup"])
       globalThis["view" + v] = async main => { globalThis.__drawn.push(state.view + ":" + state.entity + ":" + state.month); };
     trailNotice = () => {};
     openSetup = async (kind, id) => { globalThis.__opened.push([kind, id]); state.setup.id = id; syncAddr(); };
@@ -282,24 +282,23 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
     ["books", "#/AAA/accounting/books?tab=pl", "accounting/books"], ["payroll", "#/AAA/2026-10/hr/payroll/workbook", "hr/payroll"], ["audit", "#/AAA/2026-10/admin/audit-pack", "admin/audit-pack"],
     ["trail", "#/admin/audit-trail", "admin/audit-trail"], ["settings", "#/admin/backup", "admin/backup"], ["setup", "#/admin/setup", "admin/setup"], ["staff", "#/AAA/hr/staff", "hr/staff"],
     ["leave", "#/AAA/hr/leave", "hr/leave"], ["claims", "#/AAA/hr/claims", "hr/claims"], ["approvals", "#/AAA/payments/approvals", "payments/approvals"], ["topay", "#/AAA/payments/to-pay", "payments/to-pay"],
-    ["einvoices", "#/AAA/2026-10/accounting/einvoices", "accounting/einvoices"], ["parties", "#/AAA/2026-10/accounting/parties", "accounting/parties"], ["statutory", "#/AAA/2026-10/accounting/statutory", "accounting/statutory"],
+    ["einvoices", "#/AAA/2026-10/accounting/einvoices", "accounting/einvoices"], ["parties", "#/AAA/accounting/parties", "accounting/parties"], ["statutory", "#/AAA/accounting/statutory", "accounting/statutory"],
     ["sales", "#/BBB/accounting/sales", "accounting/sales"], ["purchases", "#/BBB/accounting/purchases", "accounting/purchases"], ["journals", "#/BBB/accounting/journals", "accounting/journals"], ["close", "#/BBB/accounting/period-close", "accounting/period-close"]];
   for (const [view, hash, page] of VIEWS) {
     await showOn(hash);
     const cur = nav().querySelectorAll("a[aria-current]");
     ok(`on ${view} (${hash}) the one item marked aria-current="page" is ${page}`, E.got().view === view && cur.length === 1 && cur[0].getAttribute("data-menu") === page && cur[0].getAttribute("aria-current") === "page" && cur[0].className.includes("on"), E.got().view + " " + cur.map(c => c.getAttribute("data-menu")));
   }
-  await showOn("#/AAA/2026-10/accounting/parties");
-  await run(`state.books.tab = "tb"; syncAddr()`);
-  ok("moving to another Books tab from Customers and suppliers lights Books", nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/books" && E.got().view === "books");
-  await showOn("#/AAA/2026-10/accounting/parties");
+  await showOn("#/AAA/accounting/books?tab=suppliers");
+  ok("an old Books address naming its Suppliers tab lights Customers and suppliers, the page it opens", nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/parties" && E.got().view === "parties");
+  await showOn("#/AAA/accounting/parties");
   { const bk = nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "accounting/books");
     E.dispatch(bk, { type: "click", button: 0 }); await settle();
-    ok("the Books item opens Books on the Trial balance, not on the tab Customers and suppliers left behind, and lights Books", E.got().view === "books" && run("state.books.tab") === "tb" && loc.hash.includes("accounting/books?tab=tb") && nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/books", loc.hash + run("state.books.tab")); }
-  await showOn("#/AAA/2026-10/accounting/statutory");
+    ok("the Books item opens Books on its own last tab (Customers and suppliers leaves it alone), and lights Books", E.got().view === "books" && run("state.books.tab") === "pl" && loc.hash.includes("accounting/books?tab=pl") && nav().querySelectorAll("a[aria-current]")[0]?.getAttribute("data-menu") === "accounting/books", loc.hash + run("state.books.tab")); }
+  await showOn("#/AAA/accounting/statutory");
   { const bk = nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "accounting/books");
     E.dispatch(bk, { type: "click", button: 0 }); await settle();
-    ok("...and the same from Statutory payables", E.got().view === "books" && run("state.books.tab") === "tb", run("state.books.tab")); }
+    ok("...and the same from Statutory payables", E.got().view === "books" && run("state.books.tab") === "pl", run("state.books.tab")); }
   // ---- the focus stays on the item when the menu is drawn again ----
   await showOn("#/AAA/2026-10/payments/budget");
   { const link = () => nav().querySelectorAll("a[data-menu]").find(x => x.getAttribute("data-menu") === "payments/recurring");
@@ -313,7 +312,7 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
   await run("go('overview')"); await settle();
   ok("...Overview has no area in front", run("menuCrumb()") === "Overview");
   await run("go('parties', 1)"); await settle();
-  ok("...and an interim landing is named as the menu names it", run("menuCrumb()") === "Accounting › Customers and suppliers");
+  ok("...and a page of its own is named as the menu names it", run("menuCrumb()") === "Accounting › Customers and suppliers");
 
   // ---- clicking a menu link ----
   await showOn("#/AAA/2026-10/payments/budget");
@@ -366,9 +365,9 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
     await click("accounting/einvoices");
     ok("the e-Invoices item opens its own page (slice 6), at its own address", run("__drawn").includes("einvoices:1:2026-10") && run("ROUTES.einvoices.draw() !== viewSql") && loc.hash === "#/AAA/2026-10/accounting/einvoices", loc.hash);
     await click("accounting/parties");
-    ok("the Customers and suppliers item opens Books on its parties tab", run("state.books.tab") === "parties" && run("__drawn").pop() === "parties:1:2026-10" && loc.hash === "#/AAA/2026-10/accounting/parties", loc.hash);
+    ok("the Customers and suppliers item opens its own page (slice 7), at its own address", run("state.view") === "parties" && run("__drawn").pop() === "parties:1:2026-10" && loc.hash === "#/AAA/accounting/parties", loc.hash);
     await click("accounting/statutory");
-    ok("the Statutory payables item opens Books on its statutory tab", run("state.books.tab") === "statutory" && run("__drawn").pop() === "statutory:1:2026-10" && loc.hash === "#/AAA/2026-10/accounting/statutory", loc.hash);
+    ok("the Statutory payables item opens its own page (slice 7), at its own address", run("state.view") === "statutory" && run("__drawn").pop() === "statutory:1:2026-10" && loc.hash === "#/AAA/accounting/statutory", loc.hash);
     await click("accounting/books");
     ok("the Books item opens Books, and its address is the Books one", run("state.view") === "books" && /^#\/AAA\/accounting\/books/.test(loc.hash), loc.hash); }
 

@@ -400,17 +400,23 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
     months_ok = None
     if columns == "month":
         mi = [i for i, c in enumerate(cols) if c["role"] == "month"]
-        off = []
+        off, blank = [], set()
         for b in blocks:
             for r in b.get("rows", []) + ([{"code": b["key"], "amounts": b.get("total") or b.get("amounts")}]):
                 xs = [r["amounts"][i] for i in mi]
+                blank |= {i for i in mi if r["amounts"][i] is None}
                 if None not in xs and r["amounts"][ti] is not None and sum(xs) != r["amounts"][ti]:
                     off.append(r["code"])
         months_ok = not off
+        # A month with an amount not known (an opening missing there) can't be added up: it is named, never passed over.
+        unchecked = [cols[i]["label"] for i in mi if i in blank]
         if off:
             ok = False if ok else ok
             texts.append(f"The months don't add up to the total for {', '.join(dict.fromkeys(off))}: a later opening kept "
                          "inside the period doesn't follow from the lines before it.")
+        elif unchecked:
+            texts.append(f"The months that could be checked add up to the total; {', '.join(unchecked)} couldn't be checked, "
+                         "as an opening balance is missing there.")
         else:
             texts.append("The months add up to the total.")
     if B.fy_setting is None:

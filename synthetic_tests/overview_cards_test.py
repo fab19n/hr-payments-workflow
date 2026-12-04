@@ -11,8 +11,8 @@ Overview" list: no pay figure, IC or registration number, bank account number, b
 or in Recent activity.
 
 The page part runs the page script in Node against a small stand-in for the page, with the server's answers: every card drawn
-in its row, each card's link and each Needs attention counter opening its page (or its interim landing: today's Books tabs
-until slice 7), the HR cards and Requests waiting with no link, Paid without approval hidden, one card that can't load
+in its row, each card's link and each Needs attention counter opening its page (Customers overdue and Suppliers due open
+Customers and suppliers filtered as they count, slice 7), the HR cards and Requests waiting with no link, Paid without approval hidden, one card that can't load
 saying "Could not load, try again" while the others show (and Try again reading that card alone), the company lines with All
 companies, one company's Overview, a company with nothing yet, the rollover banner counting the rows of the company it names,
 and Add a payment asking which company from the Overview.
@@ -578,9 +578,10 @@ check("Checklist opens the Monthly checklist", lands("checklist") and f"#/EXA/{M
 check("Due and overdue opens the register's Not paid tab (until To pay)", lands("entity", tab="unpaid") and f"#/EXA/{M}/payments/register?tab=unpaid" in P)
 check("Funds to request opens the Budget", f"#/EXA/{M}/payments/budget" in P)
 check("Bank opens Bank and reconciliation", f"#/EXA/{M}/accounting/bank" in P)
-check("Profit or loss opens today's Books, profit and loss tab (until slice 7)", lands("books", tab="pl"))
-check("Customers overdue and Suppliers due open today's Books parties tab, customers and suppliers (until slice 7)",
-      f"#/EXA/{M}/accounting/parties" in P and f"#/EXA/{M}/accounting/parties?tab=suppliers" in P)
+check("Profit or loss opens Books on its profit and loss tab", lands("books", tab="pl"))
+check("Customers overdue opens Customers and suppliers on its Customers overdue view, Suppliers due on its Suppliers due view (slice 7)",
+      "#/EXA/accounting/parties?filter=overdue" in P and "#/EXA/accounting/parties?tab=suppliers&filter=due" in P
+      and lands("parties", filter="overdue") and lands("parties", tab="suppliers", filter="due"), list(P))
 check("Needs attention: Past due opens the register's Not paid tab with them marked", f"#/EXA/{M}/payments/register?mark=past_due&tab=unpaid" in P and o["mark"] == "[1]", o["mark"])
 check("...Part paid the Needs attention tab, Documents missing the checklist's filter, Lines to explain the bank's, Not in SQL its tab",
       f"#/EXA/{M}/payments/register?mark=part_paid&tab=attention" in P and f"#/EXA/{M}/payments/checklist?tab=missing" in P

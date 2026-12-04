@@ -744,10 +744,10 @@ d = j("get", f"/api/books/ledger?entity={EID}&account=300-0000&from=2026-01-01&t
 check("the ledger of a control account is followed by the customers' codes the trial balance adds in",
       [x["code"] for x in d["accounts"]] == ["300-0000", *row["rolled"]] and d["accounts"][0]["subs"] == row["rolled"]
       and sum(x["closing_sen"] for x in d["accounts"]) == row["closing_sen"] == S(2100)
-      and any("together they close at 2,100.00" in n for n in d["accounts"][0]["notes"]), str([x["notes"] for x in d["accounts"]]))
+      and any("together they close at 2,100.00 Dr" in n for n in d["accounts"][0]["notes"]), str([x["notes"] for x in d["accounts"]]))
 js = app_source()
 check("the page offers a doc no.'s lines only for SQL's documents, and words books kept here apart",
-      'r.origin === "sql" ? `<button type="button" class="linkish mono" data-bk-doc=' in js
+      'r.origin === "sql" ? bkDocBtn(r.doc_no, key, !!open)' in js and 'const bkDocBtn = (no, key, open) => `<button type="button" class="linkish mono" data-bk-doc=' in js
       and "sqlCheckBanner(ent()?.uses_sql ? d.check : null)" in js and "The books kept here for this company" in js
       and "${ent()?.uses_sql ? \" Fetch SQL's reports on the SQL import page.\" : \"\"}" in js)
 

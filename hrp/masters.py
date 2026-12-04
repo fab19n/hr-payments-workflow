@@ -244,22 +244,27 @@ KINDS["gl_accounts"] = {
 KINDS["statutory_accounts"] = {
     "label": "Statutory account", "plural": "statutory accounts", "table": "statutory_accounts", "per_entity": True,
     "order": "sort, id", "name_field": "label",
-    "help": "The payable accounts the salary vouchers credit with what is taken off the salaries (EPF, SOCSO, EIS, SKBBK, PCB), "
-            "and the expense account each authority's voucher debits with the employer's share. Accounting › Statutory payables "
-            "checks that each month is paid in full by its due day. Nothing is checked until an account is added here; that "
-            "page suggests them from the chart of accounts by their names.",
+    "help": "The payable accounts the salary vouchers credit with what is taken off the salaries (EPF, SOCSO, EIS, Lindung 24 Jam "
+            "(SKBBK), PCB, zakat), the account the payroll journal credits with the net pay (Net salaries payable: the company's "
+            "own choice, such as its accruals account), and the expense account each authority's voucher debits with the "
+            "employer's share. Each payroll month is checked against them: paid in full by its due day, and each run's net pay "
+            "paid in full. Nothing is checked until an account is added here; Accounting › Statutory payables suggests them from the chart "
+            "of accounts by their names.",
     "columns": [{"key": "label", "label": "Name"}, {"key": "kind", "label": "Kind"}, {"key": "payable_code", "label": "Payable account"},
                 {"key": "employer_code", "label": "Employer's share account"}, {"key": "due_day", "label": "Due day"}],
     "fields": [
-        _f("kind", "Kind", "select", required=True, options=[["epf", "EPF (KWSP)"], ["socso", "SOCSO (PERKESO)"], ["eis", "EIS (SIP)"],
-                                                              ["skbbk", "SKBBK (Lindung 24 Jam)"], ["pcb", "PCB (LHDN)"],
-                                                              ["hrdf", "HRDF"], ["other", "Other statutory"]]),
+        _f("kind", "Kind", "select", required=True, options=[["net", "Net salaries payable"], ["epf", "EPF (KWSP)"], ["socso", "SOCSO (PERKESO)"],
+                                                              ["eis", "EIS (SIP)"], ["skbbk", "Lindung 24 Jam (SKBBK)"], ["pcb", "PCB (LHDN)"],
+                                                              ["zakat", "Zakat"], ["hrdf", "HRDF"], ["other", "Other statutory"]]),
         _f("label", "Name", "text", required=True, wide=True, hint="As the check names it, e.g. EPF (KWSP)."),
         _f("payable_code", "Payable account", "sqlcode", required=True,
-           hint="The liability the salary vouchers credit, e.g. 420-1001 EPF PAYABLE."),
+           hint="The liability the salary vouchers credit, e.g. 420-1001 EPF PAYABLE. For Net salaries payable, the one the "
+                "payroll journal credits with the net pay."),
         _f("employer_code", "Employer's share account", "sqlcode",
-           hint="The expense the authority's voucher debits with the employer's share, e.g. 900-E001. Empty: none (PCB)."),
-        _f("due_day", "Due day of the next month", "day", hint="Contributions for a month are due by this day of the next month. Empty: the 15th."),
+           hint="The expense the authority's voucher debits with the employer's share, e.g. 900-E001. Empty: none (PCB, zakat, "
+                "Net salaries payable)."),
+        _f("due_day", "Due day of the next month", "day", hint="Contributions for a month are due by this day of the next month; "
+                                                              "net pay by the 7th (s.19). Empty: the 15th, or the 7th for Net salaries payable."),
         _f("sort", "Order", "number", hint="Lower comes first. Empty: after the others."),
         _f("notes", "Notes", "textarea", wide=True),
     ],
@@ -296,7 +301,9 @@ NAV = {
     "statutory_accounts": {"glyph": "vault",
                            "intro": KINDS["statutory_accounts"]["help"],
                            "use": "In use again: the statutory payables check reads this account again.",
-                           "groups": [["The account", ["kind", "label", "payable_code", "employer_code", "due_day", "sort"]], ["Notes", ["notes"]]]},
+                           "checked_on": "Checked on Accounting › Statutory payables, where a kind with no account here shows as Not set up.",
+                           "groups": [["The authority", ["kind", "label"]], ["Accounts", ["payable_code", "employer_code"]],
+                                      ["When it is checked", ["due_day", "sort"]], ["Notes", ["notes"]]]},
     "parties": {"glyph": "users",
                 "intro": "Customers pay money in and suppliers are paid money out. Staff are not added here: they stay recurring payments.",
                 "use": "In use again: offered for recurring payments, and SQL entries carrying its code are matched to it.",
@@ -368,6 +375,8 @@ def types():
             v["stop_note"] = STOPPED_NOTE[k]
         if d.get("use"):
             v["use_note"] = d["use"]
+        if d.get("checked_on"):
+            v["checked_on"] = d["checked_on"]
         v["delete_note"] = DELETE_NOTE
         v["deleted_plural"] = d.get("deleted_plural") or v.get("plural")
         if k in NAV_LINKS:
@@ -574,10 +583,11 @@ def _gl_check(con, entity_id, vals, rec=None):
 def _statutory_check(con, entity_id, vals, rec=None):
     """A statutory account: accounts the company's books know (its chart, or a code SQL's account lines or opening
     balances name), a payable that isn't its own employer's share account, and a kind and payable not added already.
-    An emptied due day is the 15th."""
+    An emptied due day (or none, for one added) is the 15th, or the 7th for Net salaries payable."""
+    from .statutory import default_due_day
     rec = rec or {}
-    if "due_day" in vals and vals["due_day"] is None:
-        vals["due_day"] = 15
+    if ("due_day" in vals or not rec) and vals.get("due_day") is None:
+        vals["due_day"] = default_due_day(vals.get("kind", rec.get("kind")))
     for key, label in (("payable_code", "Payable account"), ("employer_code", "Employer's share account")):
         code = vals.get(key)
         if code and code != rec.get(key) and not _known_code(con, entity_id, code):

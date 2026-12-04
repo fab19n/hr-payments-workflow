@@ -2454,7 +2454,7 @@ def books_ledger():
         return err(str(ex))
     account = (request.args.get("account") or "").strip().upper() or None
     return jsonify({**books.ledger_report(c, eid, account, d_from, d_to), "account": account,
-                    "choices": books.account_choices(c, eid)})
+                    "choices": books.account_choices(c, eid), "has_books": books.has_books(c, eid)})
 
 
 @app.get("/api/books/trial-balance")
@@ -2468,7 +2468,7 @@ def books_trial_balance():
         return err(str(ex))
     rollup = (request.args.get("rollup") or "") in ("1", "true", "yes")
     return jsonify({**books.trial_balance(c, eid, d_from, d_to, rollup=rollup),
-                    "check": books.check_against_sql(c, eid, d_from, d_to)})
+                    "check": books.check_against_sql(c, eid, d_from, d_to), "has_books": books.has_books(c, eid)})
 
 
 @app.get("/api/books/profit-and-loss")
@@ -2479,7 +2479,8 @@ def books_profit_and_loss():
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
     try:
         d_from, d_to = _books_period(c, eid)
-        return jsonify(finstatements.profit_and_loss(c, eid, d_from, d_to, (request.args.get("columns") or "total").strip()))
+        return jsonify({**finstatements.profit_and_loss(c, eid, d_from, d_to, (request.args.get("columns") or "total").strip()),
+                        "has_books": books.has_books(c, eid)})
     except ValueError as ex:
         return err(str(ex))
 
@@ -2494,7 +2495,7 @@ def books_balance_sheet():
         as_at = _books_as_at(c, eid)
     except ValueError as ex:
         return err(str(ex))
-    return jsonify(finstatements.balance_sheet(c, eid, as_at))
+    return jsonify({**finstatements.balance_sheet(c, eid, as_at), "has_books": books.has_books(c, eid)})
 
 
 def _books_as_at(c, eid):
@@ -2516,12 +2517,20 @@ def _books_as_at(c, eid):
 def books_parties():
     """Customers and suppliers: who owes what for a period (default: this financial year to date), side=customers or
     suppliers (both when empty), with the ageing at the To date and the totals checked against the control accounts in
-    the trial balance. Read-only."""
+    the trial balance. view=overdue (side customers: the Overview's Customers overdue) or view=due (side suppliers: its
+    Suppliers due) adds what that card counts per code at the To date (receivables.view). Read-only."""
     c = con()
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
+    side, which = request.args.get("side"), (request.args.get("view") or "").strip()
+    if which and (which, side) not in (("overdue", "customers"), ("due", "suppliers")):
+        return err("The overdue view is of customers, the due view of suppliers.")
     try:
         d_from, d_to = _books_period(c, eid)
-        return jsonify(receivables.balances(c, eid, d_from, d_to, request.args.get("side")))
+        out = receivables.balances(c, eid, d_from, d_to, side)
+        out["has_books"] = books.has_books(c, eid)
+        if which:
+            out["view"] = receivables.view(c, eid, side, d_to, ovcards.SUPPLIERS_AHEAD)
+        return jsonify(out)
     except ValueError as ex:
         return err(str(ex))
 
@@ -2617,16 +2626,23 @@ def payroll_check_export():
 @app.post("/api/statutory/use-suggested")
 def statutory_use_suggested():
     """Use these accounts: the accounts the chart suggests become the company's statutory accounts, as if each were
-    added in Setup (so each has its history)."""
+    added in Setup (so each has its history). With kind and payable_code, Use this account: only that suggestion."""
     b = _body()
     eid = b.get("entity_id")
     if not isinstance(eid, int) or isinstance(eid, bool):
         return err("Choose a company.")
+    kind, code = b.get("kind"), b.get("payable_code")
+    if (kind is None) != (code is None) or (kind is not None and not (isinstance(kind, str) and isinstance(code, str))):
+        return err("Say which suggested account to use: its kind and its payable account.")
 
     def run(c):
         if not c.execute("SELECT 1 FROM entities WHERE id = ?", (eid,)).fetchone():
             raise masters.Refused("There is no such company.", 404)
         found = statutory.suggest(c, eid)
+        if kind is not None:
+            found = [x for x in found if x["kind"] == kind and x["payable_code"] == code.strip().upper()]
+            if not found:
+                raise masters.Refused("That account isn't suggested any more: it may have been added already. Nothing was added.", 409)
         if not found:
             raise masters.Refused("The chart of accounts suggests no statutory account that isn't added already.")
         ids = [masters.create(c, "statutory_accounts", {k: x[k] for k in ("kind", "label", "payable_code", "employer_code", "due_day")

@@ -46,6 +46,16 @@ def _dmy(d):
     return f"{_day(d):%d/%m/%Y}"
 
 
+def has_books(con, eid):
+    """Whether anything is kept in the company's books at all: an opening balance or a current document. A company kept
+    here with neither has no books yet (Books and Customers and suppliers say so, as the Overview's Profit or loss card
+    does)."""
+    for table, cond in (("ledger_openings", ""), ("ledger_docs", " AND state = 'current'")):
+        if _exists(con, table) and con.execute(f"SELECT 1 FROM {table} WHERE entity_id = ?{cond} LIMIT 1", (eid,)).fetchone():
+            return True
+    return False
+
+
 def _split(net):
     """A signed balance as (debit, credit) columns."""
     return (net, 0) if net is not None and net > 0 else (0, -net) if net is not None else (None, None)
@@ -435,7 +445,7 @@ def ledger_report(con, eid, code=None, d_from=None, d_to=None):
         accounts[0]["notes"].append(
             f"The trial balance, with customers and suppliers added into their control accounts, shows {codes[0]} with "
             f"{', '.join(subs)} added in: {'their ledgers follow' if len(subs) > 1 else 'its ledger follows'} below"
-            + (f", and together they close at {_money(together)}." if together is not None else "."))
+            + (f", and together they close at {_money(abs(together))} {'Dr' if together >= 0 else 'Cr'}." if together is not None else "."))
     if code and not B.lines.get(codes[0]) and codes[0] not in B.opens and not B.ch.known(codes[0]):
         notes.append(f"{codes[0]} is not in the chart of accounts, and no line or opening is kept for it.")
     notes += _coverage_notes(con, B, d_from, d_to)
@@ -460,7 +470,9 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
     credits, what a year start inside the period moved (profit and loss into retained earnings), and its closing (the
     balance after d_to), each balance in debit and credit columns, with grand totals that must balance. rollup: each
     customer's and supplier's code added into its control account, as SQL prints its trial balance. Amounts in sen.
-    Returns {from, to, fy_start, rollup, accounts: [...], totals, balanced, notes, openings: [{as_of, how, accounts}]}."""
+    Returns {from, to, fy_start, rollup, accounts: [...], totals, balanced, state, notes, openings: [{as_of, how, accounts}]}.
+    state: 'balanced', 'unbalanced', 'unknown' (an opening is missing, so the totals can't be added up) or 'empty' (no
+    account has a balance or a line in the period)."""
     B = _Books(con, eid)
     d_from, d_to = _period_of(B, d_from, d_to)
     after = _next(d_to)
@@ -515,6 +527,10 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
            for k in ("opening_dr_sen", "opening_cr_sen", "dr_sen", "cr_sen", "reset_sen", "closing_dr_sen", "closing_cr_sen")}
     balanced = known and tot["opening_dr_sen"] == tot["opening_cr_sen"] and tot["dr_sen"] == tot["cr_sen"] \
         and tot["closing_dr_sen"] == tot["closing_cr_sen"] and tot["reset_sen"] == 0
+    # empty: nothing kept moves or holds a balance (a chart with nothing fetched lists its accounts with no opening: that is
+    # nothing to total, not a total that can't be made)
+    empty = all(not (r["dr_sen"] or r["cr_sen"] or r["reset_sen"] or r["opening_sen"] or r["closing_sen"]) for r in out)
+    state = "empty" if empty else "balanced" if balanced else "unknown" if not known else "unbalanced"
     if unknown:
         notes.append(f"No opening balance is kept for {', '.join(unknown)}, so {'their' if len(unknown) > 1 else 'its'} balances "
                      "can't be shown and the totals can't be checked. Fetch SQL's trial balance (with a From date) or its GL "
@@ -541,7 +557,7 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
                      "retained earnings there is not counted.")
     notes += _coverage_notes(con, B, d_from, d_to)
     return {"from": d_from, "to": d_to, "fy_start": B.fy, "fy_set": B.fy_setting is not None, "rollup": bool(rollup),
-            "retained": B.re_code, "accounts": out, "totals": tot, "balanced": balanced, "notes": notes,
+            "retained": B.re_code, "accounts": out, "totals": tot, "balanced": balanced, "state": state, "notes": notes,
             "openings": [{"as_of": a, "how": h, "words": SOURCE_WORDS.get(h), "accounts": n}
                          for (a, h), n in sorted(starts.items(), key=lambda kv: (kv[0][0] or "", OPENING_ORDER.index(kv[0][1])))]}
 

@@ -397,6 +397,11 @@ MIGRATIONS = [
     #     month marked as filed is left as it is (its budget is locked); lines never linked, or unlinked by hand from a
     #     payment that still exists, are not touched. Nothing else changes.
     lambda con: _mark_old_removed(con),
+    # 45. The statutory accounts (Setup › Statutory accounts) take two more kinds: Net salaries payable (the account the
+    #     payroll journal credits with the net pay, checked as paid in full by the 7th of the next month) and Zakat.
+    #     SQLite can't change the table's CHECK on kind, so the table is made again and every row put back with the same
+    #     id (statutory.widen_kinds). Nothing in the records changes.
+    lambda con: _statutory_kinds(con),
 ]
 
 
@@ -581,6 +586,11 @@ def _myinvois_table(con):
 def _statutory_accounts(con):
     from . import statutory
     statutory.install(con)
+
+
+def _statutory_kinds(con):
+    from . import statutory
+    statutory.widen_kinds(con)
 
 
 JOURNAL_LINES = """

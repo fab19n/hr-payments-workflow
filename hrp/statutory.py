@@ -42,6 +42,16 @@ The tracker payment of each payment document is the payment its SQL voucher is l
 amount is compared with what the document pays to the statutory accounts (every kind's payable and employer's share in
 it, as one voucher to PERKESO may pay SOCSO, SKBBK and EIS together).
 
+Net salaries payable (kind 'net', update 45) is checked the same way: the payroll journal credits it with the net pay
+of the month (its "taken off"), the salary payments debit it, and a month's net pay is due by the 7th of the next month
+(Employment Act s.19), so its status says whether each run's net pay was paid in full. A document that credits it is a
+payroll journal, never a correction, whatever else it posts to. Zakat (kind 'zakat') is a deduction like PCB, with no
+employer's share.
+
+For a company kept in SQL Account the books here are only as complete as the GL Journal of Transaction reads kept: a
+month before the first day they cover, or after the last, is 'not_covered' (shown, never judged), and so is a month not
+paid in full whose due day the reads don't reach yet. A company kept here has every month judged.
+
 All amounts are whole sen, so every comparison is exact.
 """
 import calendar
@@ -51,19 +61,27 @@ from datetime import date, timedelta
 from . import db
 
 SINCE = 29
-KINDS = ("epf", "socso", "eis", "skbbk", "pcb", "hrdf", "other")
-KIND_WORDS = {"epf": "EPF (KWSP)", "socso": "SOCSO (PERKESO)", "eis": "EIS (SIP)", "skbbk": "SKBBK (Lindung 24 Jam)",
-              "pcb": "PCB (LHDN)", "hrdf": "HRDF", "other": "Other statutory"}
-STATUS_WORDS = {"cleared": "Cleared", "due": "Due", "late": "Late", "short": "Short", "over": "Over", "nothing": "Nothing"}
+# In the order the page shows them (Setup's own order within a kind).
+KINDS = ("net", "epf", "socso", "eis", "skbbk", "pcb", "zakat", "hrdf", "other")
+KIND_WORDS = {"net": "Net salaries payable", "epf": "EPF (KWSP)", "socso": "SOCSO (PERKESO)", "eis": "EIS (SIP)",
+              "skbbk": "Lindung 24 Jam (SKBBK)", "pcb": "PCB (LHDN)", "zakat": "Zakat", "hrdf": "HRDF", "other": "Other statutory"}
+STATUS_WORDS = {"cleared": "Cleared", "due": "Due", "late": "Late", "short": "Short", "over": "Over", "nothing": "Nothing",
+                "not_covered": "Not covered"}
 PROBLEMS = ("late", "short", "over")
 DUE_DAY = 15
+NET_DUE_DAY = 7  # wages are paid by the 7th day after the wage period (Employment Act s.19)
+
+
+def default_due_day(kind):
+    """The due day a statutory account takes when none is entered: the 7th for net pay, else the 15th."""
+    return NET_DUE_DAY if kind == "net" else DUE_DAY
 
 # Not in db.SCHEMA: update 29 is the only place it is made.
 TABLE = """
 CREATE TABLE IF NOT EXISTS statutory_accounts (
   id INTEGER PRIMARY KEY,
   entity_id INTEGER NOT NULL REFERENCES entities(id),
-  kind TEXT NOT NULL CHECK (kind IN ('epf', 'socso', 'eis', 'skbbk', 'pcb', 'hrdf', 'other')),
+  kind TEXT NOT NULL CHECK (kind IN ('net', 'epf', 'socso', 'eis', 'skbbk', 'pcb', 'zakat', 'hrdf', 'other')),
   label TEXT NOT NULL,
   payable_code TEXT NOT NULL,
   employer_code TEXT,
@@ -84,15 +102,41 @@ def install(con):
     audit.refresh(con)
 
 
+def widen_kinds(con):
+    """Update 45: the kinds gain Net salaries payable ('net') and Zakat ('zakat'). SQLite can't change a CHECK in place,
+    so the table is made again and every row put back as it was, with the same id (the trail's rows still name them), as
+    partybook.widen_specials and checklistbook._widen_completions do. Only this table's own capture triggers are dropped
+    (dropping every trigger would leave the trail looking stopped); with them gone the rows are held aside, deleted and
+    the old table dropped empty, and db.init puts the triggers back after the step, so the trail sees no change.
+    Records whose table already allows the new kinds (made at update 29 from this version): nothing is done."""
+    have = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'statutory_accounts'").fetchone()
+    if not have or "'net'" in have[0]:
+        return
+    for (name,) in con.execute("""SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'statutory_accounts'
+                                  AND name LIKE 'audit%'""").fetchall():
+        con.execute(f'DROP TRIGGER "{name}"')
+    cols = ", ".join(r[1] for r in con.execute("PRAGMA table_info(statutory_accounts)"))
+    con.execute("DROP TABLE IF EXISTS temp.statutory_accounts_held")
+    con.execute(f"CREATE TEMP TABLE statutory_accounts_held AS SELECT {cols} FROM statutory_accounts")
+    con.execute("DELETE FROM statutory_accounts")
+    con.execute("DROP TABLE statutory_accounts")
+    con.execute(TABLE)
+    con.execute(f"INSERT INTO statutory_accounts ({cols}) SELECT {cols} FROM temp.statutory_accounts_held ORDER BY id")
+    con.execute("DROP TABLE temp.statutory_accounts_held")
+
+
 def ready(con):
     return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'statutory_accounts'").fetchone())
 
 
 # ---------- the suggestion from the chart ----------
 
-# Tried in this order, so SOCSO SIP is EIS and SKBBK is its own kind, not SOCSO. Whole words of the name only.
+# Tried in this order, so SOCSO SIP is EIS and SKBBK is its own kind, not SOCSO. Whole words of the name only. Net
+# salaries payable is never told by these words (a payment named for SALARY is pay, not an authority): suggest finds
+# its account by _net_name.
 _KIND_WORDS = (("skbbk", ("SKBBK", "LINDUNG")), ("eis", ("SIP", "EIS")), ("epf", ("EPF", "KWSP")),
-               ("socso", ("SOCSO", "PERKESO", "SOCSCO")), ("pcb", ("PCB", "MTD", "LHDN")), ("hrdf", ("HRDF", "PSMB")))
+               ("socso", ("SOCSO", "PERKESO", "SOCSCO")), ("pcb", ("PCB", "MTD", "LHDN")), ("zakat", ("ZAKAT",)),
+               ("hrdf", ("HRDF", "PSMB")))
 
 
 def kind_of_name(name):
@@ -116,6 +160,14 @@ def kinds_of_name(name):
     if "HRD CORP" in up or "HRDCORP" in words:
         found.add("hrdf")
     return found
+
+
+def _net_name(name):
+    """Whether an account's name speaks of net salaries or wages owed: SALARY, SALARIES or WAGES with PAYABLE or
+    ACCRUED, and no statutory kind's words."""
+    words = set(re.findall(r"[A-Z]+", str(name or "").upper()))
+    return (bool(words & {"SALARY", "SALARIES", "WAGE", "WAGES"}) and bool(words & {"PAYABLE", "PAYABLES", "ACCRUED", "ACCRUAL", "ACCRUALS"})
+            and not kind_of_name(name))
 
 
 def _accounts(con, eid):
@@ -143,6 +195,9 @@ def suggest(con, eid):
     payables, employers = [], {}
     for code, a in sorted(accts.items()):
         kind, up = kind_of_name(a["name"]), str(a["name"] or "").upper()
+        if not kind and _net_name(a["name"]) and a["type"] in (None, "liability"):
+            payables.append(("net", code, a["name"]))
+            continue
         if not kind:
             continue
         if a["type"] in (None, "liability") and ("PAYABLE" in up or "ACCRU" in up):
@@ -153,18 +208,20 @@ def suggest(con, eid):
     for kind, code, name in payables:
         if (kind, code) in have:
             continue
-        emp = employers.get(kind)
+        emp = employers.get(kind) if kind not in ("net", "pcb", "zakat") else None
         out.append({"kind": kind, "label": KIND_WORDS[kind], "payable_code": code, "payable_name": name,
-                    "employer_code": emp[0] if emp else None, "employer_name": emp[1] if emp else None, "due_day": DUE_DAY})
-    return out
+                    "employer_code": emp[0] if emp else None, "employer_name": emp[1] if emp else None,
+                    "due_day": default_due_day(kind)})
+    return sorted(out, key=lambda x: KINDS.index(x["kind"]))
 
 
 def mapping(con, eid):
-    """The accounts confirmed for the company and in use, in Setup's order."""
+    """The accounts confirmed for the company and in use: by kind in KINDS' order, then in Setup's order."""
     if not ready(con):
         return []
-    return [dict(r) for r in con.execute("""SELECT * FROM statutory_accounts WHERE entity_id = ? AND active = 1
+    rows = [dict(r) for r in con.execute("""SELECT * FROM statutory_accounts WHERE entity_id = ? AND active = 1
                                             ORDER BY sort, id""", (eid,))]
+    return sorted(rows, key=lambda r: KINDS.index(r["kind"]) if r["kind"] in KINDS else len(KINDS))
 
 
 # ---------- months and days ----------
@@ -195,6 +252,12 @@ def due_date(month, day):
 
 def _rm(sen):
     return f"RM {abs(sen) / 100:,.2f}"
+
+
+def day_words(d):
+    """A day as the app writes it: 5 Nov 2026."""
+    d = date.fromisoformat(d) if isinstance(d, str) else d
+    return f"{d.day} {d:%b %Y}"
 
 
 def default_range(con, eid, today):
@@ -241,10 +304,13 @@ def _tracker(con, eid, doc_nos):
 
 # ---------- one payable account ----------
 
-def _kind_of_doc(ch, nets, all_codes):
+def _kind_of_doc(ch, nets, all_codes, net_codes=()):
     """What a document is to the statutory accounts, from its lines on other accounts (see the module's notes):
     'correction' (all on income or expense), 'money' (none on income or expense: a payment or a refund), or 'usual'
-    (both, or an account the chart doesn't type: a debit pays, a credit takes off)."""
+    (both, or an account the chart doesn't type: a debit pays, a credit takes off). A document crediting the net
+    salaries payable is the payroll journal: 'usual'."""
+    if any(nets.get(c, 0) < 0 for c in net_codes):
+        return "usual"
     kinds = {ch.kind(c) for c, v in nets.items() if c not in all_codes and v}
     if kinds == {"pl"}:
         return "correction"
@@ -296,8 +362,9 @@ def _share(total, parts):
     return out
 
 
-def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today):
-    """The months m_from..m_to of one payable account (see the module's notes)."""
+def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today, net_codes=(), judged=None):
+    """The months m_from..m_to of one payable account (see the module's notes). judged(month, due, status): None when
+    the journal kept lets the month be judged, else the words saying why it isn't."""
     from .ledger import _key
     pay, emp = _key(row["payable_code"]), _key(row["employer_code"]) if row["employer_code"] else None
     start = _first(m_from)
@@ -323,7 +390,7 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today):
         if dm > through:
             continue
         natural = db.shift_month(dm, -1)
-        what = _kind_of_doc(B.ch, d["nets"], all_codes)
+        what = _kind_of_doc(B.ch, d["nets"], all_codes, net_codes)
         credit = {"doc_no": d["doc_no"], "origin": d["origin"], "date": d["date"], "amount_sen": -net, "description": d["description"]}
         if what == "correction":  # changes what was taken off the month it corrects, paid or not
             to = last_w if last_w and last_w >= natural else dm
@@ -395,11 +462,15 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today):
         late_paid = status == "cleared" and p_due < withheld[m]
         bal_end = B.balance(pay, _first(db.shift_month(m, 1)))
         bal_due = B.balance(pay, _after(due)) if due < today.isoformat() else None
+        text = _text(row, m, status, diff, due, late_paid, paid[m])
+        why = judged(m, due, status) if judged else None
+        if why:
+            status, late_paid, text = "not_covered", False, why
         out.append({"month": m, "label": db.month_label(m), "due": due, "withheld_sen": withheld[m], "credits": credits[m],
                     "paid_sen": p_all, "paid_by_due_sen": p_due, "employer_sen": sum(x["employer_sen"] for x in paid[m]),
                     "payments": paid[m], "difference_sen": diff, "balance_end_sen": bal_end, "balance_due_sen": bal_due,
                     "status": status, "paid_late": late_paid, "before_tracking": bool(first and m < first),
-                    "text": _text(row, m, status, diff, due, late_paid, paid[m])})
+                    "text": text})
     bf_paid = paid[bf_month]
     return {"id": row["id"], "kind": row["kind"], "label": row["label"] or KIND_WORDS[row["kind"]], "payable_code": pay,
             "payable_name": B.name(pay)[0], "employer_code": emp, "employer_name": B.name(emp)[0] if emp else None,
@@ -407,7 +478,7 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today):
             "brought_forward": {"owed_sen": withheld[bf_month], "paid_sen": sum(x["amount_sen"] for x in bf_paid),
                                 "still_owed_sen": owed[bf_month] if opening is not None else None, "payments": bf_paid},
             "months": out,
-            "notes": [] if opening is not None else [f"No opening balance of {pay} is kept at {date.fromisoformat(start):%d/%m/%Y}, so what "
+            "notes": [] if opening is not None else [f"No opening balance of {pay} is kept at {day_words(start)}, so what "
                                                      "was owed before then is unknown and its balances can't be shown. "
                                                      "Fetch SQL's trial balance for that day."]}
 
@@ -415,10 +486,12 @@ def _one(B, ent, row, docs, all_codes, tracker, m_from, m_to, through, today):
 def _text(row, m, status, diff, due, late_paid, payments):
     label = row["label"] or KIND_WORDS[row["kind"]]
     when = db.month_label(m)
-    due_words = f"{date.fromisoformat(due):%d %b %Y}"
+    due_words = day_words(due)
+    if row["kind"] == "net":
+        return _net_text(when, status, diff, due_words, late_paid, payments)
     if status == "cleared":
         last = max((x["date"] for x in payments), default=None)
-        return (f"{label} for {when} paid in full, the last of it on {date.fromisoformat(last):%d %b %Y}, after the due day {due_words}."
+        return (f"{label} for {when} paid in full, the last of it on {day_words(last)}, after the due day {due_words}."
                 if late_paid and last else f"{label} for {when} paid in full.")
     if status == "due":
         return f"{label} for {when} is due by {due_words}."
@@ -429,6 +502,56 @@ def _text(row, m, status, diff, due, late_paid, payments):
     if status == "over":
         return f"{label} for {when}: {_rm(diff)} more was paid than was taken off the salaries."
     return f"Nothing was taken off the salaries for {label} in {when}."
+
+
+def _net_text(when, status, diff, due_words, late_paid, payments):
+    """The paid-in-full check of a payroll month's net pay, in words."""
+    last = max((x["date"] for x in payments), default=None)
+    if status == "cleared":
+        if late_paid and last:
+            return f"Net pay for {when} paid in full, the last of it on {day_words(last)}, after the due day {due_words}."
+        return f"Net pay for {when} paid in full, on {day_words(last)}." if last else f"Net pay for {when} paid in full."
+    if status == "due":
+        return f"Net pay for {when} is due by {due_words}."
+    if status == "late":
+        return f"Net pay for {when} wasn't paid by {due_words}."
+    if status == "short":
+        return f"Net pay for {when}: {_rm(-diff)} of it is still unpaid."
+    if status == "over":
+        return f"Net pay for {when}: {_rm(diff)} more was paid than the payroll journal owes."
+    return f"No net pay was booked for {when}."
+
+
+def _judge(con, B, today):
+    """(judged(month, due, status) for _one, the reach of the journal kept {from, to}): a company kept here has every
+    month judged (None, None); one kept in SQL Account only the months its GL Journal of Transaction reads cover (see
+    the module's notes)."""
+    from .ledger import _coverage
+    if not B.uses_sql:
+        return None, None
+    cover = _coverage(con, B.eid)
+    if not cover:
+        return (lambda m, due, status: "Not covered: no GL Journal of Transaction is kept for this company yet."), {"from": None, "to": None}
+    start, end = cover[0][0], max(b for _, b in cover)
+
+    def judged(m, due, status):
+        if _first(m) < start:
+            return f"Not covered by the journal kept (from {day_words(start)})."
+        if _first(m) > end:
+            return f"Not covered by the journal kept (to {day_words(end)})."
+        if status in ("due", "late", "short") and end < min(due, today.isoformat()):
+            return (f"Not covered yet: the journal kept runs to {day_words(end)}, before the due day {day_words(due)}, "
+                    "so payments made after it aren't seen.")
+        return None
+    return judged, {"from": start, "to": end}
+
+
+def off_kinds(rows):
+    """The kinds with no account in use, each shown on the page as a card saying so: [{kind, label, off, text}]."""
+    have = {r["kind"] for r in rows}
+    return [{"kind": k, "label": KIND_WORDS[k], "off": "Not set up",
+             "text": "No payable account is chosen for it in Setup › Statutory accounts, so it isn't checked."}
+            for k in KINDS if k != "other" and k not in have]
 
 
 # ---------- the report ----------
@@ -449,7 +572,8 @@ def report(con, eid, m_from=None, m_to=None, today=None):
     if m_from > m_to:
         m_from, m_to = m_to, m_from
     rows = mapping(con, eid)
-    base = {"entity_id": eid, "from": m_from, "to": m_to, "suggestion": suggest(con, eid), "first_month": ent["first_month"] if ent else None}
+    base = {"entity_id": eid, "from": m_from, "to": m_to, "suggestion": suggest(con, eid), "first_month": ent["first_month"] if ent else None,
+            "off": off_kinds(rows), "kind_words": KIND_WORDS}
     if not rows:
         stopped = ready(con) and bool(con.execute("SELECT 1 FROM statutory_accounts WHERE entity_id = ?", (eid,)).fetchone())
         return {**base, "configured": False, "stopped": stopped, "accounts": [], "problems": [], "empty": True,
@@ -458,18 +582,20 @@ def report(con, eid, m_from=None, m_to=None, today=None):
     B = _Books(con, eid)
     codes = sorted({_key(r["payable_code"]) for r in rows} | {_key(r["employer_code"]) for r in rows if r["employer_code"]})
     all_codes = set(codes)
+    net_codes = {_key(r["payable_code"]) for r in rows if r["kind"] == "net"}
+    judged, reach = _judge(con, B, today)
     docs = _docs(con, eid, codes, _first(m_from))
     latest = max((_month(d["date"]) for d in docs.values()), default=m_to)
     through = max(m_to, latest, _month(today.isoformat()))
     tracker = _tracker(con, eid, sorted({d["doc_no"] for d in docs.values() if d["origin"] == "sql"}))
-    accounts = [_one(B, ent, r, docs, all_codes, tracker, m_from, m_to, through, today) for r in rows]
+    accounts = [_one(B, ent, r, docs, all_codes, tracker, m_from, m_to, through, today, net_codes, judged) for r in rows]
     postings = misposted(B, rows, docs, m_from, m_to, ent)
     problems = [{"kind": a["kind"], "label": a["label"], "payable_code": a["payable_code"], "month": x["month"], "status": x["status"],
                  "difference_sen": x["difference_sen"], "due": x["due"], "text": x["text"]}
                 for a in accounts for x in a["months"] if x["status"] in PROBLEMS and not x["before_tracking"]]
-    empty = all(x["status"] == "nothing" for a in accounts for x in a["months"] if not x["before_tracking"])
+    empty = all(x["status"] in ("nothing", "not_covered") for a in accounts for x in a["months"] if not x["before_tracking"])
     return {**base, "configured": True, "stopped": False, "accounts": accounts, "problems": problems, "empty": empty,
-            "postings": postings, "summary": _summary(accounts, problems)}
+            "postings": postings, "journal": reach, "journal_text": _reach_words(reach), "summary": _summary(accounts, problems)}
 
 
 def misposted(B, rows, docs, m_from, m_to, ent=None):
@@ -506,21 +632,30 @@ def misposted(B, rows, docs, m_from, m_to, ent=None):
             out.append({"doc_no": d["doc_no"], "origin": d["origin"], "date": d["date"], "month": month, "amount_sen": v,
                         "code": code, "code_name": B.name(code)[0], "kind_label": label(r), "paid_labels": paid_words,
                         "expected": [c for c, _ in missing], "before_tracking": bool(ent and ent["first_month"] and month < ent["first_month"]),
-                        "text": f"{d['doc_no']} ({date.fromisoformat(d['date']):%d %b %Y}) pays {paid_words}, but puts "
+                        "text": f"{d['doc_no']} ({day_words(d['date'])}) pays {paid_words}, but puts "
                                 f"{_rm(v)} of employer's share on {code} {B.name(code)[0] or ''}, the {label(r)} employer account, though "
                                 f"it pays no {label(r)}.{should} The totals are right; each expense account is off by {_rm(v)}."
                                 .replace("  ", " ")})
     return sorted(out, key=lambda x: (x["date"], x["doc_no"]))
 
 
+def _reach_words(reach):
+    """For a company kept in SQL, how far the journal kept reaches, in words; None for one kept here."""
+    if reach and reach.get("from"):
+        return f"The journal kept runs from {day_words(reach['from'])} to {day_words(reach['to'])}; months outside it aren't judged."
+    if reach:
+        return "No GL Journal of Transaction is kept for this company yet, so no month is judged."
+    return None
+
+
 def _summary(accounts, problems):
     """In words: the problems; else how far every tracked month is cleared (a month with nothing in it is passed over,
-    never counted as cleared), and the next due day."""
+    never counted as cleared), and the next due day. A month the journal kept doesn't cover is passed over."""
     if problems:
         n = len(problems)
-        return f"{n} statutory payable{'s' if n != 1 else ''} to look at: " + "; ".join(p["text"] for p in problems[:4]) + (
-            f"; and {n - 4} more." if n > 4 else "")
-    tracked = [x for a in accounts for x in a["months"] if not x["before_tracking"]]
+        return f"{n} statutory payable{'s' if n != 1 else ''} to look at: " + "; ".join(p["text"].rstrip(".") for p in problems[:4]) + (
+            f"; and {n - 4} more." if n > 4 else ".")
+    tracked = [x for a in accounts for x in a["months"] if not x["before_tracking"] and x["status"] != "not_covered"]
     if all(x["status"] == "nothing" for x in tracked):
         return "No statutory payables were taken off or paid in these months, so there was nothing to check."
     upto = None
@@ -533,7 +668,7 @@ def _summary(accounts, problems):
     due = sorted({x["due"] for x in tracked if x["status"] == "due"})
     words = f"All statutory payables cleared up to {db.month_label(upto)}." if upto else "Nothing is cleared yet in these months."
     if due:
-        words += f" Next due by {date.fromisoformat(due[0]):%d %b %Y}."
+        words += f" Next due by {day_words(due[0])}."
     return words
 
 
