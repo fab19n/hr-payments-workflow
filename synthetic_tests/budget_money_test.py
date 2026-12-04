@@ -150,7 +150,10 @@ check("...while a line still waiting for the rest of its payment says what it is
 check("...and Still to pay no longer counts the 100 already settled", v["totals"].get("MYR") == 400, v["totals"])
 check("a payment sent in parts (its amount not yet paid in full) keeps the rest of its line", line_of(v, L_PART)["to_pay"] == 400,
       line_of(v, L_PART))
-check("as at a day before the bank line, the line is still to pay in full", line_of(view(QLA, day(3)), L_LAMP)["to_pay"] == 1000,
+# 2026-12-04: once paid in full at a settled amount, as at a day before it went out the line counts what was still to pay
+# then (the settled 900), not its own 1,000 (budget_settled_date_test).
+check("as at a day before the bank line, the line counts the payment's settled 900, all still to pay then",
+      line_of(view(QLA, day(3)), L_LAMP)["to_pay"] == 900,
       line_of(view(QLA, day(3)), L_LAMP))
 
 # ---------- 2. a payment deleted leaves its line, not counted ----------

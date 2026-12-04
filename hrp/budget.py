@@ -278,19 +278,37 @@ def line_left(con, line, pay, as_at):
     """What of a line is still to pay from a bank balance taken on as_at: nothing once its payment was paid by then (with
     bank lines linked, those dated by then are taken off the budget instead, so a payment sent in parts keeps the rest of
     its line; but nothing once the payment itself has nothing left by then, its amount confirmed at what the bank lines
-    paid), else the budget. A line whose payment was deleted (removed) counts nothing. None for a blank amount."""
+    paid), else the budget. A payment paid in full at a settled amount (_paid_settled) caps its line, as at a day before
+    it went out, at what it still had to pay then: a line of 1,000 whose payment went out at 900 counts 900, not 1,000
+    (never more than the line). A line whose payment was deleted (removed) counts nothing. None for a blank amount."""
     if line["amount"] is None:
         return None
     if not pay:
         return 0 if removed(line) else line["amount"]
+    capped = _paid_settled(con, pay)
     if db.linked_total(con, pay) is None:
-        return 0 if pay["paid_date"] and pay["paid_date"] <= as_at else line["amount"]
+        if pay["paid_date"] and pay["paid_date"] <= as_at:
+            return 0
+        return min(line["amount"], pay["amount"]) if capped else line["amount"]
     if _amount_settled(con, pay) and db.still_to_pay(con, pay, as_at) == 0:
         return 0
     by_then = sum(-r[0] for r in con.execute(
         f"SELECT amount FROM {db.line_links(con)} WHERE payment_id = ? AND txn_date <= ?", (pay["id"], as_at)))
     left = round(line["amount"] - by_then, 2)
+    if capped:
+        left = min(left, db.still_to_pay(con, pay, as_at) or 0)
     return left if left > MATCHED else 0
+
+
+def _paid_settled(con, pay):
+    """True when a payment is paid in full (by its bank lines, or its paid date when it has none) at an amount that says
+    what it comes to (_amount_settled, and not marked an estimate): what it paid is then known, whatever day a balance
+    was taken on."""
+    if pay["amount"] is None or pay["amount_is_estimate"] or not _amount_settled(con, pay):
+        return False
+    if db.linked_total(con, pay) is None:
+        return bool(pay["paid_date"])
+    return db.still_to_pay(con, pay, "9999-12-31") == 0
 
 
 def _amount_settled(con, pay):
