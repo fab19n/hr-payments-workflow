@@ -333,6 +333,9 @@ else:
     check("Save sends the kinds unticked, as the whole list, with the reason",
           o["posted"] == [{"path": "/api/statutory/applies", "body": {"entity_id": QSB, "not_applying": ["hrdf"], "reason": "test: not registered"}}], o["posted"])
 
+events = (Path(__file__).resolve().parents[1] / "static" / "js" / "core" / "events.js").read_text(encoding="utf-8")
+check("the switch's form saves through the Setup page's shared submit handler (with its reason and button lock)",
+      re.search(r"SETUP_SAVES\s*=\s*\{[^}]*\bstAppliesForm:\s*stAppliesSave\b", events) is not None)
 readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
 check("the README lists this test", "statutory_applies_test" in readme)
 print(f"\n{len(passed)} passed")

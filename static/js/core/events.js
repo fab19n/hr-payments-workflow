@@ -370,7 +370,7 @@ document.addEventListener("change", async ev => {
 
 document.addEventListener("submit", async ev => {
   if (ev.target.id === "setupWhy") { ev.preventDefault(); return whySubmit(); }
-  const SETUP_SAVES = { setupForm: setupSave, settingsForm: settingsSave, stAppliesForm: stAppliesSave,reqForm: rqSave, chkForm: () => chkSave(false),
+  const SETUP_SAVES = { setupForm: setupSave, settingsForm: settingsSave, stAppliesForm: stAppliesSave, reqForm: rqSave, chkForm: () => chkSave(false),
     chkCopyForm: () => chkCopySave(false), remForm: () => remSave(false), pasteForm: () => pasteSave(false) };
   if (SETUP_SAVES[ev.target.id]) {
     ev.preventDefault();
