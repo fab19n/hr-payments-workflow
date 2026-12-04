@@ -532,7 +532,8 @@ reads = q("SELECT * FROM audit_row WHERE tbl = 'read' AND op = 'event' AND row_k
 check("each download is noted in the audit trail as a books export",
       len(reads) >= 10 and json.loads(reads[-1]["after"])["file"].endswith(".xlsx"), len(reads))
 wb, ws = xlsx(f"/api/export/books/trial-balance.xlsx?entity_id={EXN}", f"EXN Trial balance to {date.today():%d-%m-%Y}.xlsx")
-check("a company not kept in SQL says its books are kept here", ws["A3"].value.startswith("Books kept in this app"), ws["A3"].value)
+check("a company not kept in SQL says its books are kept here, in one sentence", ws["A3"].value.startswith("Kept here: this company's books are entered in this app. Exported ")
+      and ".." not in ws["A3"].value, ws["A3"].value)
 check("the exports wrote nothing to the books", book_counts() == START)
 
 # ---------- the audit pack's books pages ----------

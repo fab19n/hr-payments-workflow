@@ -26,7 +26,7 @@ async function api(path, opts = {}) {
     unread = true;
   }
   // a refusal or a failure often isn't JSON (an error page), and its status says enough; an OK answer that isn't JSON is an error, never an empty one
-  if (!r.ok) throw Object.assign(new Error(data?.error || `Something went wrong (${r.status}).`), { unsure: unsure && r.status >= 500 });
+  if (!r.ok) throw Object.assign(new Error(data?.error || `Something went wrong (${r.status}).`), { unsure: unsure && r.status >= 500, status: r.status });
   if (unread) throw Object.assign(new Error(BAD_REPLY), { unsure });
   return data;
 }
@@ -150,7 +150,9 @@ const dayKey = () => { const t = new Date(); return `${t.getFullYear()}-${String
 
 // month and day are set in start(), once the settings (the rollover day) are loaded.
 const state = { meta: null, view: "overview", entity: null, month: null, day: null, data: null, openPayment: null, sqlOpen: {}, sqlPaste: {},
-  nextAll: {}, menuNext: null, menuFold: null, bankOnly: false, addr: { all: true, id: null, params: {} }, lists: {}, counts: {}, books: { entity: null, tab: "tb", from: null, to: null, rollup: true, account: null, q: "", months: false, side: "customers", party: null }, recon: { entity: null, account: null, year: null, open: null, panel: null, rv: null },
+  nextAll: {}, menuNext: null, menuFold: null, bankOnly: false, addr: { all: true, id: null, params: {} }, lists: {}, counts: {}, books: { entity: null, tab: "tb", from: null, to: null, rollup: true, account: null, q: "", months: false, limit: 10, open: null, data: null },
+  parties: { entity: null, side: "customers", filter: null, from: null, to: null, party: null, limit: 25, open: null, data: null },
+  stat: { entity: null, from: null, to: null, open: null, data: null, unfold: {} }, recon: { entity: null, account: null, year: null, open: null, panel: null, rv: null },
   trail: { f: {}, entries: [], more: false, labels: null, show: false },
   setup: { kind: null, id: null, types: null, stopped: false, deleted: false, view: {}, closed: {}, drawer: null, reqScope: null, reqMonth: null, req: null, reqDraft: null, reqOpen: {}, reqSaving: false, reqMsg: [], reqResult: "", reqImpact: null, chk: null, chkOpen: null, rem: null, remOpen: null, paste: null, probe: "" } };
 // Glyphs come from the one sprite, /static/icons.svg (80 two-tone glyphs; the colour is the text colour, the tint is

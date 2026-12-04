@@ -1927,3 +1927,53 @@ body.first-run .side, body.first-run .top { display: none; }
   .rq-bar .field { flex: 1 1 100%; }
   .rq-go { margin-left: 0; }
 }
+
+/* ---------- Accounting › Books, Customers and suppliers, Statutory payables (slice 7, pages/books.js, parties.js, statutory.js;
+   design/canvas/Books*.dc.html) ---------- */
+.bk { display: grid; gap: 16px; min-width: 0; }
+.bk-bar { display: grid; gap: 12px; padding: 14px 18px; }
+.bk-period { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.bk-period .field { min-width: 150px; }
+.bk-excel { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.bk-excel .glyph { width: 18px; height: 18px; }
+.bk-xl-err { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
+.bk-xl-err > div { flex: 1 1 320px; min-width: 0; display: grid; gap: 2px; }
+.bk-tabs { justify-self: start; max-width: 100%; overflow-x: auto; }
+.bk-h { align-items: center; gap: 8px 12px; }
+.bk-h h2 { margin: 0; }
+.bk-tools { flex-wrap: wrap; gap: 8px 16px; }
+.bk-more { flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.bk-many span[role="status"] { font-weight: 600; margin-right: 6px; }
+.bk-wide { max-height: 75vh; overflow: auto; }
+.bk-wide thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.bk-acct { display: grid; gap: 8px; }
+.bp-filter { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
+.bp-filter > div { flex: 1 1 360px; min-width: 0; display: grid; gap: 2px; }
+.st-legend { font-size: 13px; color: var(--ink-2); }
+.st-legend ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.st-off { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.st-off > div { flex: 1 1 320px; min-width: 0; }
+.st-off h3 { margin: 0 0 2px; }
+details.st-other { margin-top: 10px; }
+details.st-other summary { cursor: pointer; font-weight: 600; }
+.st-off > .glyph { width: 22px; height: 22px; color: var(--muted); }
+.st-table td { vertical-align: top; }
+.st-fold td { background: var(--bg); }
+/* Narrow screens: the trial balance, the general ledger and the statutory tables become one card per row, each figure with
+   its column's name (data-label); the customers' and suppliers' lists keep their own scrolling layout. */
+@media (max-width: 640px) {
+  .bk-bar { padding: 12px 14px; }
+  .bk-period .field { flex: 1 1 140px; min-width: 0; }
+  .bk-wide { max-height: none; overflow: visible; }
+  table.bk-tb, table.bk-gl, table.st-table { display: block; }
+  table.bk-tb thead, table.bk-gl thead, table.st-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.bk-tb tbody, table.bk-tb tfoot, table.bk-gl tbody, table.st-table tbody { display: grid; gap: 8px; }
+  table.bk-tb tr, table.bk-gl tr, table.st-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+  table.bk-tb td, table.bk-gl td, table.st-table td { display: block; border: 0; padding: 0; text-align: left; }
+  table.bk-tb td:empty, table.bk-gl td:empty { display: none; }
+  table.bk-tb td[data-label]::before, table.bk-gl td[data-label]::before, table.st-table td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; }
+  table.bk-tb td:first-child, table.bk-gl td:nth-child(4), table.st-table td:first-child { grid-column: 1 / -1; font-weight: 600; }
+  table.bk-tb td.num, table.bk-gl td.num, table.st-table td.num { grid-column: 1 / -1; }
+  table.bk-gl tr.sql-lines-row, table.st-table tr.sql-lines-row { display: block; }
+  table.st-table td[data-label="Status"], table.st-table td[data-label="Payment voucher"], table.st-table td[data-label="Tracker payment"] { grid-column: 1 / -1; }
+}

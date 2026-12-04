@@ -7,11 +7,10 @@ Run: .venv\\Scripts\\python -m synthetic_tests.receivables_test
 """
 import json
 import os
-import re
 import sqlite3
 import subprocess
 import sys
-from synthetic_tests.appsource import app_source  # noqa: E402
+from synthetic_tests.appsource import app_bundle, app_source  # noqa: E402
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -355,27 +354,35 @@ check("the routes write nothing", q("SELECT COUNT(*) AS n FROM audit_row")[0]["n
 
 # ---------- 8. the page ----------
 js = app_source()
-check("the Books page has the Customers and suppliers tab, reading the routes",
-      'data-bk-tab="parties"' in js and "/api/books/parties" in js and "/api/books/party?" in js
+check("Customers and suppliers is a page of its own (slice 7), reading the routes",
+      "async function viewParties(main)" in js and "/api/books/parties?" in js and "/api/books/party?" in js
       and 'data-bk-side="customers"' in js and 'data-bk-side="suppliers"' in js and "data-bk-party=" in js
-      and "function partiesHtml(d)" in js and "function partyHtml(d)" in js and "d.ageing_note" in js)
-src = js.replace("\r\n", "\n")
-parts = [re.search(p, src, re.S).group(0) for p in (
-    r"const esc = s => .*?\n", r"const rmPlain = n => .*?\n", r"const rmCell = n => .*?\n", r"const drCr = n => .*?\n",
-    r"const BOOK_NAMES = .*?\n", r"const fsAmt = n => .*?\n", r"function fsBanner\(.*?\n\}\n", r"const AR_AGE = .*?\n",
-    r"function partiesHtml\(d\) \{.*?\n\}\n", r"function partyHtml\(d\) \{.*?\n\}\n")]
+      and "function partiesHtml(d)" in js and "function partyHtml(d)" in js and "d.ageing_note" in js and 'data-bk-tab="parties"' not in js)
 lst = j("get", f"/api/books/parties?entity={EXR}&from=2026-01-01&to=2026-06-30&side=customers")
 one = j("get", f"/api/books/party?entity={EXR}&code=300-A0001&from=2026-01-01&to=2026-06-30")
-probe = ("const state = {books: {side: 'customers'}}; const ent = () => ({uses_sql: true}); const fmtDate = x => x; const shortDate = x => x;\n"
-         + "".join(parts) + f"\nconsole.log(JSON.stringify([partiesHtml({json.dumps(lst)}), partyHtml({json.dumps(one)}), "
-         + f"partiesHtml({json.dumps({**lst, 'controls': []})})]));")
-out = subprocess.run(["node", "-e", probe], capture_output=True, text=True, timeout=60)
+bundle = app_bundle(tmp / "app.js")
+probe = r"""
+const fs = require("fs"), vm = require("vm");
+const el = id => ({ id, innerHTML: "", textContent: "", value: "", dataset: {}, hidden: false, classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+  addEventListener() {}, setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, querySelector() { return null; }, querySelectorAll() { return []; }, focus() {} });
+const document = { querySelector: () => el("x"), querySelectorAll: () => [], getElementById: () => null, addEventListener() {} };
+const ctx = vm.createContext({ document, fetch: () => new Promise(() => {}), console, setTimeout, clearTimeout, URLSearchParams, FormData: class {},
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, window: { print() {} } });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+const [lst, one] = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+vm.runInContext(`state.meta = { entities: [{ id: 1, code: "EXR", name: "Example", uses_sql: 1, active: 1, accounts: [] }] }; state.entity = 1; state.parties.side = "customers";`, ctx);
+ctx.__lst = lst; ctx.__one = one;
+console.log(JSON.stringify(vm.runInContext(`[partiesHtml(__lst), partyHtml(__one), partiesHtml({ ...__lst, controls: [], ties: null, text: "No customer balance is kept for these dates." })]`, ctx)));
+"""
+(tmp / "probe.js").write_text(probe, encoding="utf-8")
+(tmp / "answers.json").write_text(json.dumps([lst, one]), encoding="utf-8")
+out = subprocess.run(["node", str(tmp / "probe.js"), bundle, str(tmp / "answers.json")], capture_output=True, text=True, encoding="utf-8", timeout=60)
 html = json.loads(out.stdout) if out.returncode == 0 else ["", "", ""]
 check("the page draws the list, with each code opening its statement, the ties and the customer in credit",
       'data-bk-party="300-A0001"' in html[0] and "Example Alpha Trading" in html[0] and "In credit" in html[0]
       and "Ties to the trial balance" in html[0] and "Not in Setup" in html[0] and "<script" not in html[0], out.stderr[:800])
 check("the page draws the statement, with doc nos opening their lines and the open invoices aged",
       'data-bk-doc="IV-0002"' in html[1] and "Over 90 days" in html[1] and "Still open at" in html[1], out.stderr[:800])
-check("an empty list says so", "No customer balance is kept" in html[2], html[2][:400])
+check("an empty list says so, as the server words it, with no table", "Nothing listed" in html[2] and "No customer balance is kept" in html[2] and "<table" not in html[2], html[2][:400])
 con.close()
 print("All receivables tests passed.")

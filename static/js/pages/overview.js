@@ -108,7 +108,7 @@ const OV_CARDS = {
     unknownWhy: "the month can't be worked out", partial: "leave_out",
     sum: L => { const n = L.reduce((s, x) => s + x.n, 0); return { head: `${n < 0 ? "Loss" : "Profit"} ${money0(Math.abs(n))}`, headTone: n < 0 ? "bad" : "", note: "this month, the companies together" }; } },
   customers: { title: "Customers overdue", glyph: "users", tone: "brand", today: true, sql: true, empty: "No balances", open: "Open customers", where: ", Accounting, Customers and suppliers, customers",
-    href: c => ovHref("parties", c.entity_id),
+    href: c => ovHref("parties", c.entity_id, { filter: "overdue" }),
     src: cs => { const to = cs.map(c => c.sql_to).filter(Boolean).sort()[0]; return `${to ? `As at ${shortDate(to)}, from SQL. ` : ""}Balances older than 30 days. Balances brought forward from before tracking are not counted as overdue: they show apart, as Before tracking.`; },
     stale: cs => { const s = cs.filter(c => c.stale).map(c => c.sql_to).sort()[0]; return s ? `as at ${shortDate(s)}, fetch again` : ""; },
     get: c => {
@@ -122,7 +122,7 @@ const OV_CARDS = {
     sum: L => { const n = L.reduce((s, x) => s + x.n, 0), k = L.reduce((s, x) => s + (x.k || 0), 0), bt = L.reduce((s, x) => s + (x.bt || 0), 0);
       return { head: money0(n), headTone: n ? "bad" : "muted", note: `${plural(k, "balance")} over 30 days`, extra: bt ? `Before tracking ${money0(bt)}` : "" }; } },
   suppliers: { title: "Suppliers due", glyph: "inbox", tone: "brand", today: true, sql: true, empty: "No balances", open: "Open suppliers", where: ", Accounting, Customers and suppliers, suppliers",
-    href: c => ovHref("parties", c.entity_id, { tab: "suppliers" }),
+    href: c => ovHref("parties", c.entity_id, { tab: "suppliers", filter: "due" }),
     src: cs => { const to = cs.map(c => c.sql_to).filter(Boolean).sort()[0]; return `${to ? `As at ${shortDate(to)}, from SQL. ` : ""}Bills overdue, and bills due in the next 14 days (a bill is taken as due 30 days after its date: SQL's exports carry no due dates).`; },
     stale: cs => { const s = cs.filter(c => c.stale).map(c => c.sql_to).sort()[0]; return s ? `as at ${shortDate(s)}, fetch again` : ""; },
     get: c => {

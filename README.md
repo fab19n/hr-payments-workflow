@@ -188,14 +188,26 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
    print check found (a line cut short, no QR code yet). A document that can't be printed says why instead (no account lines yet, lines that disagree with the listing, a date that differs).
 6. **Books and checks** – SQL Account stays the books: nothing here creates or changes an accounting entry for a company
    kept in SQL. The **Books** page shows the books mirrored from SQL's reports (`hrp/books.py`, `hrp/finstatements.py`,
-   `hrp/receivables.py`): the **trial balance** (with opening balances, checked against SQL's own trial balance), the
-   **general ledger** of one account or all, the **profit and loss** account and the **balance sheet** (with the
-   previous financial year's end beside it), **customers and suppliers** (who owes what, with its ageing) and the
-   **statutory payables** check (`hrp/statutory.py`: what each payroll month withheld for KWSP, PERKESO, EIS, PCB and
-   the like against what was paid by the due date, from the statutory accounts confirmed in Setup). **Excel** downloads the
-   report on screen for the same dates (`hrp/booksexcel.py`). The financial year starts in the month set for the
+   `hrp/receivables.py`) in four tabs: the **trial balance** (with opening balances, checked against SQL's own trial
+   balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing), the **general ledger** of one
+   account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
+   **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
+   here with nothing posted says **No books yet**. Two pages of their own share its period bar, Excel link and document
+   lines (slice 7, `static/js/pages/parties.js` and `statutory.js`): **customers and suppliers** (Accounting › Customers and suppliers: who owes
+   what, with its ageing at the To date and a statement for each code; the Overview's Customers overdue and Suppliers due
+   cards open it filtered to exactly what they count, as at today as the cards count, a balance from before tracking shown
+   apart, never as overdue) and
+   the **statutory payables** check (Accounting › Statutory payables, `hrp/statutory.py`: a card per authority, Net salaries payable, EPF, SOCSO, EIS,
+   Lindung 24 Jam (SKBBK), PCB, zakat and HRDF, each payroll month's withholding, or the payroll journal's net pay,
+   against what was paid by the due day; a kind with no account in Setup › Statutory accounts says Not set up, and a month
+   the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
+   payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
+   account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
+   their own month). **Excel** downloads the
+   report on screen for the same dates (`hrp/booksexcel.py`); a file the server couldn't make is said under the bar.
+   The financial year starts in the month set for the
    company in **Setup › Companies** (keep it the same as in SQL Account). A statutory payable not paid by its due day, or
-   paid short, is a row in **Next up**. Each month's checklist has **SQL books agree with SQL Account**, which ticks itself
+   paid short, is a row in **Next up** (a month's net pay with no amount: it is pay). Each month's checklist has **SQL books agree with SQL Account**, which ticks itself
    when every document of the month is in SQL's journal and its listings, each balances and agrees with its listing,
    and SQL's trial balance agrees with the books here. The bank reconciliation counts each payment from its bank
    lines and, at the month's end, checks its book closing against SQL's balance on the bank account's GL code.
@@ -285,12 +297,12 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  accounting_pages_test, addresses_test, audit_trail_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_test, topbar_test, trail_view_test and types_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_kinds_test, statutory_test, topbar_test, trail_view_test and types_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

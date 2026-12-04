@@ -385,6 +385,33 @@ def _open_items(con, eid, side, as_at):
     return out
 
 
+def _parts(side, xs, within=14):
+    """One code's open items, as the Overview's cards count them: (overdue items, due-soon items, before-tracking items).
+    Customers: overdue is older than 30 days (slice 1); nothing is due soon. Suppliers: overdue is a bill older than 30
+    days, due soon one falling due within `within` days. Brought forward from before tracking is never either."""
+    over = [i for i in xs if not i.get("brought_forward") and i["bucket"] in OVERDUE]
+    soon = ([i for i in xs if i["bucket"] == "current" and i["days"] is not None and i["days"] >= DUE_DAYS - within]
+            if side == "suppliers" else [])
+    bf = [i for i in xs if i["bucket"] == "brought_forward"]
+    return over, soon, bf
+
+
+def view(con, eid, side, as_at=None, within=14):
+    """The Customers overdue view (side 'customers') or the Suppliers due view ('suppliers') of Customers and suppliers:
+    per code with anything owed at as_at (default today), what the Overview's card counts for it, {code: {overdue_sen,
+    due_sen, before_tracking_sen, owed_sen}}, with the card's own totals (customers_overdue or suppliers_due), so the
+    page lists exactly what the card adds up."""
+    as_at = as_at or date.today().isoformat()
+    items = _open_items(con, eid, side, as_at)
+    codes = {}
+    for c, xs in items.items():
+        over, soon, bf = _parts(side, xs, within)
+        codes[c] = {"overdue_sen": sum(i["open_sen"] for i in over), "due_sen": sum(i["open_sen"] for i in soon),
+                    "before_tracking_sen": sum(i["open_sen"] for i in bf), "owed_sen": sum(i["open_sen"] for i in xs)}
+    card = customers_overdue(con, eid, as_at) if side == "customers" else suppliers_due(con, eid, as_at, within)
+    return {"side": side, "as_at": as_at, "within": within, "codes": codes, "card": card}
+
+
 def customers_overdue(con, eid, as_at=None):
     """The Overview's Customers overdue (slice 1; slice 7's Customers overdue view reuses it): what customers owe that is
     older than 30 days at as_at (default today), inside the tracked period: the 31-60, 61-90 and over 90 days buckets.
@@ -394,8 +421,8 @@ def customers_overdue(con, eid, as_at=None):
     owed_sen (everything owed), count (codes owing anything)}, in sen."""
     as_at = as_at or date.today().isoformat()
     items = _open_items(con, eid, "customers", as_at)
-    over = {c: sum(i["open_sen"] for i in xs if i["bucket"] in OVERDUE) for c, xs in items.items()}
-    bf = {c: sum(i["open_sen"] for i in xs if i["bucket"] == "brought_forward") for c, xs in items.items()}
+    over = {c: sum(i["open_sen"] for i in _parts("customers", xs)[0]) for c, xs in items.items()}
+    bf = {c: sum(i["open_sen"] for i in _parts("customers", xs)[2]) for c, xs in items.items()}
     return {"as_at": as_at, "overdue_sen": sum(over.values()), "overdue_count": sum(1 for v in over.values() if v),
             "before_tracking_sen": sum(bf.values()), "before_tracking_count": sum(1 for v in bf.values() if v),
             "owed_sen": sum(i["open_sen"] for xs in items.values() for i in xs), "count": len(items)}
@@ -410,9 +437,7 @@ def suppliers_due(con, eid, as_at=None, within=14):
     as_at = as_at or date.today().isoformat()
     by_code = _open_items(con, eid, "suppliers", as_at)
     items = [i for xs in by_code.values() for i in xs]
-    over = [i for i in items if not i.get("brought_forward") and i["bucket"] in OVERDUE]
-    soon = [i for i in items if i["bucket"] == "current" and i["days"] is not None and i["days"] >= DUE_DAYS - within]
-    bf = [i for i in items if i["bucket"] == "brought_forward"]
+    over, soon, bf = _parts("suppliers", items, within)
     return {"as_at": as_at, "overdue_sen": sum(i["open_sen"] for i in over), "overdue_count": len(over),
             "due_sen": sum(i["open_sen"] for i in soon), "due_count": len(soon),
             "before_tracking_sen": sum(i["open_sen"] for i in bf), "before_tracking_count": len(bf),

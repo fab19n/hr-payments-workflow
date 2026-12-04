@@ -18,13 +18,15 @@ const AREAS = ["payments", "accounting", "hr", "admin"];
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const IDS_RE = /^\d{1,9}(,\d{1,9}){0,199}$/;
 // The tabs a page's address may name (All, the first tab, is left out of the address): the Payments register's and the Monthly
-// checklist's (slice 2); any other page with a tab filter is Books or its Customers and suppliers part.
-const PAGE_TABS = { entity: ["unpaid", "attention", "nosql", "complete"], checklist: ["open", "done", "missing"], einvoices: ["received", "self-billed"] };
+// checklist's (slice 2); Customers and suppliers' side (slice 7); any other page with a tab filter is Books, whose tabs of
+// before slice 7 (customers, suppliers, statutory) still open the pages those became.
+const PAGE_TABS = { entity: ["unpaid", "attention", "nosql", "complete"], checklist: ["open", "done", "missing"], einvoices: ["received", "self-billed"], parties: ["suppliers"] };
 const BOOKS_TABS = ["tb", "gl", "pl", "bs", "customers", "suppliers", "statutory"];
+const BOOKS_OLD_TABS = ["customers", "suppliers", "statutory"];
 // The filters an address may carry, and what each may hold (for the page given). Nothing else is read from or written to an address.
 const PARAM_RULES = {
   mark: v => /^[a-z0-9][a-z0-9_-]{0,40}$/.test(v), pay: v => IDS_RE.test(v), task: v => IDS_RE.test(v),
-  as_at: v => DATE_RE.test(v), filter: v => v === "to_explain", account: v => /^\d{1,9}$/.test(v),
+  as_at: v => DATE_RE.test(v), filter: (v, view) => view === "parties" ? v === "overdue" || v === "due" : v === "to_explain", account: v => /^\d{1,9}$/.test(v),
   tab: (v, view) => (PAGE_TABS[view] || BOOKS_TABS).includes(v), from: v => DATE_RE.test(v), to: v => DATE_RE.test(v),
 };
 // view (the page's key in state.view) -> its address. company: "any" (a code or all), "one" (a code) or "none"; month: the
@@ -43,17 +45,17 @@ const ROUTES = {
   settings: { area: "admin", page: "backup", company: "none", month: false, params: [], draw: () => viewSettings },
   setup: { area: "admin", page: "setup", company: "none", month: false, params: [], draw: () => viewSetup },
   // The pages the menu adds (step 0e). Staff, Leave, Claims and advances, Approvals and To pay are not built yet (Coming soon);
-  // Customers and suppliers and Statutory payables land on today's Books tabs until slice 7 (their address stays their own: applyPlace
-  // puts the tab in the state, and placeFromState gives the Books address when the tab moves on); Sales, Purchases, Journals and
-  // Period close are the Kept here placeholders. pages/placeholders.js draws them. e-Invoices is its own page (slice 6, pages/einvoices.js).
+  // Sales, Purchases, Journals and Period close are the Kept here placeholders. pages/placeholders.js draws them. e-Invoices is its
+  // own page (slice 6, pages/einvoices.js); Customers and suppliers (pages/parties.js: the side, the Overview cards' filter and the
+  // dates) and Statutory payables (pages/statutory.js: the dates) are their own pages since slice 7.
   staff: { area: "hr", page: "staff", company: "one", month: false, params: [], draw: () => viewStaff },
   leave: { area: "hr", page: "leave", company: "one", month: false, params: [], draw: () => viewLeave },
   claims: { area: "hr", page: "claims", company: "one", month: false, params: [], draw: () => viewClaims },
   approvals: { area: "payments", page: "approvals", company: "one", month: false, params: [], draw: () => viewApprovals },
   topay: { area: "payments", page: "to-pay", company: "one", month: false, params: [], draw: () => viewToPay },
   einvoices: { area: "accounting", page: "einvoices", company: "one", month: true, params: ["tab"], draw: () => viewEinvoices },
-  parties: { area: "accounting", page: "parties", company: "one", month: true, params: ["tab"], draw: () => viewBooks },
-  statutory: { area: "accounting", page: "statutory", company: "one", month: true, params: ["from", "to"], draw: () => viewBooks },
+  parties: { area: "accounting", page: "parties", company: "one", month: false, params: ["tab", "filter", "from", "to"], draw: () => viewParties },
+  statutory: { area: "accounting", page: "statutory", company: "one", month: false, params: ["from", "to"], draw: () => viewStatutory },
   sales: { area: "accounting", page: "sales", company: "one", month: false, params: [], draw: () => viewSales },
   purchases: { area: "accounting", page: "purchases", company: "one", month: false, params: [], draw: () => viewPurchases },
   journals: { area: "accounting", page: "journals", company: "one", month: false, params: [], draw: () => viewJournals },
@@ -67,7 +69,7 @@ const ROUTE_WORDS = r => [...(r.area ? [r.area] : []), ...r.page.split("/")];
 const homePlace = () => ({ view: "overview", entity: "all", month: state.month, sub: null, id: null, params: {} });
 const entCode = id => state.meta?.entities.find(e => e.id === +id)?.code || null;
 const entByCode = code => state.meta?.entities.find(e => String(e.code).toLowerCase() === String(code).toLowerCase()) || null;
-const booksTab = B => B.tab === "ledger" ? "gl" : B.tab === "parties" ? (B.side === "suppliers" ? "suppliers" : "customers") : B.tab;
+const booksTab = B => B.tab === "ledger" ? "gl" : B.tab;
 
 // Only the filters this page has, and only valid ones; in the table's order.
 function cleanParams(view, raw) {
@@ -121,6 +123,8 @@ function parseAddr(hash) {
     if (view) break;
   }
   const R = ROUTES[view];
+  // Customers and suppliers and Statutory payables carried the month before slice 7: such an address still opens, without it.
+  if (month && (view === "parties" || view === "statutory")) month = null;
   if (!R || !!month !== R.month || (R.company === "none") !== (co == null)) return null;
   let entity = null, sub = null, id = null;
   if (R.company !== "none") {
@@ -147,15 +151,16 @@ function parseAddr(hash) {
 // The place the state is in now: what addrOf needs to write the address of the page on show. Books and Setup keep their
 // own state (the tab, dates, section and record), so those are read live; the other filters are what the place asked for.
 function placeFromState() {
-  // Customers and suppliers and Statutory payables are Books tabs for now: once the tab moves on, the page is Books.
-  if ((state.view === "parties" || state.view === "statutory") && state.books.tab !== state.view) state.view = "books";
   const v = state.view, R = ROUTES[v] || ROUTES.overview, p = { view: R === ROUTES[v] ? v : "overview", entity: null, month: null, sub: null, id: null, params: {} };
   if (R.company !== "none") p.entity = v === "overview" && state.addr.all ? "all" : state.entity;
   if (R.month) p.month = state.month;
   if (v === "entity") { p.id = state.addr.id; p.params = state.addr.params; }
   else if (v === "books") { const B = state.books, same = B.entity === state.entity; p.params = { tab: booksTab(B), from: same ? B.from : null, to: same ? B.to : null }; }
-  else if (v === "parties") p.params = state.books.side === "suppliers" ? { tab: "suppliers" } : {};
-  else if (v === "statutory") { const B = state.books, same = B.entity === state.entity; p.params = { from: same ? B.from : null, to: same ? B.to : null }; }
+  else if (v === "parties") {
+    const P = state.parties, same = P.entity === state.entity;
+    p.params = { tab: P.side === "suppliers" ? "suppliers" : null, filter: P.filter, from: same ? P.from : null, to: same ? P.to : null };
+  }
+  else if (v === "statutory") { const S = state.stat, same = S.entity === state.entity; p.params = { from: same ? S.from : null, to: same ? S.to : null }; }
   else if (v === "setup") { p.sub = state.setup.kind; p.id = state.setup.id; }
   else p.params = state.addr.params;
   return p;
@@ -194,6 +199,9 @@ async function applyPlace(place, opts = {}) {
       const gone = e && unusedPage(place.view, e);
       if (gone) { switchedNote(gone, e, PAGE_RULES[place.view]?.plural); place = { ...homePlace(), month: place.month || state.month }; }
     }
+    // A Books address of before slice 7 that names its Customers and suppliers or Statutory tab opens that page, with its dates.
+    const oldTab = place.view === "books" && BOOKS_OLD_TABS.includes(place.params?.tab) ? place.params.tab : null;
+    if (oldTab) place = { ...place, view: oldTab === "statutory" ? "statutory" : "parties", params: { ...place.params, tab: oldTab === "suppliers" ? "suppliers" : null } };
     const v = place.view, R = ROUTES[v], p = cleanParams(v, place.params), B = state.books, was = `${state.view}:${state.entity}`;
     state.view = v;
     if (v !== "setup") setupLeft();  // what Setup keeps only while it is on show (the rows Show more showed, the link after an import) goes
@@ -215,17 +223,23 @@ async function applyPlace(place, opts = {}) {
     state.bankOnly = v === "bank" && p.filter === "to_explain";
     if (opts.link) state.focusBank = v === "bank" ? { account: +p.account || null } : null;
     else if (opts.fresh) state.focusBank = null;  // one a page left unused (its read failed) isn't kept for a later visit
-    if (v === "books" && p.tab) {  // the Statutory tab on its month to today, Next up's rows, or the tab an address names
-      if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, to: null, account: null, q: "", party: null });
-      B.tab = p.tab === "gl" ? "ledger" : p.tab === "customers" || p.tab === "suppliers" ? "parties" : p.tab;
-      if (B.tab === "parties") B.side = p.tab;
+    if (v === "books" && p.tab) {  // the tab an address or a link names (the Overview's Profit or loss, an account's ledger), with its dates
+      if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, to: null, account: null, q: "", open: null });
+      B.tab = p.tab === "gl" ? "ledger" : p.tab;
       if (p.from || p.to || opts.fromAddress) { B.from = p.from || null; B.to = p.to || null; }
     }
-    else if (v === "books" && (B.tab === "parties" || B.tab === "statutory")) B.tab = "tb";  // Books itself (the menu's item) opens on the Trial balance, not on the tab Customers and suppliers or Statutory payables set
-    if (v === "parties" || v === "statutory") {  // today's Books page on that tab
-      if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, to: null, account: null, q: "", party: null });
-      B.tab = v;
-      if (v === "parties") B.side = p.tab === "suppliers" ? "suppliers" : "customers"; else { B.from = p.from || null; B.to = p.to || null; }
+    if (v === "parties") {  // the side, the Overview card's view (filter=overdue or due) and the dates the address names
+      const P = state.parties;
+      if (P.entity !== state.entity) Object.assign(P, { entity: state.entity, from: null, to: null, open: null, data: null });
+      Object.assign(P, { side: p.tab === "suppliers" ? "suppliers" : "customers", filter: p.filter || null, party: null, open: null, limit: PT_STEP });
+      // an Overview card's view (filter) is as at today unless the link names dates, so the list is what the card counts
+      if (p.from || p.to || p.filter || opts.fromAddress) { P.from = p.from || null; P.to = p.to || null; }
+    }
+    if (v === "statutory") {  // the payroll months the address names (Next up's rule 14 rows: the row's month to today)
+      const S = state.stat;
+      if (S.entity !== state.entity) Object.assign(S, { entity: state.entity, from: null, to: null, open: null, data: null, unfold: {} });
+      S.open = null;
+      if (p.from || p.to || opts.fromAddress) { S.from = p.from || null; S.to = p.to || null; }
     }
     if (v === "setup") { if (place.sub) state.setup.kind = place.sub; state.setup.id = null; }
     if (opts.write) writeAddr(currentAddr(), opts.replace);
@@ -314,7 +328,7 @@ function linkPlace(g) {
   if (view === "checklist") { if (tasks) params.task = tasks.join(","); else if (g.filter) params.mark = g.filter; if (g.tab) params.tab = g.tab; }
   if (view === "budget" && g.as_at) params.as_at = g.as_at;
   if (view === "bank") { if (g.account_id) params.account = String(g.account_id); if (g.filter === "to_explain") params.filter = "to_explain"; }
-  if (view === "books") { if (g.tab) params.tab = g.tab; if (g.from) params.from = g.from; if (g.to) params.to = g.to; }
-  return { view, entity: g.entity_id || (view === "overview" ? "all" : state.entity ?? firstEntityId()), month: view === "books" ? null : g.month || state.month,
+  if (view === "books" || view === "parties" || view === "statutory") { for (const k of ["tab", "filter", "from", "to"]) if (g[k]) params[k] = g[k]; }
+  return { view, entity: g.entity_id || (view === "overview" ? "all" : state.entity ?? firstEntityId()), month: ["books", "parties", "statutory"].includes(view) ? null : g.month || state.month,
     sub: null, id: view === "entity" && g.payment_id ? g.payment_id : null, params };
 }

@@ -291,9 +291,10 @@ with db.connect() as r:
 check("Next up has one row per account and month late or short in a tracked month",
       sorted((x["month"], x["key"].split(":")[-2]) for x in rows14) == [("2026-06", "socso"), ("2026-09", "pcb")], rows14)
 late = next(x for x in rows14 if x["month"] == "2026-09")
-check("each goes to the Statutory tab, overdue, with what is owed", late["go"]["view"] == "books" and late["go"]["tab"] == "statutory"
-      and late["state"] == "overdue" and late["amount"] == PCB and late["due"] == "2026-10-15", late)
-check("and opens the tab on its own month to today, whatever period the tab showed last",
+check("each goes to Statutory payables (its own page since slice 7), overdue, with what is owed", late["go"]["view"] == "statutory" and "tab" not in late["go"]
+      and late["state"] == "overdue" and late["amount"] == PCB and late["due"] == "2026-10-15"
+      and late["text"].endswith(" Check it on Statutory payables."), late)
+check("and opens the page on its own month to today, whatever period the page showed last",
       late["go"]["from"] == "2026-09-01" and late["go"]["to"] == TODAY.isoformat(), late["go"])
 with db.connect() as r:
     other = [x for x in nextup.items(r, TODAY, EXO) if x["rule"] == 14]
@@ -454,8 +455,8 @@ check("and the summary and the payment posted to another kind's account",
       d5["summary"] in flat and d5["postings"][0]["text"] in flat, flat[-6:])
 r = c.get(BASE + f"/api/export/books/statutory-payables.xlsx?entity_id={EXO}&from=2026-13", headers=H)
 check("a month that isn't one is refused", r.status_code == 400 and "isn't a month" in r.get_json()["error"])
-check("the Books page's Excel button offers it on the statutory tab",
-      "statutory: `statutory-payables.xlsx?" in app_source())
+check("the Statutory payables page's Excel button offers it for the months shown",
+      "`/api/export/books/statutory-payables.xlsx?entity_id=${state.entity}&from=${d.from}-01&to=${stLast(d.to)}`" in app_source())
 
 # ---------- 8. every account stopped ----------
 

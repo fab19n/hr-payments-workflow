@@ -289,7 +289,8 @@ const toasts = () => run(`__toasts`);
 function fresh() {
   resetNet(); timers = [];
   run(`ask = async () => true; __toasts.length = 0; state.sqlPreview = null; state.sq = null; state.pay = null; state.openPayment = null; state.recon = { entity: null, account: null, year: null, open: null, panel: null, rv: null };
-    state.books = { entity: null, tab: "tb", from: null, to: null, rollup: true, account: null, q: "", months: false, side: "customers", party: null }; state.mark = null; state.asAt = null; state.focusBank = null;
+    state.books = { entity: null, tab: "tb", from: null, to: null, rollup: true, account: null, q: "", months: false, limit: 10, open: null, data: null };
+    state.parties = { entity: null, side: "customers", filter: null, from: null, to: null, party: null, limit: 25, open: null, data: null }; state.stat = { entity: null, from: null, to: null, open: null, data: null, unfold: {} }; state.mark = null; state.asAt = null; state.focusBank = null;
     state.setup.reqScope = null; state.setup.deleted = false; state.setup.stopped = false; state.trail.f = {}; state.trail.show = false; render.last = undefined; render.asked = undefined; render.company = undefined;
     DLG.asking = 0; closeDrawer(true); state.startFailed = false; localStorage.store = {}`);
   for (const id of ["main", "toast"]) { roots[id].innerHTML = ""; roots[id].classList.remove("loading"); }

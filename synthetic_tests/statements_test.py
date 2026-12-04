@@ -344,7 +344,8 @@ check("the routes write nothing", q("SELECT COUNT(*) AS n FROM audit_row")[0]["n
 # ---------- 6. the page ----------
 js = app_source()
 check("the Books page has the Profit and loss and Balance sheet tabs, reading the routes",
-      'data-bk-tab="pl"' in js and 'data-bk-tab="bs"' in js and "/api/books/profit-and-loss" in js and "/api/books/balance-sheet" in js
+      '["pl", "Profit and loss"]' in js and '["bs", "Balance sheet"]' in js and 'data-bk-tab="${k}"' in js
+      and "/api/books/profit-and-loss" in js and "/api/books/balance-sheet" in js
       and 'id="bkMonths"' in js and "data-bk-acct" in js)
 check("the page calls a statement empty when no section is listed, not when there are no blocks (the totals are always there)",
       "function fsEmpty(d)" in js and 'b.kind === "section"' in js and "d.blocks.length ?" not in js
