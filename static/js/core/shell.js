@@ -192,7 +192,7 @@ async function renderPage(opts) {
         : errorState({ body: e.message, retry: unsure ? "unsure" : true, nothingChanged: !unsure });
     }
   }
-  finally { clearTimeout(slow); if (!overtaken()) { main.classList.remove("loading"); if (state.meta) { renderNav(); menuNextEnsure(); } dlgRestore(); } }  // the menu's numbers follow the Next up rows this page may have just read
+  finally { clearTimeout(slow); if (!overtaken()) { main.classList.remove("loading"); if (state.meta) { renderNav(); menuNextEnsure(); bellEnsure(); } dlgRestore(); } }  // the menu's numbers follow the Next up rows this page may have just read; the bell's, the notifications (core/bell.js)
   return !failed;
 }
 

@@ -165,6 +165,7 @@ async function newDay() {
 // flagged, and render sets up the new cycle); on the same day only the Next up list is read again.
 document.addEventListener("visibilitychange", async () => {
   if (document.hidden || !state.meta) return;
+  bellEnsure(true);  // the bell's number too (core/bell.js): it never draws the page
   try {
     if (dayKey() === state.day) return await refreshNext(true);
     await render(); syncAddr();

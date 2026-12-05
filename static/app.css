@@ -2328,3 +2328,78 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
   #cp-input { font-size: 17px; }
 }
 .cp-layer.cp-closing { pointer-events: none; }
+/* Notifications (slice 10, core/bell.js, design/canvas/Notifications.dc.html): the bell in the top bar with its unread number, and its
+   panel. The panel is 420 px under the bell, over a clear cover (a click on it closes); on a phone (700 px and narrower) it is full
+   width. Below the search palette (36), above the toast (30). */
+.tb-bell { position: relative; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.tb-bell:hover { background: var(--hover); }
+.tb-bell:active { background: var(--press); }
+.tb-bell .glyph { width: 20px; height: 20px; }
+.tb-bell-n { position: absolute; top: 3px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 99px; background: var(--accent); color: var(--on-accent);
+  font: 700 11px var(--f-body, inherit); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--surface); }
+.tb-bell-n[hidden] { display: none; }
+.nt-layer { position: fixed; inset: 0; z-index: 35; }
+.nt-cover { position: absolute; inset: 0; }
+.nt-panel { position: absolute; top: 60px; right: 32px; width: 420px; max-width: calc(100% - 32px); max-height: calc(100vh - 76px); box-sizing: border-box; display: flex; flex-direction: column;
+  overflow: hidden; background: var(--raised); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 48px var(--shadow); transform-origin: top right; }
+.nt-panel:focus, .nt-panel h2:focus { outline: none; }
+.nt-panel h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nt-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 4px; flex: none; }
+.nt-head h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
+.nt-all-read { height: 32px; padding: 0 8px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 13px; cursor: pointer; }
+.nt-all-read[aria-disabled="true"] { opacity: .55; cursor: default; }
+.nt-x { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.nt-x:hover { background: var(--hover); }
+.nt-x .glyph { width: 18px; height: 18px; }
+.nt-lead { margin: 0; padding: 0 18px 10px; color: var(--muted); font-size: 12px; flex: none; }
+.nt-tabs { display: flex; gap: 18px; padding: 0 18px; border-bottom: 1px solid var(--line); flex: none; }
+.nt-tabs [role="tab"] { height: 40px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--muted);
+  font: 600 13px var(--f-body, inherit); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.nt-tabs [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.nt-count { display: inline-flex; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 11px;
+  align-items: center; justify-content: center; }
+.nt-strip { display: flex; align-items: center; gap: 8px; padding: 8px 18px; background: var(--row-hover); border-bottom: 1px solid var(--line); font-size: 13px; }
+.nt-strip > span { flex: 1; }
+.nt-strip.bad { background: var(--bad-soft); color: var(--bad); }
+.nt-strip button { display: inline-flex; align-items: center; gap: 6px; height: 32px; text-decoration: none; font-weight: 600; cursor: pointer; }
+.nt-strip .glyph { width: 16px; height: 16px; }
+.nt-list { flex: 1 1 auto; min-height: 0; max-height: 520px; overflow-y: auto; overscroll-behavior: contain; }
+.nt-row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); background: var(--raised); }
+.nt-row.unread { background: var(--row-hover); }
+.nt-row:hover { background: var(--hover); }
+.nt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nt-tile { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--ok-soft); color: var(--ok); --glyph-tint: var(--tint-ok); }
+.nt-tile .glyph { width: 18px; height: 18px; }
+.nt-tile.warn { background: var(--warn-soft); color: var(--warn); --glyph-tint: var(--tint-warn); }
+.nt-tile.bad { background: var(--bad-soft); color: var(--bad); --glyph-tint: var(--tint-bad); }
+.nt-words { flex: 1; min-width: 0; }
+.nt-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.nt-row.unread .nt-title { font-weight: 700; }
+.nt-body { display: block; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.nt-when { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
+.nt-dot { width: 8px; height: 8px; border-radius: 99px; background: var(--accent); margin-top: 6px; flex: none; }
+@keyframes ntDotOut { to { opacity: 0; transform: scale(.4); } }
+.nt-fading .nt-dot { animation: ntDotOut .2s ease-in both; }
+.nt-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 18px; color: var(--muted); font-size: 13px; }
+.nt-more button { font-weight: 600; text-decoration: none; cursor: pointer; min-height: 32px; }
+.nt-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 18px; text-align: center; }
+.nt-state .note { max-width: 40ch; }
+.nt-big { width: 32px; height: 32px; color: var(--muted); }
+.nt-big.ok { color: var(--ok); --glyph-tint: var(--tint-ok); }
+.nt-big.bad { color: var(--bad); --glyph-tint: var(--tint-bad); }
+.nt-sk-row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.nt-sk-tile { width: 36px; height: 36px; border-radius: 10px; flex: none; }
+.nt-sk-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.nt-sk-sub { width: 85%; height: 10px; }
+.nt-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 18px; border-top: 1px solid var(--line); background: var(--btn-off);
+  font-size: 13px; color: var(--muted); flex: none; }
+.nt-foot a { display: inline-flex; align-items: center; min-height: 32px; font-weight: 600; text-decoration: none; color: var(--accent); }
+@keyframes ntPopOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(8px) scale(.98); } }
+.nt-panel.nt-in { animation: popIn .24s cubic-bezier(.22, 1, .36, 1) both; }
+.nt-panel.nt-out { animation: ntPopOut .18s cubic-bezier(.4, 0, 1, 1) both; }
+.nt-layer.nt-closing { pointer-events: none; }
+@media (max-width: 700px) {
+  .nt-panel { top: 0; left: 0; right: 0; width: 100%; max-width: none; max-height: 100vh; max-height: 100dvh; border-radius: 0 0 16px 16px; border-width: 0 0 1px; }
+  .nt-list { max-height: none; }
+}
