@@ -297,6 +297,46 @@ r = j("post", f"/api/setup/restore/{row}", json={"preview": True})
 check("a preview gives no undo key and leaves no offer", r.get("preview") is True and "undo" not in r and len(q("SELECT * FROM undo_offers")) == n, r)
 r = call("patch", f"/api/payments/{pid}", json={"amount": 75})
 check("a payment's amount saved offers no Undo (it moves bank lines and figures)", r.status_code == 200 and "undo" not in r.get_json(), r.get_json())
+n = len(q("SELECT * FROM undo_offers"))
+r = j("patch", f"/api/payments/{pid}", json={"notes": q("SELECT notes FROM payments WHERE id = ?", (pid,))[0]["notes"]})
+check("a Details save that changed nothing on the server (another tab saved the same) offers no Undo and leaves no offer",
+      "undo" not in r and len(q("SELECT * FROM undo_offers")) == n, r)
+
+# ---------- a payment made from a bank line, changed since: the line's Undo would remove it ----------
+STM = q("SELECT id FROM statements WHERE account_id = ? AND month = ?", (ACC, M))[0]["id"]
+LN, = write("a made-up bank line", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status) "
+                                    "VALUES (?, 31, ?, 'SAMPLE POSTAGE', -12, 0, 'unmatched')", (STM, day(8))))
+r = j("post", f"/api/statement-lines/{LN}", json={"create_payment": {"description": "Sample stamps", "category": "other"}})
+pid5 = q("SELECT payment_id FROM statement_lines WHERE id = ?", (LN,))[0]["payment_id"]
+j("patch", f"/api/payments/{pid5}", json={"description": "Sample postage for the mailing"})
+later = q("SELECT id FROM audit_tx ORDER BY id DESC LIMIT 1")[0]["id"]
+refused("a payment made from a bank line and changed since (the line's Undo would remove it)", r["undo"]["offers"], 409,
+        f"The payment it was explained with was changed again since, in entry {later}, so Undo would overwrite that.", entry=later)
+check("...the payment is still there, as it was edited", q("SELECT description FROM payments WHERE id = ?", (pid5,)) == [{"description": "Sample postage for the mailing"}])
+
+# ---------- General settings put back to a payment type stopped since ----------
+t = j("post", "/api/setup/payment_types", json={"fields": {"key": "sample_hire", "label": "Sample hire", "direction": "out"}})
+j("patch", "/api/setup/settings", json={"values": {"payee_default_category": "sample_hire"}})
+r = j("patch", "/api/setup/settings", json={"values": {"payee_default_category": "other"}})
+j("post", f"/api/setup/payment_types/{t['id']}/stop", json={"reason": "A made-up reason"})
+refused("General settings put back to a payment type stopped since", r["undo"]["offers"], 409,
+        "New recurring payment: type: choose one of the payment types.")
+check("...the default stays as saved", q("SELECT value FROM app_settings WHERE key = 'payee_default_category'") == [{"value": '"other"'}])
+
+# ---------- a bank account added that set payments with no account to the first one: no Undo ----------
+PM = db.shift_month(M, -2)
+pin, _, _ = write("a payment with no bank account, paid in a signed-off month with a book opening",
+             ("INSERT INTO payments (entity_id, month, category, description, amount, due_date, paid_date, paid_source, direction, created_at) "
+              "VALUES (?, ?, 'other', 'Sample cash fee', 15, ?, ?, 'manual', 'out', ?)", (PSG, PM, PM + "-10", PM + "-10", db.now())),
+             ("INSERT INTO book_openings (account_id, month, amount, set_at) VALUES (?, ?, 100, ?)", (ACC, PM, db.now())),
+             ("INSERT INTO statements (account_id, month, opening, closing, imported_at, check_ok, reconciled_at, reconciled_how) "
+              "VALUES (?, ?, 100, 85, ?, 1, ?, 'statement')", (ACC, PM, db.now(), db.now())))
+n = len(q("SELECT * FROM undo_offers"))
+r = j("post", "/api/setup/accounts", json={"entity_id": PSG, "fields": {"label": "Sagu second", "bank": "Sample Bank", "currency": "MYR"}})
+check("a second MYR bank account added sets the payment with no account to the first one (the books check, in the same entry)",
+      q("SELECT account_id FROM payments WHERE id = ?", (pin,)) == [{"account_id": ACC}])
+check("...so its message offers no Undo (taking the account off would leave the payment on the first account), and no offer is kept",
+      "undo" not in r and len(q("SELECT * FROM undo_offers")) == n, r.get("undo"))
 
 if failures:
     print(f"\n{len(failures)} FAILED")

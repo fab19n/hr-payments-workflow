@@ -11,7 +11,8 @@ doing is Next up's (hrp/nextup.py), never listed here.
   event up to `upto` is read, and those in `ids` above it; `trail_seen` is the key of the computed row last read. It is view
   state, kept out of the trail (audit.SKIP): marking something read writes no trail entry and no activity line.
 - One row is worked out on every read rather than stored: "The audit trail needs attention" (changes made outside the app, or
-  a records.db behind or rebuilt), keyed by what it says, so it comes back unread when that changes and goes once accepted.
+  a records.db behind or rebuilt), keyed by what it says and which changes it is about (_trail_key), so it comes back unread
+  when that changes, also for new changes after earlier ones were accepted, and goes once accepted.
 - Every company's events are listed, whatever company the top bar is on; each names its company in its words.
 
 Slices 11 to 13 add their kinds to KINDS (an approval form uploaded or not matching, leave ending, a permit expiring) and any
@@ -122,9 +123,22 @@ def computed(con):
     n = st["outside"]
     body = (f"{'1 change was' if n == 1 else f'{n:,} changes were'} made to the records outside this app."
             if n else "The records file doesn't match the last entry recorded beside it.")
-    return [{"id": f"trail:{n}:{head}", "kind": TRAIL_KIND, "at": None, "entity_id": None, "entity": None, "area": "admin",
+    return [{"id": _trail_key(con, n, head), "kind": TRAIL_KIND, "at": None, "entity_id": None, "entity": None, "area": "admin",
              "page": "admin/audit-trail", "go": {"view": "trail"}, "title": "The audit trail needs attention", "body": body,
              "tone": "bad", "glyph": "alert", "computed": True}]
+
+
+def _trail_key(con, n, head):
+    """The computed row's key: what it says, and which changes it says it of, so a key read once never comes back for new
+    ones. Outside changes by the newest of their trail rows (a new change outside the app has a higher id than any before it,
+    accepted or not); a records file that doesn't match by the head file's entry and hash and the records' last entry."""
+    top = con.execute(f"SELECT COALESCE(MAX(id), 0) FROM audit_row WHERE {audit.uncovered(con)}").fetchone()[0] if n else 0
+    key = f"trail:{n}:{top}:{head}"
+    if head != "ok":
+        p = audit.head_problem(con) or {}
+        last = con.execute("SELECT COALESCE(MAX(id), 0) FROM audit_tx").fetchone()[0]
+        key += f":{p.get('head_last_tx')}.{str(p.get('head_hash') or '')[:12]}.{last}"
+    return key
 
 
 # ---------- read state ----------

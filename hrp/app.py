@@ -3859,7 +3859,8 @@ def undo_change():
         n = c.execute("SELECT t.id FROM audit_row r JOIN audit_tx t ON t.token = r.token WHERE r.tbl = 'undo' AND r.op = 'event' "
                       "AND r.row_key = (SELECT token FROM undo_offers WHERE id = ?)", (ids[0],)).fetchone()
         entry = n[0] if n else None
-        return {"ok": True, "entry": entry, "words": undo.words(out, entry), **({"removed": out["removed"]} if out.get("removed") else {})}
+        return {"ok": True, "entry": entry, "words": undo.words(out, entry), "gone": out["kind"] in undo.TAKEN_OFF,
+                **({"removed": out["removed"]} if out.get("removed") else {})}
     try:
         return _setup_call(lambda c: undo.apply(c, ids), books=books, after=after)
     finally:

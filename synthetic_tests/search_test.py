@@ -335,6 +335,46 @@ check("with fewer, found is exact and more is not set", g["found"] == 105 and g[
 due = pay(TFN, M, "Chiprow overdue", 1, due=(date.today() - timedelta(days=3)).isoformat())
 check("a payment's chip: Overdue with its date", rows(s("chiprow"), "payment")[0]["chip"].startswith("Overdue ") and rows(s("chiprow"), "payment")[0]["tone"] == "bad")
 
+# ---- pay records dropped never hide others: over 200 newer pay matches by amount alone, and an older bill of that amount ----
+pays = write(*[("INSERT INTO payments (entity_id, month, category, description, amount, due_date, created_at, account_id) VALUES (?, ?, 'salary', ?, 3500, ?, ?, ?)",
+                (TFN, f"2027-{(i % 12) + 1:02d}", f"Salary of staff member {i}", f"2027-{(i % 12) + 1:02d}-25", NOW, ACCT["TFN"])) for i in range(205)])
+roof = pay(TFN, "2019-06", "Roof repair", 3500.0)
+st_new = one("INSERT INTO statements (account_id, month, imported_at, check_ok) VALUES (?, '2027-12', ?, 1)", (ACCT["TFN"], NOW))
+write(*[("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, payment_id, status) VALUES (?, ?, '2027-12-25', ?, -3500, 0, ?, 'matched')",
+         (st_new, i, f"IBG DR STAFF {i}", p)) for i, p in enumerate(pays)])
+st_old = one("INSERT INTO statements (account_id, month, imported_at, check_ok) VALUES (?, '2019-06', ?, 1)", (ACCT["TFN"], NOW))
+roof_line = one("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance) VALUES (?, 1, '2019-06-12', 'IBG DR ROOFER', -3500, 0)", (st_old,))
+write(*[("INSERT INTO documents (entity_id, month, doc_type, original_name, stored_path, sha256, size, uploaded_at, payment_id) VALUES (?, ?, 'invoice', 'hushfile.pdf', 'x/h.pdf', ?, 1, ?, ?)",
+         (TFN, "2027-06", "0" * 64, NOW, p)) for p in pays])
+roof_doc = doc(TFN, "2019-06", "hushfile roof.pdf", payment_id=roof)
+imp_big = one("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'big.xlsx', ?, 206, 205)", (QAS, NOW))
+write(*[("INSERT INTO sql_entries (import_id, entity_id, doc_no, doc_date, description, amount, payment_id, status) VALUES (?, ?, ?, '2027-03-25', 'Wages', 3500, ?, 'linked')",
+         (imp_big, QAS, f"PV27-{i:04d}", salary)) for i in range(205)])
+roof_sql = sqle(QAS, imp_big, "PV1906-001", "2019-06-12", "Roofer", 3500.0)
+for kind, want, label in (("payment", roof, "a payment"), ("bank_line", roof_line, "a bank line"), ("sql", roof_sql, "an SQL document")):
+    g = group(s("3500"), kind)
+    check(f"{label} of an amount that over 200 newer pay records also have is still found by it (they are dropped, not counted)",
+          g is not None and [r["id"] for r in g["rows"]] == [want] and g["found"] == 1 and g["more"] is False, g)
+g = group(s("hushfile"), "document")
+check("a document found by a name over 200 newer documents of pay payments also have is still found (they are dropped, not counted)",
+      g is not None and [r["id"] for r in g["rows"]] == [roof_doc] and g["found"] == 1 and g["more"] is False, g)
+
+# ---- a linked pay voucher edited in SQL and fetched again: its new entry is pay too ----
+imp_edit = one("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'again.xlsx', ?, 1, 0)", (QAS, NOW))
+s_sal_new = sqle(QAS, imp_edit, "PV2610-020", f"{M}-25", "Payroll October", 5200.1, status="unlinked")
+from hrp import sqlimport  # noqa: E402
+with db.connect() as c_:
+    pairs = [(x["old"]["id"], x["new"]["id"]) for x in sqlimport.changed_linked(c_, QAS)]
+check("(the edited pay voucher waits on SQL import's Changed in SQL)", (s_sal, s_sal_new) in pairs, pairs)
+check("its new entry is never found by its new amount", s_sal_new not in ids(s("5200.10"), "sql") and s_sal_new not in ids(s("5,200.10"), "sql"))
+nw = [r for r in rows(s("PV2610-020"), "sql") if r["id"] == s_sal_new]
+check("...found by its doc no., marked private, with no amount", nw and nw[0]["private"] and "5,200" not in json.dumps(nw) and "5200" not in json.dumps(nw), nw)
+
+# ---- a linked pay voucher by its cheque no. and code, as any voucher ----
+s_sal2 = sqle(QAS, imp, "PV2610-021", f"{M}-25", "Payroll October part", 5123.45, payment_id=salary, status="linked", cheque_no="CHQ5151", code="300-W01")
+check("a linked pay voucher is found by its cheque no. and its code (no amount shown)", s_sal2 in ids(s("CHQ5151"), "sql") and s_sal2 in ids(s("300-W01"), "sql")
+      and "5,123" not in json.dumps(rows(s("CHQ5151"), "sql")), [ids(s("CHQ5151"), "sql"), ids(s("300-W01"), "sql")])
+
 # ---- reads only ----
 dbfile = Path(config.DB_PATH)
 before = hashlib.sha256(dbfile.read_bytes()).hexdigest()

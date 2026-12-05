@@ -359,21 +359,38 @@ lst = j("get", "/api/events")
 top = lst["rows"][0]
 check("a change made outside the app: 'The audit trail needs attention' on top, bad, unread, opening the audit trail",
       top.get("computed") and top["title"] == "The audit trail needs attention" and top["tone"] == "bad" and top["unread"]
-      and top["body"] == "1 change was made to the records outside this app." and top["go"] == {"view": "trail"} and top["id"] == "trail:1:ok", top)
+      and top["body"] == "1 change was made to the records outside this app." and top["go"] == {"view": "trail"} and top["id"].startswith("trail:1:"), top)
+key1 = top["id"]
 n_unread = lst["unread"]
 check("...counted in the unread number", j("get", "/api/events/count")["unread"] == n_unread >= 1)
 check("...and never stored", not q("SELECT 1 FROM events WHERE kind = 'trail'"))
 j("post", "/api/events/read", json={"ids": [top["id"]]})
-check("marked read, it stays, read", (lambda r: r["rows"][0]["id"] == "trail:1:ok" and not r["rows"][0]["unread"] and r["unread"] == n_unread - 1)(j("get", "/api/events")))
+check("marked read, it stays, read", (lambda r: r["rows"][0]["id"] == key1 and not r["rows"][0]["unread"] and r["unread"] == n_unread - 1)(j("get", "/api/events")))
 with sqlite3.connect(config.DB_PATH) as raw:
     raw.execute("UPDATE payments SET notes = 'edited outside again' WHERE id = ?", (P_RENT,))
 lst = j("get", "/api/events")
-check("...another change made outside: it says 2 and is unread again", lst["rows"][0]["id"] == "trail:2:ok" and lst["rows"][0]["unread"]
+check("...another change made outside: it says 2 and is unread again", lst["rows"][0]["id"].startswith("trail:2:") and lst["rows"][0]["unread"]
       and lst["rows"][0]["body"] == "2 changes were made to the records outside this app." and lst["unread"] == n_unread, lst["rows"][0])
 upto = q("SELECT MAX(id) AS m FROM audit_row WHERE token IS NULL")[0]["m"]
 j("post", "/api/audit/accept-outside", json={"reason": "Test: a made-up edit", "upto_id": upto})
 lst = j("get", "/api/events")
 check("...accepted with a reason, it is gone", not any(x.get("computed") for x in lst["rows"]), lst["rows"][:1])
+# read, accepted, then one more change made outside: the same count as the one read before, but new, so unread again
+lst = j("get", "/api/events")
+n_unread = lst["unread"]
+with sqlite3.connect(config.DB_PATH) as raw:
+    raw.execute("UPDATE payments SET notes = 'edited outside once more' WHERE id = ?", (P_RENT,))
+j("post", "/api/events/read", json={"ids": [j("get", "/api/events")["rows"][0]["id"]]})
+upto = q("SELECT MAX(id) AS m FROM audit_row WHERE token IS NULL")[0]["m"]
+j("post", "/api/audit/accept-outside", json={"reason": "Test: a made-up edit", "upto_id": upto})
+with sqlite3.connect(config.DB_PATH) as raw:
+    raw.execute("UPDATE payments SET notes = 'and edited outside again' WHERE id = ?", (P_RENT,))
+lst = j("get", "/api/events")
+check("a change made outside after one read and accepted: 1 change again, unread, and counted (never taken as the one read)",
+      lst["rows"][0].get("computed") and lst["rows"][0]["body"] == "1 change was made to the records outside this app." and lst["rows"][0]["unread"]
+      and lst["unread"] == n_unread + 1 and j("get", "/api/events/count")["unread"] == n_unread + 1, (lst["rows"][0], lst["unread"], n_unread))
+upto = q("SELECT MAX(id) AS m FROM audit_row WHERE token IS NULL")[0]["m"]
+j("post", "/api/audit/accept-outside", json={"reason": "Test: a made-up edit", "upto_id": upto})
 
 # ---------- the audit check with problems ----------
 with sqlite3.connect(config.DB_PATH) as raw:

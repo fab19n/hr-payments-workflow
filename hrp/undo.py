@@ -6,8 +6,10 @@ How it works:
   (audit.SKIP); every undo is checked against the trail and is an entry of its own there.
 - offer(c, kind, refs) is called by the route before its commit. It offers nothing when the change wrote a table its kind
   can't put back (OFFER_TABLES: the kind's `tables`), or a row of the record's own table other than the record (`own`).
-  reply(c), after the commit, gives the page {offers, until} only when the request sealed exactly one new entry and it is the
-  offer's: a route that commits twice, a refusal, a rollback or a preview carries no Undo. The server decides, never the page.
+  reply(c), after the commit, gives the page {offers, until} only when the request sealed exactly one new entry, it is the
+  offer's, and that entry as sealed still fits the kind (what the request wrote after the offer counts too): a route that
+  commits twice, a refusal, a rollback or a preview carries no Undo, nor does a save that changed no record. The server
+  decides, never the page.
 - POST /api/undo {offers: [ids]} (apply): all or nothing, in one new entry with the reason "Undo of entry N: <what>" set here.
   Refused, with nothing changed, when the offer is unknown or another person's, already used (its own mark, or the trail's
   `undo` event for the entry), the entry is missing, it is too late (WINDOW seconds after the entry, by this PC's clock), a
@@ -249,6 +251,13 @@ def _rev_settings(c, off, rows):
             added.append(key)
         elif key in appsettings.SPEC:
             old[key] = json.loads(before["value"])
+    # The values put back go through the check a save of them would (a payment type stopped since is no longer a default a
+    # new recurring payment may take), as do the defaults the settings saved for the first time go back to.
+    try:
+        appsettings.check({**{k: appsettings.DEFAULTS[k] for k in added if k in appsettings.DEFAULTS}, **old},
+                          _web()._out_types(c))
+    except ValueError as x:
+        raise Refused(f"{x} It can't go back to what it was, so this can't be undone. {NOTHING}")
     if "cycle_rollover_day" in old and old["cycle_rollover_day"] != appsettings.get("cycle_rollover_day"):
         moves = db.cycle_day_moves_filed(c, old["cycle_rollover_day"])
         if moves:
@@ -305,8 +314,10 @@ KINDS = {
     "payment.added": _k("payment added", ("payments", "budget_lines"), ("payments", "budget_lines"), _rev_payment_gone, check=_check_bare),
     "payee.to_month": _k("payment added to the month", ("payments",), ("payments",), _rev_payment_gone, check=_check_bare),
     "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details),
+    # The payment the explaining made or linked, and the budget line it put that payment on, are watched too: a payment made
+    # from the line and changed since (its description, type, notes) is never removed by the Undo without a word.
     "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines"),
-                         ("statement_lines", "statement_line_payments"), _rev_line, exact=False),
+                         ("statement_lines", "statement_line_payments", "payments", "budget_lines"), _rev_line, exact=False),
     "recon.pair": _k("No money moved pair", ("recon_pairs",), ("recon_pairs",), _rev_pair, norm=_norm_pair),
     "setup.added": _k("added", SETUP_TABLES | set(ENTITY_KIDS), SETUP_TABLES | set(ENTITY_KIDS), _rev_setup_added, own=True, setup=True),
     "statutory.added": _k("statutory accounts added", ("statutory_accounts",), ("statutory_accounts",), _rev_setup_added, own=True, setup=True),
@@ -326,8 +337,12 @@ KINDS = {
 # ---------- offering ----------
 
 def _fits(K, rows, refs):
+    """Whether the entry's rows are a change the kind can put back: every row in its tables (an activity line, an event and a
+    put back's own note aside), only the records named in a kind that changes its own (own), and at least one record changed
+    (a save that changed nothing on the server, its activity line alone, has nothing to undo)."""
     keys = {(r["tbl"], str(r["key"])) for r in refs}
     own = {r["tbl"] for r in refs}
+    changed = False
     for r in rows:
         if r["tbl"] in ("activity", "events") or (r["tbl"] == "restore" and r["op"] == "event"):  # a put back's own note
             continue
@@ -335,7 +350,8 @@ def _fits(K, rows, refs):
             return False
         if K["own"] and r["tbl"] in own and (r["tbl"], r["row_key"]) not in keys:
             return False
-    return not K["fit"] or K["fit"](rows, refs)
+        changed = True
+    return changed and (not K["fit"] or K["fit"](rows, refs))
 
 
 def offer(c, kind, refs, entity_id=None):
@@ -374,12 +390,23 @@ def reply(c):
     base = getattr(c, "undo_base", None)
     tx = c.execute("SELECT id, at FROM audit_tx WHERE token = ?", (pend["token"],)).fetchone()
     last = c.execute("SELECT COALESCE(MAX(id), 0) FROM audit_tx").fetchone()[0]
+    keep = []
     if tx and base is not None and tx[0] == last == base + 1:
-        until = datetime.fromisoformat(tx[1]) + timedelta(seconds=WINDOW)
-        return {"offers": pend["ids"], "until": until.isoformat(timespec="seconds")}
-    c.executemany("DELETE FROM undo_offers WHERE id = ?", [(i,) for i in pend["ids"]])
-    c.commit()
-    return None
+        # Checked again against the entry as it was sealed: what the request wrote after the offer (Setup's books check
+        # setting payments with no account to a bank account, say) can make it a change the kind can't put back.
+        rows = _rows(c, pend["token"])
+        for oid in pend["ids"]:
+            o = c.execute("SELECT kind, refs FROM undo_offers WHERE id = ?", (oid,)).fetchone()
+            if o and o[0] in KINDS and _fits(KINDS[o[0]], rows, json.loads(o[1])):
+                keep.append(oid)
+    gone = [i for i in pend["ids"] if i not in keep]
+    if gone:
+        c.executemany("DELETE FROM undo_offers WHERE id = ?", [(i,) for i in gone])
+        c.commit()
+    if not keep:
+        return None
+    until = datetime.fromisoformat(tx[1]) + timedelta(seconds=WINDOW)
+    return {"offers": keep, "until": until.isoformat(timespec="seconds")}
 
 
 # ---------- undoing ----------
@@ -430,15 +457,21 @@ def _filed(c, rows):
                           f"Reopen it on the Monthly checklist first. {NOTHING}")
 
 
+OTHER_WORDS = {"payments": "The payment it was explained with", "budget_lines": "The budget line linked with it",
+               "statement_line_payments": "The bank line"}
+
+
 def _since(c, K, off, rows, top):
     """Refuses when a record the entry changed was changed again since (a later trail row on it), or for a Setup kind
     when its list was changed since for the same company."""
-    what = _name(off) or "This"
+    own = {r["tbl"] for r in off["refs"]}
     for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if r["tbl"] in K["watch"] and r["tbl"] not in NEVER_WATCHED):
         later = c.execute("SELECT id, token FROM audit_row WHERE tbl = ? AND row_key = ? AND id > ? ORDER BY id LIMIT 1",
                           (tbl, key, top)).fetchone()
         if later:
             n = _entry_of(c, later[0], later[1])
+            # the record named, else what the change wrote with it (the payment a bank line was explained with)
+            what = (_name(off) if tbl in own else OTHER_WORDS.get(tbl)) or "This"
             raise Refused(f"{what} was changed again since" + (f", in entry {n}," if n else " outside this app,")
                           + f" so Undo would overwrite that. Change it back by hand. {NOTHING}", entry=n)
     if not K["setup"]:
@@ -542,6 +575,10 @@ def _nothing(x):
     return s if s.endswith(NOTHING) or s.lower().endswith("nothing was changed.") else f"{s} {NOTHING}"
 
 
+# The kinds whose Undo takes the record off again (it was added): the page closes the record's dialog rather than open it again.
+TAKEN_OFF = ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")
+
+
 def words(out, entry):
     """What the page says once an undo is saved (entry: its own entry in the trail)."""
     if out["kind"] == "line.explained":
@@ -551,7 +588,7 @@ def words(out, entry):
         what = f"{out['name'] or 'The record'} is back"
     elif out["kind"] == "statutory.added" and out["n"] > 1:
         what = f"The {out['n']} statutory accounts are taken off again"
-    elif out["kind"] in ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added"):
+    elif out["kind"] in TAKEN_OFF:
         what = f"{out['name'] or 'It'} is taken off again" if out["n"] == 1 else f"The {out['n']} records are taken off again"
     else:
         what = f"{out['name'] or 'It'} is back as it was" if out["n"] == 1 else f"The {out['n']} records are back as they were"

@@ -124,6 +124,9 @@ def undone(label, offers, tx, words=None):
           and q("SELECT hash FROM audit_tx WHERE id = ?", (tx["id"],))[0]["hash"] == was_hash, ev)
     if words:
         check(f"{label}: the words say what was put back", r["words"].startswith(words), r["words"])
+    kind = q("SELECT kind FROM undo_offers WHERE id = ?", (offers[0],))[0]["kind"]
+    check(f"{label}: ...and whether the record is gone again (the page then closes its dialog rather than open it again)",
+          r.get("gone") is (kind in ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")), (kind, r.get("gone")))
     return r
 
 

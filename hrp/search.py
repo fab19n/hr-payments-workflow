@@ -30,11 +30,12 @@ records are left out (the stopped company's own Setup record is still found, mar
 from their tables and are never found.
 
 Privacy: a payment that is a person's pay or zakat (budget.is_pay_payment, budget.is_zakat_payment), and a bank line or
-SQL entry linked to one, shows no amount and is never found by an amount word. No IC number, account number, tax or
+SQL entry linked to one (or an entry of the same voucher edited in SQL, its newer entry not linked yet), shows no amount and
+is never found by an amount word; it is still found by its other fields. No IC number, account number, tax or
 registration number, medical detail or leave type is matched or shown.
 
-Per kind at most 201 rows are read (found is exact up to 200, more says there are others), ranked here and the first 12
-returned: an exact code first (PV no., doc no., bank reference, a Setup code), then a title that starts with what was
+Per kind 201 rows are kept (found is exact up to 200, more says there are others), ranked here and the first 12 returned; rows
+dropped for privacy are not kept, and the next ones are read in their place (_read_kept): an exact code first (PV no., doc no., bank reference, a Setup code), then a title that starts with what was
 typed, a title word that starts with the first word, a title that holds it, any other field; ties go to the month on
 show, then newer months, then the newer record. Stopped, ignored, deleted-in-SQL rows always come last.
 
@@ -94,6 +95,25 @@ def _in(ids):
     return "(" + ",".join(str(int(i)) for i in ids) + ")" if ids else "(NULL)"
 
 
+def _read_kept(sc, sql, args, keep):
+    """The rows of sql (ordered, no LIMIT) that keep(row) makes a result of (None: dropped, a pay or zakat record found only by
+    its amount, or a pay payment's document), read a batch at a time until FOUND_MAX + 1 are kept or none are left: so rows
+    dropped never hide others further down, and found and more count only what is kept. (rows, more)."""
+    out, off, batch = [], 0, FOUND_MAX + 1
+    while len(out) <= FOUND_MAX:
+        got = sc.con.execute(f"{sql} LIMIT {batch} OFFSET {off}", args).fetchall()
+        for row in got:
+            r = keep(row)
+            if r is not None:
+                out.append(r)
+                if len(out) > FOUND_MAX:
+                    break
+        if len(got) < batch:
+            break
+        off += batch
+    return out[:FOUND_MAX], len(out) > FOUND_MAX
+
+
 # ---------- the scope ----------
 
 class Scope:
@@ -111,6 +131,7 @@ class Scope:
         self.month = month if isinstance(month, str) and MONTH_RE.match(month) else None
         self.sql_ids = [i for i in self.ids if int(self.live[i]["uses_sql"] or 0)]
         self.R = rulebook.get(con)
+        self.sql_private = {}  # company id -> its SQL entries private through an edited voucher (_sql_private)
 
     def label(self):
         who = self.all_ents[self.entity_id]["code"] if self.entity_id else "all companies"
@@ -145,26 +166,24 @@ def k_payments(sc, words, q):
     where, args = _match(hay, words, "p.amount")
     mon = "AND p.month = ?" if sc.month else ""
     code = q.strip().upper()
-    rows = sc.con.execute(
-        f"""SELECT p.*, pe.name AS payee_name, pt.label AS type_label FROM payments p
-            LEFT JOIN payees pe ON pe.id = p.payee_id LEFT JOIN payment_types pt ON pt.key = p.category
-            WHERE p.entity_id IN {_in(sc.ids)} {mon} AND {where}
-            ORDER BY (UPPER(TRIM(COALESCE(p.sql_ref, ''))) = ? OR UPPER(TRIM(COALESCE(p.bank_ref, ''))) = ?
-                      OR UPPER(TRIM(COALESCE(p.einvoice_ref, ''))) = ?) DESC, p.month DESC, p.id DESC LIMIT {FOUND_MAX + 1}""",
-        ([sc.month] if sc.month else []) + args + [code, code, code]).fetchall()
-    out = []
-    for p in rows[:FOUND_MAX]:
+
+    def keep(p):
         private = _private_payment(sc, p)
         label = p["type_label"] or sc.R.label(p["category"])
         if private and not _text_has([p["description"], p["payee_name"], label, p["sql_ref"], p["bank_ref"], p["einvoice_ref"]], words):
-            continue
+            return None
         sub = label if private or p["amount"] is None else " · ".join(x for x in [_money(p["amount"], p["currency"]), p["sql_ref"]] if x)
         r = _row("payment", p["id"], p["description"], sub, "payment", p["entity_id"], sc, p["month"], private=private,
                  go={"view": "entity", "entity_id": p["entity_id"], "month": p["month"], "payment_id": p["id"]},
                  codes=(p["sql_ref"], p["bank_ref"], p["einvoice_ref"]))
         r["_rec"] = p
-        out.append(r)
-    return out, len(rows) > FOUND_MAX
+        return r
+    return _read_kept(sc, f"""SELECT p.*, pe.name AS payee_name, pt.label AS type_label FROM payments p
+            LEFT JOIN payees pe ON pe.id = p.payee_id LEFT JOIN payment_types pt ON pt.key = p.category
+            WHERE p.entity_id IN {_in(sc.ids)} {mon} AND {where}
+            ORDER BY (UPPER(TRIM(COALESCE(p.sql_ref, ''))) = ? OR UPPER(TRIM(COALESCE(p.bank_ref, ''))) = ?
+                      OR UPPER(TRIM(COALESCE(p.einvoice_ref, ''))) = ?) DESC, p.month DESC, p.id DESC""",
+                      ([sc.month] if sc.month else []) + args + [code, code, code], keep)
 
 
 def chip_payment(sc, r):
@@ -203,28 +222,25 @@ def k_bank(sc, words, q):
         return [], False
     where, args = _match(_hay("l.description", "l.txn_date", "a.label"), words, "l.amount")
     mon = "AND s.month = ?" if sc.month else ""
-    rows = sc.con.execute(
-        f"""SELECT l.id, l.txn_date, l.description, l.amount, l.status, l.payment_id, s.month, s.account_id,
-                   a.label AS account_label, a.entity_id, a.currency
-            FROM statement_lines l JOIN statements s ON s.id = l.statement_id JOIN accounts a ON a.id = s.account_id
-            WHERE a.entity_id IN {_in(sc.ids)} {mon} AND {where}
-            ORDER BY s.month DESC, l.txn_date DESC, l.id DESC LIMIT {FOUND_MAX + 1}""",
-        ([sc.month] if sc.month else []) + args).fetchall()
-    out = []
-    for l in rows[:FOUND_MAX]:
+
+    def keep(l):
         pids = _line_payments(sc, l["id"])
         private = _any_private(sc, pids)
         if private and not _text_has([l["description"], l["txn_date"], l["account_label"]], words):
-            continue
+            return None
         amt = None if private else ("+" if l["amount"] > 0 else "") + _money(l["amount"], l["currency"])
         chip, tone = (("To explain", "warn") if l["status"] == "unmatched" else ("Linked", "ok") if pids
                       else ("Explained", "muted"))
         go = {"view": "bank", "entity_id": l["entity_id"], "month": l["month"], "account_id": l["account_id"]}
         if l["status"] == "unmatched":
             go["filter"] = "to_explain"
-        out.append(_row("bank_line", l["id"], l["description"], " · ".join(x for x in [l["account_label"], db.short_day(l["txn_date"]), amt] if x),
-                        "bank", l["entity_id"], sc, l["month"], chip, tone, private, go))
-    return out, len(rows) > FOUND_MAX
+        return _row("bank_line", l["id"], l["description"], " · ".join(x for x in [l["account_label"], db.short_day(l["txn_date"]), amt] if x),
+                    "bank", l["entity_id"], sc, l["month"], chip, tone, private, go)
+    return _read_kept(sc, f"""SELECT l.id, l.txn_date, l.description, l.amount, l.status, l.payment_id, s.month, s.account_id,
+                   a.label AS account_label, a.entity_id, a.currency
+            FROM statement_lines l JOIN statements s ON s.id = l.statement_id JOIN accounts a ON a.id = s.account_id
+            WHERE a.entity_id IN {_in(sc.ids)} {mon} AND {where}
+            ORDER BY s.month DESC, l.txn_date DESC, l.id DESC""", ([sc.month] if sc.month else []) + args, keep)
 
 
 def k_sql(sc, words, q):
@@ -234,18 +250,13 @@ def k_sql(sc, words, q):
     # 'this month' is the document's own month, or the month of the payment it is linked to
     mon = "AND (substr(s.doc_date, 1, 7) = ? OR p.month = ?)" if sc.month else ""
     code = q.strip().upper()
-    rows = sc.con.execute(
-        f"""SELECT s.id, s.entity_id, s.doc_no, s.doc_date, s.description, s.payee, s.amount, s.status, s.payment_id, s.task_id,
-                   s.deleted_in_sql, p.month AS pay_month, t.month AS task_month, t.title AS task_title
-            FROM sql_entries s LEFT JOIN payments p ON p.id = s.payment_id LEFT JOIN tasks t ON t.id = s.task_id
-            WHERE s.entity_id IN {_in(sc.sql_ids)} AND s.status <> 'superseded' {mon} AND {where}
-            ORDER BY (UPPER(TRIM(s.doc_no)) = ?) DESC, s.doc_date DESC, s.id DESC LIMIT {FOUND_MAX + 1}""",
-        ([sc.month, sc.month] if sc.month else []) + args + [code]).fetchall()
-    out = []
-    for s in rows[:FOUND_MAX]:
-        private = _any_private(sc, [s["payment_id"]])
-        if private and not _text_has([s["doc_no"], s["description"], s["payee"]], words):
-            continue
+
+    def keep(s):
+        # pay or zakat: linked to such a payment, or an entry of a voucher whose linked entry is (an edit in SQL fetched
+        # again comes in as a new entry, not linked yet: its amount is still that person's pay)
+        private = _any_private(sc, [s["payment_id"]]) or s["id"] in _sql_private(sc, s["entity_id"])
+        if private and not _text_has([s["doc_no"], s["description"], s["payee"], s["code"], s["cheque_no"]], words):
+            return None
         month = s["pay_month"] or s["task_month"] or s["doc_date"][:7]
         if s["payment_id"]:
             go = {"view": "entity", "entity_id": s["entity_id"], "month": s["pay_month"], "payment_id": s["payment_id"]}
@@ -262,11 +273,34 @@ def k_sql(sc, words, q):
         else:
             chip, tone = "Not linked", "warn"
         what = s["description"] or s["payee"]
-        r = _row("sql", s["id"], s["doc_no"], " · ".join(x for x in [what, None if private else _money(s["amount"], "MYR")] if x),
-                 "database", s["entity_id"], sc, month, chip, tone, private, go, codes=(s["doc_no"],),
-                 last=bool(s["deleted_in_sql"]) or s["status"] == "ignored")
-        out.append(r)
-    return out, len(rows) > FOUND_MAX
+        return _row("sql", s["id"], s["doc_no"], " · ".join(x for x in [what, None if private else _money(s["amount"], "MYR")] if x),
+                    "database", s["entity_id"], sc, month, chip, tone, private, go, codes=(s["doc_no"],),
+                    last=bool(s["deleted_in_sql"]) or s["status"] == "ignored")
+    return _read_kept(sc, f"""SELECT s.id, s.entity_id, s.doc_no, s.doc_date, s.description, s.payee, s.code, s.cheque_no, s.amount, s.status,
+                   s.payment_id, s.task_id, s.deleted_in_sql, p.month AS pay_month, t.month AS task_month, t.title AS task_title
+            FROM sql_entries s LEFT JOIN payments p ON p.id = s.payment_id LEFT JOIN tasks t ON t.id = s.task_id
+            WHERE s.entity_id IN {_in(sc.sql_ids)} AND s.status <> 'superseded' {mon} AND {where}
+            ORDER BY (UPPER(TRIM(s.doc_no)) = ?) DESC, s.doc_date DESC, s.id DESC""",
+                      ([sc.month, sc.month] if sc.month else []) + args + [code], keep)
+
+
+def _sql_private(sc, eid):
+    """The SQL entries of a company that are a person's pay or zakat through a voucher edited in SQL (sqlimport.edited): the
+    entries of a voucher one of whose entries is linked to a pay or zakat payment, the newer one not linked yet among them.
+    Worked out once per search and company."""
+    from . import sqlimport
+    memo = sc.sql_private
+    if eid not in memo:
+        by_new = {}
+        for o, n in sqlimport.edited(sc.con, eid):
+            by_new.setdefault(n["id"], []).append(o)
+        out = set()
+        for nid, olds in by_new.items():
+            if _any_private(sc, [o["payment_id"] for o in olds]):
+                out.add(nid)
+                out.update(o["id"] for o in olds)
+        memo[eid] = out
+    return memo[eid]
 
 
 def chips_sql(sc, shown):
@@ -284,25 +318,22 @@ def k_documents(sc, words, q):
         return [], False
     where, args = _match("COALESCE(d.original_name, '')", words)
     mon = "AND d.month = ?" if sc.month else ""
-    rows = sc.con.execute(
-        f"""SELECT d.id, d.entity_id, d.month, d.doc_type, d.original_name, d.payment_id, d.task_id,
+
+    def keep(d):
+        if d["payment_id"]:
+            if _any_private(sc, [d["payment_id"]]):
+                return None  # a document of a pay or zakat payment: its file name is never matched or shown
+            sub, go = f"Uploaded to {d['pay_desc']}", {"view": "entity", "entity_id": d["entity_id"], "month": d["pay_month"], "payment_id": d["payment_id"]}
+        else:
+            sub, go = f"Filed on {d['task_title']}", {"view": "entity", "entity_id": d["entity_id"], "month": d["task_month"], "task_id": d["task_id"]}
+        return _row("document", d["id"], d["original_name"], f"{sc.R.doc_types.get(d['doc_type'], d['doc_type']).split(' (')[0]} · {sub}",
+                    "document", d["entity_id"], sc, d["month"], go=go)
+    return _read_kept(sc, f"""SELECT d.id, d.entity_id, d.month, d.doc_type, d.original_name, d.payment_id, d.task_id,
                    p.description AS pay_desc, p.month AS pay_month, t.title AS task_title, t.month AS task_month
             FROM documents d LEFT JOIN payments p ON p.id = d.payment_id LEFT JOIN tasks t ON t.id = d.task_id
             WHERE d.entity_id IN {_in(sc.ids)} {mon} AND d.removed_at IS NULL AND d.replaced_by IS NULL
               AND (p.id IS NOT NULL OR t.id IS NOT NULL) AND d.doc_type NOT IN {tuple(LEFT_OUT_DOCS)} AND {where}
-            ORDER BY d.month DESC, d.id DESC LIMIT {FOUND_MAX + 1}""",
-        ([sc.month] if sc.month else []) + args).fetchall()
-    out = []
-    for d in rows[:FOUND_MAX]:
-        if d["payment_id"]:
-            if _any_private(sc, [d["payment_id"]]):
-                continue  # a document of a pay or zakat payment: its file name is never matched or shown
-            sub, go = f"Uploaded to {d['pay_desc']}", {"view": "entity", "entity_id": d["entity_id"], "month": d["pay_month"], "payment_id": d["payment_id"]}
-        else:
-            sub, go = f"Filed on {d['task_title']}", {"view": "entity", "entity_id": d["entity_id"], "month": d["task_month"], "task_id": d["task_id"]}
-        out.append(_row("document", d["id"], d["original_name"], f"{sc.R.doc_types.get(d['doc_type'], d['doc_type']).split(' (')[0]} · {sub}",
-                        "document", d["entity_id"], sc, d["month"], go=go))
-    return out, len(rows) > FOUND_MAX
+            ORDER BY d.month DESC, d.id DESC""", ([sc.month] if sc.month else []) + args, keep)
 
 
 def k_tasks(sc, words, q):
