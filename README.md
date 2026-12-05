@@ -106,6 +106,21 @@ entries linked to it, nor the documents filed on it), and notes, account numbers
 details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
 amounts. On a phone-sized window search is an icon and fills the screen.
 
+## Notifications
+
+The **bell** in the top bar says what has happened since you last looked; what still needs doing stays in **Next up**.
+Its number is how many you haven't read (read again at most once a minute, and soon after you change something). Open it
+for the list, newest first, each naming its company: a bank statement imported (lines and how many matched), an SQL
+listing imported (its counts), an SQL voucher whose amount changed after it was linked to a payment (told once, with no
+figures; open SQL import to decide), a document uploaded to a payment or checklist item (never the file's name or its
+type), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
+last part only, or kept on this PC). A person's pay or zakat is named only by its type and month. **The audit trail
+needs attention** sits on top while changes made outside the app wait for a reason, and comes back unread when their
+number changes. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6
+seconds; **All** and **Unread** are tabs, and **Show 50 more** reads older ones. Opening the list marks nothing. Each
+event is written by its action in the same save and kept in the audit trail, where it can't be changed; what you have
+read is kept for each Windows user and is not part of the trail. On a phone-sized window the list is full width.
+
 ## The monthly flow
 
 1. **Recurring** – keep salaries, consultant fees, bills and statutory payments up to date. The current payroll month and the
@@ -352,7 +367,7 @@ after it a note.
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
   accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
-  einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
+  einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,

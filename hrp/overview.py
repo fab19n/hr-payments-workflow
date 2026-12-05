@@ -305,7 +305,7 @@ def _words(tx):
         return ROUTE_WORDS[path]
     parts = []
     for tbl, ops in (tx["counts"] or {}).items():
-        if tbl in ("read", "audit"):
+        if tbl in ("read", "audit", "events"):  # a notification is told of by the change it comes with, not as a change of its own
             continue
         for op, n in ops.items():
             if op in auditread.OPS and op not in ("baseline", "event"):

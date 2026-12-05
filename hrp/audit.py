@@ -41,9 +41,11 @@ GENESIS = "0" * 64
 HEAD_FILE = DATA_DIR / "audit-head.json"
 CTX = "(SELECT token FROM audit_context WHERE only = 1)"
 # The audit store itself, and the key printed forms' checks are worked out with (form_keys, update 41): a copy of it in
-# the trail would let anyone who reads the trail forge a check. Its creation is logged as an activity row instead.
-SKIP = ("audit_row", "audit_tx", "audit_context", "audit_sealed", "form_keys")
-APPEND_ONLY = ("audit_row", "audit_tx", "activity", "audit_sealed", "ledger_lines")
+# the trail would let anyone who reads the trail forge a check. Its creation is logged as an activity row instead. The
+# notifications' read marker (event_reads, update 47) is view state: marking something read is not a change to the records.
+SKIP = ("audit_row", "audit_tx", "audit_context", "audit_sealed", "form_keys", "event_reads")
+# The notifications (events, update 47) are written once, by the action they tell of, and never changed or removed.
+APPEND_ONLY = ("audit_row", "audit_tx", "activity", "audit_sealed", "ledger_lines", "events")
 # Tables whose rows belong to a company through a parent row (the rest have entity_id, or are entities themselves).
 ENTITY_VIA = {
     "advances": "(SELECT entity_id FROM payees WHERE id = {X}.payee_id)",
@@ -302,6 +304,8 @@ def triggers(con):
             continue
         if t == "ledger_lines":
             msg = "Account lines can''t be changed: a change in SQL is kept as a new version."
+        elif t == "events":
+            msg = "The notifications can''t be changed."
         else:
             msg = ("The activity log" if t == "activity" else "The audit trail") + " can''t be changed."
         for op, word in (("u", "UPDATE"), ("d", "DELETE")):

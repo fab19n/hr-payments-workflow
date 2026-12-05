@@ -33,6 +33,7 @@ TABLE_LABELS = {
     "statement_line_payments": ("Bank line link", "bank line links"),
     "recon_pairs": ("No money moved pair", "no money moved pairs"),
     "recon_reopens": ("Month reopened", "months reopened"),
+    "events": ("Notification", "notifications"),
     # events
     "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"), "export": ("Export", "exports"),
     "settings": ("Setting", "settings"), "audit": ("Audit trail", "audit trail notes"), "read": ("Opened file", "opened files"),

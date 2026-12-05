@@ -406,6 +406,11 @@ MIGRATIONS = [
     #     registered with HRD Corp, zakat when it deducts none through payroll (statutory.not_applying). One column on the
     #     company, empty: every kind applies, as until now. Nothing else in the records changes.
     lambda con: add_column(con, "entities", "statutory_off", "TEXT"),
+    # 47. Notifications (slice 10): the events that happened (a statement or SQL listing imported, an SQL amount changed, a
+    #     document uploaded, the audit trail checked, a backup made), each written by its action in the same save, and kept in
+    #     the audit trail where it can't be changed; and the read marker of each person, kept out of the trail (marking read is
+    #     not a change to the records). Both start empty: the bell starts empty. Nothing else in the records changes.
+    lambda con: _events(con),
 ]
 
 
@@ -590,6 +595,11 @@ def _myinvois_table(con):
 def _statutory_accounts(con):
     from . import statutory
     statutory.install(con)
+
+
+def _events(con):
+    from . import events
+    events.install(con)
 
 
 def _statutory_kinds(con):

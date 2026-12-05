@@ -20,6 +20,7 @@ from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budg
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
                sqlimport, statements, statutory, bankrecpdf, formcode)
 from . import einvoicebook
+from . import events
 from . import search as finder
 from . import overview as ovcards
 from .config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORTS_DIR, PACKS_DIR, SETTINGS, PROGRAM_DIR
@@ -999,8 +1000,19 @@ def upload():
     if replaces:
         c.execute("UPDATE documents SET replaced_by = ? WHERE id = ?", (did, replaces))
     db.log(c, f"Uploaded {R.doc_label(doc_type)} '{f.filename}' to {folder}")
+    _upload_event(c, R, e, owner, bool(pid))
     c.commit()
     return jsonify({"id": did})
+
+
+def _upload_event(c, R, e, owner, on_payment):
+    """The notification of a document uploaded: what it went to (a person's pay or zakat by its type and month only), never
+    the file's name or its document type (a type of its own could name a medical detail), and no name of who uploaded it yet."""
+    where = f"{'Payment' if on_payment else 'Checklist item'} for {db.month_label(owner['month'])}"
+    go = ({"view": "entity", "entity_id": e["id"], "month": owner["month"], "payment_id": owner["id"]} if on_payment
+          else {"view": "checklist", "entity_id": e["id"], "month": owner["month"], "task_id": owner["id"]})
+    events.raise_(c, "upload", e["id"], go=go, what="Document", owner=events.payment_name(c, R, owner) if on_payment else owner["title"],
+                  code=e["code"], where=where)
 
 
 @app.get("/api/documents/<int:did>/file")
@@ -1341,6 +1353,9 @@ def import_statement():
         "SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?", (e["id"],)).fetchall())
     db.log(c, f"Imported statement {acct['label']} {month}: {len(info['lines'])} lines, {matched} matched automatically, "
               f"{no_docs} bank charges or own transfers")
+    events.raise_(c, "statement" if info["check_ok"] else "statement_unchecked", e["id"],
+                  go={"view": "bank", "entity_id": e["id"], "month": month, "account_id": acct["id"]}, month=db.month_label(month),
+                  code=e["code"], account=acct["label"], lines=events.counted(len(info["lines"]), "line"), matched=f"{matched:,}")
     c.commit()
     return jsonify({"id": sid, "lines": len(info["lines"]), "matched": matched, "no_docs": no_docs, "month": month,
                     "check_ok": info["check_ok"]})
@@ -2243,7 +2258,9 @@ def sql_apply():
         if changed:
             db.log(c, f"Imported SQL export '{filename}' for {e['code']}: bank reconciliation changed for signed-off "
                       + ", ".join(x["month"] for x in changed) + " (still signed off; check again)")
-    waiting = len(sqlimport.changed_linked(c, eid)) if (added or revived) and can_supersede else 0
+    changed_now = sqlimport.changed_linked(c, eid) if (added or revived) and can_supersede else []
+    waiting = len(changed_now)
+    _sql_events(c, e, recs, added, linked, changed_now)
     c.commit()
     _pending_fetch.pop(b["token"], None)
     _pending_sql.pop(b["token"], None)
@@ -2251,6 +2268,27 @@ def sql_apply():
     return jsonify({"added": added, "linked": linked, "skipped": skipped, "bank_lines_matched": matched,
                     "recon_changed": changed or [], **({"replaced": replaced} if replaced else {}), **({"held": held} if held else {}),
                     **({"changed_linked": waiting} if waiting else {}), **({"ledger": kept} if kept else {}), **({"myinvois": einv} if einv else {})})
+
+
+def _sql_events(c, e, recs, added, linked, changed_now):
+    """The notifications of an SQL import: the listing imported, with its counts only (not for SQL's reports or MyInvois
+    copies read alone); and each voucher changed in SQL whose earlier entry is linked to a payment, once for its new entry
+    however many fetches see it again. No figure of any payment or voucher is in them, and a person's pay or zakat is named by
+    its type and month only (events.payment_name)."""
+    if recs:
+        events.raise_(c, "sql_listing", e["id"], go={"view": "sql", "entity_id": e["id"], "month": max(r["date"] for r in recs)[:7]},
+                      code=e["code"], added=events.counted(added, "entry", "entries"), linked=f"{linked:,}")
+    if not changed_now:
+        return
+    R = rulebook.get(c)
+    for x in changed_now:
+        p = c.execute("SELECT * FROM payments WHERE id = ?", (x["payment"]["id"],)).fetchone()
+        if not p:
+            continue
+        amount = p["amount"] is None or round(p["amount"], 2) != round(x["new"]["amount"], 2)
+        events.raise_(c, "sql_amount" if amount else "sql_changed", e["id"], dedupe=f"sqlchg:{x['new']['id']}",
+                      go={"view": "sql", "entity_id": e["id"], "month": (x["new"]["doc_date"] or p["month"])[:7]},
+                      payment=events.payment_name(c, R, p), code=e["code"], doc_no=x["doc_no"])
 
 
 # What an SQL voucher's link replaced on a payment, kept (undo_link) so unlinking it can put exactly that back.
@@ -3496,11 +3534,22 @@ def backup():
     audit.event(c, "backup", target.name, {"file": target.name, "encrypted": encrypted, "sha256": audit.file_sha256(target),
                                            "size": target.stat().st_size, "copied_to": folder if copied else None,
                                            "copy_failed": str(failed) if failed else None})
+    # the notification names the backup folder by its last part only, never a path
+    events.raise_(c, "backup_plain" if not encrypted else "backup_copied" if copied else "backup_copy_failed" if failed else "backup_here",
+                  None, go={"view": "settings"}, folder=_folder_name(folder))
     c.commit()
     made = {"file": str(target), "name": target.name, "size": target.stat().st_size, "encrypted": encrypted}  # name, size: the page says them
     if failed:
         return jsonify({**made, "warning": f"Backup saved on this PC, but copying to {folder} failed: {failed}"})
     return jsonify({**made, "copied": copied, "not_copied": not_copied})
+
+
+def _folder_name(folder):
+    """A folder's last part ('Backups' for D:\\OneDrive\\Backups), its drive for a drive alone: never the whole path."""
+    if not folder:
+        return ""
+    w = PureWindowsPath(str(folder))
+    return w.name or w.drive or "chosen"
 
 
 @app.get("/api/backup/status")
@@ -4095,6 +4144,12 @@ def audit_check():
     out = auditread.check(c)
     db.log(c, "Checked the audit trail: " + ("every entry checks out and every record matches it" if out["ok"] else
            f"{len(out['problems']) + out['replay']['count']} problem(s) found"))
+    entries = events.counted(out["checked"], "entry", "entries")
+    if out["ok"]:
+        events.raise_(c, "audit_check", None, go={"view": "trail"}, entries=entries)
+    else:
+        events.raise_(c, "audit_check_bad", None, go={"view": "trail"}, entries=entries,
+                      problems=events.counted(len(out["problems"]) + out["replay"]["count"], "problem"))
     c.commit()
     return jsonify(out)
 
@@ -4145,6 +4200,50 @@ def audit_accept_outside():
     n = audit.accept_outside(c, reason.strip()[:500], upto=upto)
     c.commit()
     return jsonify({"accepted": n})
+
+
+# ---------- notifications (slice 10, hrp/events.py) ----------
+
+@app.get("/api/events")
+def events_list():
+    """A page of notifications, newest first (before: the last id shown, for the next 50), each with its company's code and
+    whether it is unread; the computed rows on top of the first page. {rows, unread, more, total}. Reads only."""
+    limit = request.args.get("limit", default=events.PAGE_SIZE, type=int) or events.PAGE_SIZE
+    return jsonify(events.listing(con(), request.args.get("before", type=int), max(1, min(limit, 200))))
+
+
+@app.get("/api/events/count")
+def events_count():
+    """How many notifications are unread: the bell's number. Reads only."""
+    return jsonify({"unread": events.unread(con())})
+
+
+@app.post("/api/events/read")
+def events_read():
+    """Marks notifications read for this person: {ids: [event ids, or a computed row's key]}; {all: true} marks every one and
+    gives {was, now} back for Undo; {restore: was, if_now: now} puts the marks back, refused when they moved since. The read
+    marker is kept out of the audit trail, so this writes no trail entry and no activity line."""
+    b, c = _body(), con()
+    if b.get("all") is True:
+        out = events.mark_all(c)
+        c.commit()
+        return jsonify({**out, "unread": events.unread(c)})
+    if "restore" in b:
+        done = events.restore(c, b.get("restore"), b.get("if_now"))
+        if done is None:
+            return err("Those read marks can't be put back.")
+        if not done:
+            c.rollback()
+            return err("Something was marked read since, so the read marks were left as they are.", 409)
+        c.commit()
+        return jsonify({"restored": True, "unread": events.unread(c)})
+    ids = b.get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 500 or not all(
+            isinstance(i, int) and not isinstance(i, bool) or isinstance(i, str) and len(i) < 100 for i in ids):
+        return err("Say which notifications to mark as read.")
+    events.mark(c, ids)
+    c.commit()
+    return jsonify({"unread": events.unread(c)})
 
 
 @app.get("/api/activity")
