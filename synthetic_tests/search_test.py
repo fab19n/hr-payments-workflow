@@ -309,14 +309,15 @@ check("an empty query gives only the actions' numbers", e0["groups"] == [] and e
       and e0["actions"]["to_explain"]["entity_id"] == QAS and e0["actions"]["to_explain"]["month"] == M, e0)
 
 # ---- ranking ----
-pay(TFN, M, "Server rent", 9, sql_ref="XHOSTX")
-for i, t in enumerate(["Webhosting", "Annual hosting", "Hosting renewal"]):
+for i, t in enumerate(["Hosting renewal", "Annual hosting", "Webhosting"]):
     pay(TFN, M, t, 10 + i)
+pay(TFN, M, "Server rent", 9, sql_ref="XHOSTX")  # the newest, so only the ranking puts it last
 rk = [r["title"] for r in rows(s("host", TFN), "payment")]
 check("ranking: a title that starts with the words, then a title word that starts with them, then a title that holds them, then another field",
       rk == ["Hosting renewal", "Annual hosting", "Webhosting", "Server rent"], rk)
-pv = pay(TFN, M, "Annual something PVX", 9, sql_ref="PVX")
-check("an exact code comes first", rows(s("PVX", TFN), "payment")[0]["id"] == pv)
+pv = pay(TFN, M, "Annual something", 9, sql_ref="PVX")
+pay(TFN, M, "PVX refund later", 8)  # newer, and its title starts with the words
+check("an exact code comes first", [r["id"] for r in rows(s("PVX", TFN), "payment")][0] == pv)
 pay(TFN, P, "Hosting renewal earlier", 11)
 rk2 = [r["title"] for r in rows(s("hosting renewal", TFN, "all"), "payment")]
 check("ties go to newer months first", rk2[:2] == ["Hosting renewal", "Hosting renewal earlier"], rk2)
