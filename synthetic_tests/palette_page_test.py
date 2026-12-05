@@ -193,7 +193,11 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   await run("routerBoot()"); await settle();
   const $ = s => E.body.querySelector(s);
   const layer = () => $("#cp-layer"), input = () => $("#cp-input"), resBox = () => $("#cp-results");
-  const resHtml = () => resBox() ? resBox().innerHTML : "";
+  const extraBox = () => $("#cp-extra");  // after the listbox: the skeleton, the error, nothing found, the many-results line
+  const resHtml = () => (resBox() ? resBox().innerHTML : "") + (extraBox() ? extraBox().innerHTML : "");
+  // the listbox holds only groups of options: nothing else (no button, no alert, no skeleton) is inside role=listbox
+  const listboxClean = () => $("#cp-list").children.every(c => c.id === "cp-results") && resBox().children.every(g => g.getAttribute("role") === "group")
+    && !$("#cp-list").querySelector("button") && !$("#cp-list").querySelector('[role="alert"]') && !$("#cp-list").querySelector(".cp-skel") && !$("#cp-list").querySelector(".cp-more");
   const status = () => ($("#cp-status") || {}).textContent;
   const active = () => E.document.activeElement.id || E.document.activeElement.tagName;
   const key = (el, k, extra) => E.dispatch(el, { type: "keydown", key: k, ...(extra || {}) });
@@ -250,6 +254,7 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   await wait(150);
   ok("then one read with the words, the company and the month", E.asks.length === n0 + 1 && same(params(E.asks[n0].url), { q: "rent", entity_id: "1", month: "2026-10" }), E.asks.slice(n0).map(a => a.url));
   ok("the skeleton shows as soon as it is sent, with a hidden status 'Searching KLM Â· October 2026'", /cp-skel/.test(resHtml()) && status() === "Searching KLM Â· October 2026" && $("#cp-status").getAttribute("role") === "status", status());
+  ok("...after the listbox, not in it", !!extraBox()?.querySelector(".cp-skel") && listboxClean());
   await answer(n0, RENT);
   ok("the results, grouped in the server's order between Actions and Go to", same(groupLabels(), ["Payments", "Bank lines", "Setup"]), groupLabels());
   ok("each row: tile, title, chip, sub line with company and month", /Office rent for the annex/.test(titles().join("|")) && /<span class="pill warn">Due 3 Nov<\/span>/.test(resHtml())
@@ -329,8 +334,10 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   E.asks[n].rej(new TypeError("Failed to fetch")); await settle();
   ok("error: role alert, 'Search could not read the records', 'Nothing was changed', Try again", /role="alert"/.test(resHtml()) && /Search could not read the records/.test(resHtml())
     && /Nothing was changed\. Try again, or open a page from the menu\./.test(resHtml()) && /data-cp-retry/.test(resHtml()) && status() === "Search could not read the records", resHtml());
-  resBox().querySelector("[data-cp-retry]").click(); await settle();
+  ok("...the error and its button after the listbox, not in it (a listbox holds only options)", !!extraBox()?.querySelector("[data-cp-retry]") && listboxClean());
+  $("[data-cp-retry]").focus(); $("[data-cp-retry]").click(); await settle();
   ok("Try again reads again", E.asks.length === n + 2 && params(E.asks[n + 1].url).q === "rent");
+  ok("...and the focus it had goes back to the box (the button is drawn away), so Esc still closes the palette", active() === "cp-input", active());
   await answer(n + 1, RENT);
   ok("...and shows the results", same(groupLabels(), ["Payments", "Bank lines", "Setup"]));
 
@@ -339,7 +346,8 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   ok("nothing found: 'Nothing matches â€œzzqxâ€', where it searched and what to try, no person or request words",
     /Nothing matches â€œzzqxâ€/.test(resHtml()) && /Searched KLM Â· October 2026\. Try a payee, an amount, a PV number, a file name or a page name\./.test(resHtml()) && !/person|request/.test(resHtml()) && status() === "No results in KLM Â· October 2026", resHtml());
   const hashWas = loc.hash, entWas = run("state.entity"), monthWas = run("state.month");
-  resBox().querySelector("[data-cp-widen]").click(); await settle();
+  ok("...nothing found and its button after the listbox, not in it", !!extraBox()?.querySelector("[data-cp-widen]") && listboxClean());
+  $("[data-cp-widen]").click(); await settle();
   ok("'Search all months and companies' widens the palette's scope: a read for all, the label follows",
     same(params(E.asks[E.asks.length - 1].url), { q: "zzqx", entity_id: "all", month: "all" }) && $("#cp-scope-label").textContent === "all companies Â· all months", E.asks[E.asks.length - 1].url);
   ok("...and leaves the top bar alone: the same company, month and address", loc.hash === hashWas && run("state.entity") === entWas && run("state.month") === monthWas, loc.hash);
@@ -353,7 +361,8 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   await answer(n, { ...RENT, q: "an", groups: ["payment", "bank_line", "sql", "document", "task"].map(many) });
   { const c = resBox().querySelectorAll("[data-cp-i]").length;
     ok("many: at most 3 of each kind and 12 in all, in group order", c === 12 && same(groupLabels(), ["Actions", "payment", "bank_line", "sql"]) && resHtml().split('class="cp-group"').slice(1).every(g => (g.match(/data-cp-i=/g) || []).length === 3), [c, groupLabels()]);
-    ok("...with the line that says so (the more mark when there are over 200)", /Showing 12 of \d+\+ results, at most 3 of each kind\. Type more to narrow them, or choose one month or one company\./.test(resHtml()), resHtml().slice(-300)); }
+    ok("...with the line that says so (the more mark when there are over 200)", /Showing 12 of \d+\+ results, at most 3 of each kind\. Type more to narrow them, or choose one month or one company\./.test(resHtml()), resHtml().slice(-300));
+    ok("...after the listbox, which holds the groups only", !!extraBox()?.querySelector(".cp-more") && listboxClean()); }
 
   n = E.asks.length; await type("ann"); await type("anne");
   ok("each pause sends its own read", E.asks.length === n + 2);
@@ -371,6 +380,12 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   key(input(), "Enter"); await settle();
   ok("Switch company closes the palette and opens the company switcher, with the focus in it", !layer() && run("TB.open") === "company" && /^tb-mi-company-/.test(active()), active());
   run("tbClose(false)"); await settle();
+  E.drawer.hidden = false; run("dlgInert()");
+  ctrlK(prevM); await settle();
+  n = E.asks.length; await type("switch"); await answer(n, { ...RENT, q: "switch", groups: [] });
+  ok("with a dialog open, Switch company is not offered (the top bar is behind the dialog, so its menu couldn't be reached)", !titles().includes("Switch company"), titles());
+  key(input(), "Escape"); await settle();
+  E.drawer.hidden = true; run("dlgInert()");
   ctrlK(prevM); await settle();
   const hashBefore = loc.hash, drawnBeforeAdd = run("__drawn.length");
   n = E.asks.length; await type("add a pay", 20); key(input(), "Enter"); await settle();
@@ -459,6 +474,9 @@ check("the box stays at 17 px (iOS does not zoom), and the key hints are hidden 
       "#cp-input { font-size: 17px; }" in narrow and "font: 400 17px" in phone and "@media (pointer: coarse) { .cp-keys { display: none; } }" in phone)
 check("the palette is 640 px wide on a wide screen, above the toast and below a confirm",
       ".cp-panel { position: relative; width: 640px; max-width: 100%;" in phone and ".cp-layer { position: fixed; inset: 0; z-index: 36;" in phone)
+check("the palette is on the board's panel colour, and the selected row on the accent wash (both apart from the panel in both themes)",
+      "background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 64px var(--shadow); }" in phone
+      and '.cp-opt[aria-selected="true"] { background: var(--accent-soft);' in phone)
 
 readme = ROOT.joinpath("README.md").read_text(encoding="utf-8")
 check("the README lists this test", "palette_page_test" in readme)

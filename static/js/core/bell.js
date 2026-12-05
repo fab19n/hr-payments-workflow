@@ -14,8 +14,9 @@
    - Keys: Esc closes, Tab stays inside, the arrow keys, Home and End move between the tabs; the focus goes to the heading on open and
      back to what opened it (else the bell) on close. Back closes it. Ctrl K closes it first (core/search.js).
    Slices 11 to 13 add their kinds in hrp/events.py; the panel draws any kind from its words, tone and glyph. */
+// gen: goes up each time the panel is opened or closed; picks: each time a row is picked (a mark's late answer opens nothing after either).
 const BELL = { open: false, closing: false, rows: [], unread: null, more: false, total: 0, tab: "all", loading: false, err: null, asked: 0, moreBusy: false,
-  moreErr: null, countAt: 0, counting: false, seq: 0, opener: null, layer: null, strip: null, stripT: null, t: null, fade: null };
+  moreErr: null, countAt: 0, counting: false, seq: 0, opener: null, layer: null, strip: null, stripT: null, t: null, fade: null, gen: 0, picks: 0 };
 const BELL_EVERY = 60000, BELL_STRIP_MS = 6000, BELL_PAGE = 50;
 
 // ---- the number on the bell ----
@@ -91,10 +92,13 @@ function bellStripHtml() {
   return `<div class="nt-strip${s.bad ? " bad" : ""}" role="${s.bad ? "alert" : "status"}"><span>${esc(s.text)}</span>`
     + (s.undo ? `<button type="button" class="link" data-nt-undo="1">${icon("undo")}Undo</button>` : "") + `</div>`;
 }
-// Writes the parts that change; the heading, the tabs and the buttons stay, with the focus where it is.
+// Writes the parts that change; the heading, the tabs and the buttons stay, with the focus where it is. The focus on something in the
+// parts written again (a row, Try again, Show 50 more, Undo) goes to the same thing drawn again, else to the heading: never to the page
+// behind, where Esc would no longer close the panel.
 function bellPaint() {
   const L = BELL.layer;
   if (!BELL.open || !L) return;
+  const was = bellFocusIn(L);
   const n = BELL.unread || 0, all = BELL.tab === "all";
   const rd = L.querySelector("[data-nt-all]");
   if (rd) rd.setAttribute("aria-disabled", String(!n));
@@ -107,6 +111,17 @@ function bellPaint() {
   const strip = L.querySelector("#nt-strip"); if (strip) strip.innerHTML = bellStripHtml();
   const box = L.querySelector("#nt-rows"); if (box) box.innerHTML = bellListHtml();
   const list = L.querySelector(".nt-list"); if (list) { if (BELL.fade) list.classList.add("nt-fading"); else list.classList.remove("nt-fading"); }
+  if (was) (was.sel && L.querySelector(was.sel) || L.querySelector("#nt-title"))?.focus?.({ preventScroll: true });
+}
+// What has the focus in the parts bellPaint writes: { sel } to find it drawn again (sel null: nothing like it), or null when the focus is
+// elsewhere.
+const BELL_KEEP = ["data-nt-i", "data-nt-more", "data-nt-retry", "data-nt-undo"];
+function bellFocusIn(L) {
+  const a = document.activeElement;
+  const parts = [L.querySelector("#nt-rows"), L.querySelector("#nt-strip")];
+  if (!a || !parts.some(p => p && p.contains?.(a))) return null;
+  const at = BELL_KEEP.find(k => a.hasAttribute?.(k));
+  return { sel: at ? `[${at}="${a.getAttribute(at)}"]` : null };
 }
 
 // ---- reading ----
@@ -132,7 +147,11 @@ function bellRead(more) {
     if (n === BELL.seq) bellBadge(r.unread);
     BELL.countAt = Date.now();
     bellPaint();
-    if (more) BELL.layer?.querySelector(`[data-nt-i="${bellShown().indexOf(BELL.rows[was])}"]`)?.focus?.();  // the first of the ones just read
+    if (more) {  // the first of the ones just read that is on show (the Unread tab may show none of them: then Show 50 more, else the heading)
+      const i = bellShown().findIndex(r => BELL.rows.indexOf(r) >= was);
+      const to = i >= 0 ? BELL.layer?.querySelector(`[data-nt-i="${i}"]`) : null;
+      to?.focus?.();
+    }
   }).catch(() => {});
 }
 
@@ -162,12 +181,18 @@ function bellOpen(from) {
   BELL.opener = from && from !== document.body ? from : a && a !== document.body ? a : null;
   clearTimeout(BELL.stripT);
   Object.assign(BELL, { open: true, closing: false, tab: "all", rows: [], err: null, loading: true, more: false, total: 0, moreBusy: false, moreErr: null, strip: null, fade: null });
+  BELL.gen++;
   const layer = document.createElement("div");
   layer.className = "nt-layer";
   layer.id = "nt-layer";
   layer.innerHTML = bellFrame();
+  // It hangs from the bell: below it wherever the top bar has wrapped to (a narrow window puts the menu above the bar), never higher
+  // than under a bar of one row (app.css). On a phone it is full width from the top (app.css).
+  const bell = $("#tb-bell")?.getBoundingClientRect?.();
+  if (bell && bell.bottom > 0) layer.style?.setProperty?.("--nt-top", `${Math.round(Math.max(60, Math.min(bell.bottom + 8, (window.innerHeight || 800) - 240)))}px`);
   document.body.appendChild(layer);
   BELL.layer = layer;
+  $("#tb-bell")?.classList?.add("seen");  // its number fades out while the panel is open (nothing is marked read by it)
   layer.addEventListener("keydown", bellKey);
   layer.addEventListener("click", bellClick);
   layer.querySelector(".nt-panel")?.addEventListener?.("animationend", ev => { if (BELL.closing && ev.target === ev.currentTarget) bellFinish(); });
@@ -181,7 +206,7 @@ function bellOpen(from) {
 // Open Next up leaves the focus to the page it opens). The panel then goes out (at once with reduced motion).
 function bellClose(back = true) {
   if (!BELL.open || BELL.closing) return;
-  BELL.asked++; clearTimeout(BELL.stripT); clearTimeout(BELL.fade);
+  BELL.asked++; BELL.gen++; clearTimeout(BELL.stripT); clearTimeout(BELL.fade);
   BELL.closing = true; BELL.strip = null; BELL.fade = null;
   const L = BELL.layer;
   L?.classList.add("nt-closing");
@@ -201,6 +226,7 @@ function bellFinish() {
   if (!BELL.open) return;
   BELL.open = false; BELL.closing = false;
   BELL.layer?.remove(); BELL.layer = null;
+  $("#tb-bell")?.classList?.remove("seen");
 }
 
 // ---- what is done in it ----
@@ -209,13 +235,17 @@ function bellTab(t, focus) {
   if (t !== BELL.tab) { BELL.tab = t; bellPaint(); }
   if (focus) BELL.layer?.querySelector(`#nt-tab-${t}`)?.focus?.();
 }
-// A row: marked read (if it isn't), then opened. A mark that fails still opens it; it stays unread.
+// A row: marked read (if it isn't), then opened. A mark that fails still opens it; it stays unread. When the mark answers after the
+// panel was closed (or closed and opened again), or after another row was picked, it opens nothing: a late answer never takes you
+// anywhere.
 async function bellPick(i) {
   const r = bellShown()[i];
   if (!r) return;
+  const gen = BELL.gen, pick = ++BELL.picks;
   if (r.unread) {
     const n = ++BELL.seq;
     try { const x = await api("/api/events/read", { json: { ids: [r.id] } }); r.unread = false; if (n === BELL.seq) bellBadge(x?.unread); } catch { /* opened all the same */ }
+    if (!BELL.open || BELL.closing || BELL.gen !== gen || BELL.picks !== pick) return;
   }
   bellClose(false);
   if (r.go) return goTo(r.go);

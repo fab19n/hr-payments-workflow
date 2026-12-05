@@ -80,7 +80,10 @@ const savedPagePart = (still, draw) => savedPart(() => still() && pageWhole(), d
    show now is read again (again(), asked when Undo is clicked: the page's draw by default), as a change with no dialog of its own, so
    a dialog opened since is left alone. A refusal is said with the server's words, and a way to the entry that was changed since when
    there is one; with no clear answer (or the connection broke) it says it isn't known and reads the page again. It says its own errors,
-   so the message's click never shows one. It is sent once: a second click while the message goes sends nothing. */
+   so the message's click never shows one. It is sent once: a second click while the message goes sends nothing.
+   again() may also give { refresh, reopen }: reopen(res), once the undo is kept and the page read again, opens again (or closes) the
+   record's dialog the change left on show, so it never shows what was undone (Setup's record dialog: suUndoAgain, pages/setup.js); it
+   is asked only when no dialog was asked for, shown or closed since the page was read (afterSaved). */
 const UNDO_UNSURE = "It isn't known whether it was undone: the page is read again.";
 function undoOffer(r, again) {
   const ids = r && r.undo && r.undo.offers;
@@ -89,7 +92,8 @@ function undoOffer(r, again) {
   return { undo: async () => {
     if (sent) return;
     sent = true;
-    const refresh = again ? again() : render;
+    const how = again ? again() : render;
+    const refresh = typeof how === "function" ? how : how.refresh, reopen = typeof how === "function" ? null : how.reopen;
     let res;
     try { res = await api("/api/undo", { json: { offers: ids } }); }
     catch (e) {
@@ -100,6 +104,6 @@ function undoOffer(r, again) {
       return toast(e.message, true, to ? { action: { label: "Open in the audit trail", href: to } } : {});
     }
     toast(res && res.words || "Undone.", false, { title: "Undone", glyph: "undo", tone: "brand", ms: 4000 });
-    return afterSaved(refresh);
+    return reopen ? afterSaved(refresh, () => reopen(res || {})) : afterSaved(refresh);
   } };
 }

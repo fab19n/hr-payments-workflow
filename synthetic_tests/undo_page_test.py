@@ -245,6 +245,34 @@ const click = async el => { el.click(); await sleep(30); };
      toasts().length === 1 && t.textContent.includes("The connection to HR Payments broke.") && t.textContent.includes("It isn't known whether it was undone")
      && run(`__after.length`) === 1, toasts().map(x => x.textContent));
 
+  // ---- Setup's record dialog left on show by the change: opened again after the undo (or closed when the record is gone) ----
+  reset();
+  run(`globalThis.__opened = []; openSetup = async (k, id, o) => { __opened.push([k, id, !!(o && o.force), typeof (o && o.keep)]); };`);
+  const suCase = async (onShow, recordId, res, between) => {
+    reset(); run(`__opened.length = 0`);
+    drawer.hidden = !onShow;
+    run(`state.setup.drawer = ${onShow ? JSON.stringify({ kind: "statutory_accounts", id: onShow }) : "null"}`);
+    run(`toast("Saved", false, undoOffer({ undo: { offers: ["${ID1}"] } }, suUndoAgain("statutory_accounts", ${JSON.stringify(recordId)})))`);
+    let release;
+    answer = () => new Promise(r => { release = () => r({ ok: true, status: 200, json: async () => res }); });
+    last().querySelector('[data-toast-act="undo"]').click(); await sleep(10);
+    if (between) run(between);
+    release(); await sleep(40);
+    return { opened: run(`JSON.stringify(__opened)`), closed: run(`__closed`), drawn: run(`__drawn.length`) };
+  };
+  let su = await suCase(7, 7, { ok: true, entry: 20, words: "Back.", gone: false });
+  ok("Setup: the record's dialog the change left on show is opened again once the undo is kept (forced, what is typed kept), after the page is read",
+     su.opened === JSON.stringify([["statutory_accounts", 7, true, "function"]]) && su.closed === 0 && su.drawn === 1, JSON.stringify(su));
+  su = await suCase(7, 7, { ok: true, entry: 21, words: "It is taken off again.", gone: true });
+  ok("...closed instead when the undo took the record off again (nothing typed in it), never opened on a record that is gone",
+     su.opened === "[]" && su.closed === 1, JSON.stringify(su));
+  su = await suCase(8, 7, { ok: true, entry: 22, words: "Back.", gone: false });
+  ok("...another record's dialog on show when Undo is clicked is left alone", su.opened === "[]" && su.closed === 0, JSON.stringify(su));
+  su = await suCase(7, 7, { ok: true, entry: 23, words: "Back.", gone: false }, "DLG.closed++; state.setup.drawer = null");
+  ok("...and so is one closed while the undo was on its way", su.opened === "[]" && su.closed === 0, JSON.stringify(su));
+  drawer.hidden = true; run(`state.setup.drawer = null`);
+  reset();
+
   // ---- the audit trail marks both entries ----
   const head = run(`entryHead({ headline: "Added Sample parcel", source: "user", source_label: "In the app", actor: "Sample user", at: "2026-12-01T10:00:00", undone_in: 14 })`);
   const headU = run(`entryHead({ headline: "Undid a change", source: "user", source_label: "In the app", actor: "Sample user", at: "2026-12-01T10:01:00", undid: [13] })`);
@@ -272,8 +300,8 @@ OFFERED = {  # file: the messages that pass undoOffer
     "pages/payment.js": ['"Details saved", false, undoOffer(r)', '"Payment added") + onLine, false, undoOffer(r)'],
     "pages/bank.js": ["`Pair no longer confirmed: ${title}.`, false, undoOffer(r, () => bankAgain(false))", '"Line explained", false, undoOffer(r)'],
     "core/events.js": ["`Added to ${monthName(month)}`, false, undoOffer(r)"],
-    "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind)))',
-                       "`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind))", '"In use again", false, undoOffer(r, suUndoAgain(D.kind))',
+    "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)))',
+                       "`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind, D.id))", '"In use again", false, undoOffer(r, suUndoAgain(D.kind, D.id))',
                        'toast("Saved", false, undoOffer(r));'],
     "pages/setup-words.js": ["const u = undoOffer(r);", "toast(`The new order is saved. ${words}`, false, u)"],
     "pages/statutory.js": ['statutory account")} added`, false, undoOffer(r)'],

@@ -2271,7 +2271,7 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
 .cp-layer { position: fixed; inset: 0; z-index: 36; display: flex; justify-content: center; align-items: flex-start; padding: 96px 16px 16px; box-sizing: border-box; }   /* above the toast (30), below a confirm (40) */
 .cp-dim { position: absolute; inset: 0; background: var(--scrim); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .cp-panel { position: relative; width: 640px; max-width: 100%; max-height: calc(100vh - 112px); box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
-  background: var(--raised); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 64px var(--shadow); }
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 64px var(--shadow); }   /* the board's panel colour: rows, the selection and the skeleton show on it in both themes */
 .cp-panel:focus, .cp-panel h2:focus { outline: none; }
 .cp-head { display: flex; align-items: center; gap: 12px; padding: 0 18px; height: 60px; flex: none; border-bottom: 1px solid var(--line); }
 .cp-head > .glyph { width: 22px; height: 22px; color: var(--accent); flex: none; }
@@ -2286,7 +2286,7 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
 .cp-group { padding: 6px 0; }
 .cp-glabel { display: block; padding: 6px 18px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .cp-opt { display: flex; align-items: center; gap: 12px; margin: 0 8px; padding: 8px 10px; border-radius: 10px; cursor: pointer; color: var(--ink); }
-.cp-opt[aria-selected="true"] { background: var(--row-hover); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cp-opt[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .cp-opt:not([aria-selected="true"]) .cp-enter { display: none; }
 .cp-tile { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--accent-soft); color: var(--accent); }
 .cp-tile .glyph { width: 18px; height: 18px; }
@@ -2339,10 +2339,12 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
 .tb-bell-n { position: absolute; top: 3px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 99px; background: var(--accent); color: var(--on-accent);
   font: 700 11px var(--f-body, inherit); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--surface); }
 .tb-bell-n[hidden] { display: none; }
+.tb-bell-n { transition: opacity .2s ease-out; }
+.tb-bell.seen .tb-bell-n { opacity: 0; }   /* the panel is open: its number fades out, nothing is marked read by it (core/bell.js) */
 .nt-layer { position: fixed; inset: 0; z-index: 35; }
 .nt-cover { position: absolute; inset: 0; }
-.nt-panel { position: absolute; top: 60px; right: 32px; width: 420px; max-width: calc(100% - 32px); max-height: calc(100vh - 76px); box-sizing: border-box; display: flex; flex-direction: column;
-  overflow: hidden; background: var(--raised); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 48px var(--shadow); transform-origin: top right; }
+.nt-panel { position: absolute; top: var(--nt-top, 60px); right: 32px; width: 420px; max-width: calc(100% - 32px); max-height: calc(100vh - var(--nt-top, 60px) - 16px); box-sizing: border-box; display: flex; flex-direction: column;
+  overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 48px var(--shadow); transform-origin: top right; }   /* --nt-top: under the bell (core/bell.js) */
 .nt-panel:focus, .nt-panel h2:focus { outline: none; }
 .nt-panel h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .nt-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 4px; flex: none; }
@@ -2365,8 +2367,8 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
 .nt-strip button { display: inline-flex; align-items: center; gap: 6px; height: 32px; text-decoration: none; font-weight: 600; cursor: pointer; }
 .nt-strip .glyph { width: 16px; height: 16px; }
 .nt-list { flex: 1 1 auto; min-height: 0; max-height: 520px; overflow-y: auto; overscroll-behavior: contain; }
-.nt-row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); background: var(--raised); }
-.nt-row.unread { background: var(--row-hover); }
+.nt-row { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-bottom: 1px solid var(--line); text-decoration: none; color: var(--ink); background: var(--surface); }
+.nt-row.unread { background: light-dark(#F7F9FE, #162033); }   /* the board's unread tint, apart from the panel in both themes */
 .nt-row:hover { background: var(--hover); }
 .nt-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nt-tile { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--ok-soft); color: var(--ok); --glyph-tint: var(--tint-ok); }

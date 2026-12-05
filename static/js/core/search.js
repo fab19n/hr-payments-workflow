@@ -62,9 +62,10 @@ const CP_ACTIONS = [
     run: () => goToBackupPassword() },
   { key: "pack", glyph: "pack", title: "Build the audit pack", page: "admin/audit-pack", needs: true, sub: () => "For the month being worked",
     run: () => navigate(cpPlace("admin/audit-pack"), { fresh: true, then: () => $("#buildPack")?.focus?.() }) },
-  { key: "switch", glyph: "company", title: "Switch company", page: null, needs: true, sub: cpCodes, run: () => tbSet("company", "chosen") },
+  // Not while a dialog is open: the top bar is behind it (inert), so its company menu could not be reached.
+  { key: "switch", glyph: "company", title: "Switch company", page: null, needs: true, sub: cpCodes, when: () => !dlgDrawerOpen(), run: () => tbSet("company", "chosen") },
 ];
-const cpActions = () => CP_ACTIONS.filter(a => (!a.needs || cpLive().length) && cpVisible(a.page));
+const cpActions = () => CP_ACTIONS.filter(a => (!a.needs || cpLive().length) && cpVisible(a.page) && (!a.when || a.when()));
 // Go to: the menu's pages for the scope company, not the placeholders still drawn by pages/placeholders.js (soon).
 function cpPages() {
   const out = [];
@@ -152,16 +153,20 @@ function cpSkeleton() {
   const row = w => `<div class="cp-sk-row"><span class="sk cp-sk-tile"></span><span class="cp-sk-lines"><span class="sk" style="width:${w}"></span><span class="sk cp-sk-sub"></span></span></div>`;
   return `<div class="cp-skel" aria-hidden="true"><span class="sk cp-sk-label"></span>${["55%", "70%", "45%"].map(row).join("")}</div>`;
 }
-// Writes the parts that change (results, scope bar, status): the input stays as it is, with the focus and what is typed.
+// Writes the parts that change (results, scope bar, status): the input stays as it is, with the focus and what is typed. Only the
+// groups and their options go in the listbox (#cp-results); the skeleton, the error, nothing found and the many-results line go after
+// it (#cp-extra), as on the board. The focus on a button written again (Try again, Search all months and companies) goes back to the
+// box: never to the page behind, where Esc would no longer close the palette.
 function cpPaint() {
-  const box = $("#cp-results");
+  const box = $("#cp-results"), extra = $("#cp-extra");
   if (!CP.open || !box) return;
+  const lost = [box, extra].some(x => x && x.contains?.(document.activeElement));
   const q = CP.q.trim(), label = cpScopeLabel();
-  let html = "", status = "";
+  let html = "", after = "", status = "";
   CP.rows = [];
-  if (q && CP.loading) { html = cpSkeleton(); status = `Searching ${label}`; }
+  if (q && CP.loading) { after = cpSkeleton(); status = `Searching ${label}`; }
   else if (q && CP.err) {
-    html = `<div class="cp-state" role="alert">${icon("alert", "cp-big bad")}<b>Search could not read the records</b><span class="note">Nothing was changed. Try again, or open a page from the menu.</span>`
+    after = `<div class="cp-state" role="alert">${icon("alert", "cp-big bad")}<b>Search could not read the records</b><span class="note">Nothing was changed. Try again, or open a page from the menu.</span>`
       + `<button type="button" class="ghost" data-cp-retry="1">${icon("refresh")}Try again</button></div>`;
     status = "Search could not read the records";
   } else {
@@ -172,14 +177,16 @@ function cpPaint() {
     html = groups.map((g, gi) => `<div role="group" aria-labelledby="cp-g-${gi}" class="cp-group"><span id="cp-g-${gi}" class="cp-glabel">${esc(g.label)}</span>${g.rows.map(r => cpRowHtml(r, n++)).join("")}</div>`).join("");
     const narrowed = CP.mo === "this" || CP.co !== "all";
     if (q && !CP.rows.length) {
-      html = `<div class="cp-state">${icon("search", "cp-big")}<b>Nothing matches “${esc(q)}”</b><span class="note">Searched ${esc(label)}. Try a payee, an amount, a PV number, a file name or a page name.</span>`
+      after = `<div class="cp-state">${icon("search", "cp-big")}<b>Nothing matches “${esc(q)}”</b><span class="note">Searched ${esc(label)}. Try a payee, an amount, a PV number, a file name or a page name.</span>`
         + `${narrowed ? `<button type="button" class="ghost" data-cp-widen="1">Search all months and companies</button>` : ""}</div>`;
     } else if (q && found > CP.rows.length) {
-      html += `<div class="cp-more">Showing ${CP.rows.length} of ${found}${more ? "+" : ""} results, at most ${CP_PER} of each kind. Type more to narrow them, or choose one month or one company.</div>`;
+      after = `<div class="cp-more">Showing ${CP.rows.length} of ${found}${more ? "+" : ""} results, at most ${CP_PER} of each kind. Type more to narrow them, or choose one month or one company.</div>`;
     }
     status = CP.rows.length ? `${CP.rows.length} result${CP.rows.length === 1 ? "" : "s"} in ${label}` : `No results in ${label}`;
   }
   box.innerHTML = html;
+  if (extra) extra.innerHTML = after;
+  if (lost) $("#cp-input")?.focus?.({ preventScroll: true });
   const st = $("#cp-status"); if (st) st.textContent = status;
   const lb = $("#cp-scope-label"); if (lb) lb.textContent = label;
   for (const b of document.querySelectorAll("[data-cp-mo]")) b.setAttribute("aria-pressed", String(b.getAttribute("data-cp-mo") === CP.mo));
@@ -247,7 +254,7 @@ function cpFrame() {
       <div class="cp-scope"><span class="cp-scope-words">Searching <b id="cp-scope-label"></b></span>
         <div class="seg" role="group" aria-label="Month"><button type="button" data-cp-mo="this" aria-pressed="true">This month</button><button type="button" data-cp-mo="all" aria-pressed="false">All months</button></div></div>
       <span id="cp-status" class="sr-only" role="status"></span>
-      <div class="cp-list"><div role="listbox" id="cp-list" aria-label="Results"><div id="cp-results"></div></div></div>
+      <div class="cp-list"><div role="listbox" id="cp-list" aria-label="Results"><div id="cp-results"></div></div><div id="cp-extra"></div></div>
       <div class="cp-foot"><span class="cp-keys"><kbd class="cp-kbd">↑</kbd> <kbd class="cp-kbd">↓</kbd> to move</span><span class="cp-keys"><kbd class="cp-kbd">Enter</kbd> to open</span>
         <span class="cp-where">Searches this PC’s records only</span></div>
     </div>`;

@@ -243,8 +243,10 @@ const LIST = { rows: [
   await answerAll(a => a.url.startsWith("/api/events?"), 500, { error: "The server could not read the records." });
   ok("a list that can't be read: 'Notifications could not load', as an alert, with Try again", /role="alert"/.test(rowsHtml()) && /Notifications could not load/.test(rowsHtml())
     && /Nothing was lost\. Things to do are still in Next up\./.test(rowsHtml()) && !!$("[data-nt-retry]"));
-  click($("[data-nt-retry]")); await settle();
+  $("[data-nt-retry]").focus(); click($("[data-nt-retry]")); await settle();
   ok("Try again reads it again", lists().length === 1);
+  ok("...and the focus it had goes to the heading, not to the page behind (the button is drawn away)",
+    $("#nt-title") === E.document.activeElement, active());
   await answerAll(a => a.url.startsWith("/api/events?"), 200, LIST);
   ok("the rows, newest first, the attention row on top", same(titles(), ["The audit trail needs attention", "Document uploaded to Studio rent", "SQL amount changed for EXAMPLE POWER", "Audit trail checked"]), titles());
   ok("each with its tile in its tone, its words and when", /class="nt-tile bad"/.test(rowsHtml()) && /class="nt-tile warn"/.test(rowsHtml()) && /NOP · The payment and SQL amounts now differ/.test(rowsHtml())
@@ -285,6 +287,24 @@ const LIST = { rows: [
   await reply(mark, 200, { unread: 2 }); await settle();
   ok("...then the panel closes and the payment opens (goTo)", !layer() && loc.hash !== before && run("state.view") === "entity" && /41/.test(loc.hash), loc.hash);
   ok("...and the badge says 2", badge.textContent === "2");
+  click(bell); await settle();
+  ok("open, the bell's number fades out (seen); nothing is marked read by it", bell.classList.contains("seen") && !pending(a => a.method === "POST").length);
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, LIST);
+  const before2 = loc.hash, drawnB = run("__drawn.length");
+  click(layer().querySelector('[data-nt-i="2"]')); await settle();
+  const slow = take(a => a.method === "POST");
+  key($("#nt-title"), "Escape"); await settle();
+  ok("closed, its number is back", !layer() && !bell.classList.contains("seen"));
+  await reply(slow, 200, { unread: 1 }); await settle();
+  ok("a row's mark that answers after the panel was closed opens nothing (a late answer never takes you anywhere)",
+    !layer() && loc.hash === before2 && run("__drawn.length") === drawnB, loc.hash);
+  click(bell); await settle(); await answerAll(a => a.url.startsWith("/api/events?"), 200, LIST);
+  click(layer().querySelector('[data-nt-i="2"]')); await settle();
+  const slow2 = take(a => a.method === "POST");
+  key($("#nt-title"), "Escape"); await settle(); click(bell); await settle(); await answerAll(a => a.url.startsWith("/api/events?"), 200, LIST);
+  await reply(slow2, 200, { unread: 1 }); await settle();
+  ok("...nor after it was closed and opened again", !!layer() && loc.hash === before2, loc.hash);
+  key($("#nt-title"), "Escape"); await settle();
 
   // ---- many ----
   click(bell); await settle();
@@ -297,6 +317,27 @@ const LIST = { rows: [
   await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: Array.from({ length: 50 }, (_, i) => EV(150 - i, { unread: false })), unread: 0, more: true, total: 120 });
   ok("...added below, the focus on the first of them, and the line says 100 of 120", titles().length === 100 && /Showing 100 of 120\./.test(rowsHtml()) && active() === "50", active());
   key(layer().querySelector(".nt-panel"), "Escape"); await settle();
+  click(bell); await settle();
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: [EV(300, { unread: true }), ...Array.from({ length: 49 }, (_, i) => EV(299 - i, { unread: false }))], unread: 1, more: true, total: 120 });
+  click($("#nt-tab-unread")); await settle();
+  $("[data-nt-more]").focus(); click($("[data-nt-more]")); await settle();
+  ok("Show 50 more in the Unread tab: while it reads, the focus stays on it, drawn again", $("[data-nt-more]") === E.document.activeElement);
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: Array.from({ length: 50 }, (_, i) => EV(250 - i, { unread: false })), unread: 1, more: true, total: 120 });
+  ok("...and with none of the new rows unread, on Show 50 more again: never on the page behind", $("[data-nt-more]") === E.document.activeElement,
+    E.document.activeElement.tagName);
+  key(layer().querySelector(".nt-panel"), "Escape"); await settle();
+  // the panel hangs from the bell: under it when the top bar has wrapped lower (a narrow window), never above a bar of one row
+  Object.defineProperty(E.Node.prototype, "style", { configurable: true, get() { return this._style || (this._style = { p: {}, setProperty(k, v) { this.p[k] = v; } }); } });
+  bell.getBoundingClientRect = () => ({ top: 196, bottom: 236, left: 600, right: 640 });
+  click(bell); await settle();
+  ok("the panel opens under the bell where the bar has wrapped to (8 px below it)", layer().style.p["--nt-top"] === "244px", JSON.stringify(layer().style.p));
+  key(layer().querySelector(".nt-panel"), "Escape"); await settle();
+  bell.getBoundingClientRect = () => ({ top: 10, bottom: 50, left: 600, right: 640 });
+  click(bell); await settle();
+  ok("...and at 60 px under a bar of one row, as before", layer().style.p["--nt-top"] === "60px", JSON.stringify(layer().style.p));
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, LIST);
+  key(layer().querySelector(".nt-panel"), "Escape"); await settle();
+  delete bell.getBoundingClientRect;
 
   // ---- empty ----
   click(bell); await settle();
@@ -420,7 +461,10 @@ css = ROOT.joinpath("static", "app.css").read_text(encoding="utf-8")
 part = css[css.find("/* Notifications (slice 10"):]
 narrow = part[part.find("@media (max-width: 700px) {"):]
 check("the panel is 420 px under the bell, below the search palette and above the toast",
-      ".nt-panel { position: absolute; top: 60px; right: 32px; width: 420px;" in part and ".nt-layer { position: fixed; inset: 0; z-index: 35; }" in part)
+      ".nt-panel { position: absolute; top: var(--nt-top, 60px); right: 32px; width: 420px;" in part and ".nt-layer { position: fixed; inset: 0; z-index: 35; }" in part)
+check("the panel and its rows are on the board's panel colour, unread rows tinted apart from it in both themes, and the number fades while it is open",
+      "overflow: hidden; background: var(--surface);" in part and ".nt-row { display: flex;" in part and "background: var(--surface); }" in part[part.find(".nt-row {"):part.find(".nt-row {") + 220]
+      and ".nt-row.unread { background: light-dark(#F7F9FE, #162033); }" in part and ".tb-bell.seen .tb-bell-n { opacity: 0; }" in part and ".tb-bell-n { transition: opacity .2s ease-out; }" in part)
 check("on a phone the panel is full width", ".nt-panel { top: 0; left: 0; right: 0; width: 100%; max-width: none;" in narrow)
 check("the badge is hidden at 0", ".tb-bell-n[hidden] { display: none; }" in part)
 
