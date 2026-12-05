@@ -207,7 +207,8 @@ def mark(con, ids):
     m = marker(con)
     keys = {r["id"] for r in computed(con)}
     nums = [i for i in ids if isinstance(i, int) and not isinstance(i, bool) and i > m["upto"]]
-    have = {r[0] for r in con.execute("SELECT id FROM events WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(nums),))}         if nums and ready(con) else set()
+    have = ({r[0] for r in con.execute("SELECT id FROM events WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(nums),))}
+            if nums and ready(con) else set())
     for i in ids:
         if isinstance(i, str) and i in keys:
             m["trail_seen"] = i
