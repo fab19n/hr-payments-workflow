@@ -154,7 +154,7 @@ async function remAct(act, btn) {
     const body = { action: act, id: O.id, reason };
     if (act !== "delete") body.from_month = fromMonth("#rm-from");
     const still = suDialog(() => S.remOpen), r = await api("/api/setup/reminders", { json: body }), own = still();
-    if (act === "delete") { if (own) closeDrawer(true); toast("Reminder deleted"); return afterSaved(async o => { await reloadMeta(); return render(o); }); }
+    if (act === "delete") { if (own) closeDrawer(true); toast("Reminder deleted", false, undoOffer(r, () => async o => { await reloadMeta(); return render(o); })); return afterSaved(async o => { await reloadMeta(); return render(o); }); }
     used();
     return remDone(r, O.id, act === "stop" ? "Stopped" : "In use again", { "rm-from": body.from_month }, own);
   });

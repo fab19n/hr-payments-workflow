@@ -306,7 +306,7 @@ document.addEventListener("click", async ev => {
     if (ds.editPayee) { if (!(await mayLeave())) return; return await editPayee(ds.editPayee); }
     if (ds.addMonth) {
       const month = state.month, r = await api(`/api/payees/${ds.addMonth}/add-to-month`, { json: { month } });
-      toast(r.opened ? `${monthName(month)} is set up: its checklist and recurring payments were added` : `Added to ${monthName(month)}`);
+      toast(r.opened ? `${monthName(month)} is set up: its checklist and recurring payments were added` : `Added to ${monthName(month)}`, false, undoOffer(r));
       return afterSaved(render);
     }
     if (t.id === "buildPack") return await packBuild();  // the Audit pack page (pages/audit.js)

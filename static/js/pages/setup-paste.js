@@ -153,8 +153,17 @@ async function settingsSave() {
   const reason = $("#gs-reason").value.trim(), body = { values };
   if (reason) body.reason = reason;
   const was = currentCycle();
-  await api("/api/setup/settings", { method: "PATCH", json: body });
-  toast("Saved");
+  const r = await api("/api/setup/settings", { method: "PATCH", json: body });
+  // Its Undo reads the overview again too (the settings and the months open follow from them), and draws the page on show.
+  toast("Saved", false, undoOffer(r, () => {
+    const at = currentCycle();  // when Undo is clicked
+    return async o => {
+      state.meta = await readMeta(); paintOrg();
+      if (currentCycle() !== at) { if (state.month === at) state.month = currentCycle(); await openCycleMonths(); }
+      renderNav();
+      return render(o);
+    };
+  }));
   return afterSaved(async o => {
     state.meta = await readMeta(); paintOrg();
     if ("cycle_rollover_day" in values && currentCycle() !== was) {

@@ -186,7 +186,7 @@ async function statutoryUse(t, one) {
   const words = kind ? ((state.stat.data?.suggestion || []).find(x => x.kind === kind && x.payable_code === code)?.label || "The account") : null;
   try {
     const r = await api("/api/statutory/use-suggested", { json: kind ? { entity_id: state.entity, kind, payable_code: code } : { entity_id: state.entity } });
-    toast(kind ? `${words} added` : `${plural(r.added, "statutory account")} added`);
+    toast(kind ? `${words} added` : `${plural(r.added, "statutory account")} added`, false, undoOffer(r));
   } catch (e) { toast(changeError(e), true); t.disabled = false; t.removeAttribute("aria-busy"); t.textContent = label; return; }
   await afterSaved(savedPagePart(here, () => drawStatutory({ saved: true })));
 }

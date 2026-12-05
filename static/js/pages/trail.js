@@ -445,11 +445,12 @@ async function restoreGo(rowId, btn) {
   }
   finally { restoreGo.busy = false; }
   if (here()) closeDrawer(true);
-  toast(`${r.label} put back${r.same_id ? "" : ` as #${r.id}`}`);
-  return afterSaved(async o => {
+  const again = async o => {
     if (["checklist", "reminders", "payees"].includes(r.kind)) await reloadMeta(); else await afterSetupChange(r.kind);
     return render(o);
-  });
+  };
+  toast(`${r.label} put back${r.same_id ? "" : ` as #${r.id}`}`, false, undoOffer(r, () => again));
+  return afterSaved(again);
 }
 
 // The Overview says when the trail needs attention (changes made outside the app, a records.db behind or rebuilt).
