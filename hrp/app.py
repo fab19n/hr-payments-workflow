@@ -2,6 +2,7 @@
 import functools
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budg
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
                sqlimport, statements, statutory, bankrecpdf, formcode)
 from . import einvoicebook
+from . import search as finder
 from . import overview as ovcards
 from .config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORTS_DIR, PACKS_DIR, SETTINGS, PROGRAM_DIR
 from .docstore import path_of, store, verify
@@ -49,6 +51,27 @@ def headers(resp):
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                                                f"frame-src 'self'; object-src 'self'; frame-ancestors {framed}")
     return resp
+
+
+class _QuietSearch(logging.Filter):
+    """The console's request line for /api/search is written without what was searched (slice 10): the words typed never
+    go into a log, an address the app writes, the trail or any store."""
+    def filter(self, record):
+        record.msg = quiet_search(record.msg)
+        if record.args:
+            record.args = tuple(quiet_search(a) for a in record.args) if isinstance(record.args, tuple) else record.args
+        return True
+
+
+def quiet_search(s):
+    """A request line with /api/search's query taken out (everything from its ? to the HTTP version)."""
+    if not isinstance(s, str) or "/api/search?" not in s:
+        return s
+    i, j = s.find("/api/search?"), s.rfind(" HTTP/")
+    return s[:i] + "/api/search" + (s[j:] if j > i else "")
+
+
+logging.getLogger("werkzeug").addFilter(_QuietSearch())
 
 
 def audited_read(kind):
@@ -558,6 +581,15 @@ def overview_card(card):
     except Exception as x:  # noqa: BLE001 - the card says it could not load; the page and the other cards carry on
         app.logger.exception("Overview card %s failed", card)
         return err(f"This card could not be worked out: {x}", 500)
+
+
+@app.get("/api/search")
+def search_records():
+    """Search (Ctrl K, slice 10): every word of q in payments, bank lines, SQL documents, documents, checklist items,
+    Recurring and Setup records, for the company (entity_id, or all) and month (YYYY-MM, or all) given, grouped by kind,
+    best first (hrp/search.py). With no words, only what the palette's actions say (lines to explain, the last backup).
+    Reads only: the connection is query_only, nothing is armed, logged or kept, and the console line leaves the query out."""
+    return jsonify(finder.search(con(), request.args.get("q", ""), request.args.get("entity_id"), request.args.get("month")))
 
 
 @app.get("/api/next")

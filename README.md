@@ -87,6 +87,25 @@ page asks "Printed and filed?" whenever the pack is up to date). The counts on e
 (past due, part paid, documents missing, lines to explain, not in SQL) are buttons to what they count. A page drawn on a
 new day (a click, or coming back to the tab) sets up the new payroll month and moves to it if it was on the one before.
 
+## Search
+
+**Ctrl K** (Cmd K on a Mac), or the search box at the top of every page, opens search over this PC's records: payments
+(by description, payee, type, PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
+RM 1,163.20), bank lines (description, date, amount, account), SQL documents (doc no., description, payee, code, cheque
+no., amount), documents filed on a payment or a checklist item (by file name), checklist items, Recurring payments (by
+name and description) and Setup records. Every word typed must match. It searches the company in the top bar (all
+companies on the Overview of all) and **This month** or **All months**; nothing found offers to search all months and
+companies, in the search only. Results are grouped by kind, best match first (an exact PV or doc no. first), with at
+most 3 of each kind when there are many; Enter or a click opens the payment, the checklist item, the bank month's lines
+to explain, SQL import or the Setup record (a record of another company opens with that company). With nothing typed it
+lists your last few picks, **Actions** (add a payment, fetch from SQL exports, explain bank lines, import a statement,
+make an encrypted backup, build the audit pack, switch company) and **Go to** the pages your company uses. Arrow keys
+move, Home and End jump, Esc closes. Search only reads: the words typed are never kept or logged (the black window's
+request line leaves them out), a person's pay or zakat is never shown or found by its amount (nor the bank lines and SQL
+entries linked to it, nor the documents filed on it), and notes, account numbers, tax and registration numbers, bank
+details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
+amounts. On a phone-sized window search is an icon and fills the screen.
+
 ## The monthly flow
 
 1. **Recurring** – keep salaries, consultant fees, bills and statutory payments up to date. The current payroll month and the
@@ -335,8 +354,8 @@ after it a note.
   accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
-  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
