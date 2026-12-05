@@ -43,7 +43,9 @@ CTX = "(SELECT token FROM audit_context WHERE only = 1)"
 # The audit store itself, and the key printed forms' checks are worked out with (form_keys, update 41): a copy of it in
 # the trail would let anyone who reads the trail forge a check. Its creation is logged as an activity row instead. The
 # notifications' read marker (event_reads, update 47) is view state: marking something read is not a change to the records.
-SKIP = ("audit_row", "audit_tx", "audit_context", "audit_sealed", "form_keys", "event_reads")
+# The Undo offers (undo_offers, update 48) only point at an entry: every undo is checked against the trail's own rows and is
+# an entry of its own, so a copy of each offer would only add a row to every change.
+SKIP = ("audit_row", "audit_tx", "audit_context", "audit_sealed", "form_keys", "event_reads", "undo_offers")
 # The notifications (events, update 47) are written once, by the action they tell of, and never changed or removed.
 APPEND_ONLY = ("audit_row", "audit_tx", "activity", "audit_sealed", "ledger_lines", "events")
 # Tables whose rows belong to a company through a parent row (the rest have entity_id, or are entities themselves).

@@ -52,7 +52,7 @@ function restoreHtml(ch, shownKey) {
 // An entry's row: what it did and why, then how, who, which company and when. Sealed late is explained once the entry is opened.
 function entryHead(e) {
   return `${icon("chevronRight", "ap-chev")}<span class="tr-what"><b>${esc(e.headline)}</b>${e.reason ? `<span class="note">Why: ${esc(e.reason)}</span>` : ""}</span>
-    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span><span>${esc(e.actor)}</span>${e.company ? `<span class="pill grey">${esc(e.company)}</span>` : ""}${e.late ? `<span class="pill warn">Sealed late</span>` : ""}<span class="mono muted">${esc(fmtWhen(e.at))}</span></span>`;
+    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span><span>${esc(e.actor)}</span>${e.company ? `<span class="pill grey">${esc(e.company)}</span>` : ""}${e.late ? `<span class="pill warn">Sealed late</span>` : ""}${e.undone_in ? `<span class="pill grey">Undone in entry ${esc(e.undone_in)}</span>` : ""}${e.undid ? `<span class="pill grey">Undid entry ${esc(e.undid.join(", "))}</span>` : ""}<span class="mono muted">${esc(fmtWhen(e.at))}</span></span>`;
 }
 const entryHtml = e => `<div class="tr-row" id="tx-${e.id}"><button type="button" class="tr-head" data-tx="${e.id}"${e.late ? ` data-late="1"` : ""} aria-expanded="false">${entryHead(e)}</button><div class="tr-body" hidden></div></div>`;
 const SEALED_LATE = "Sealed late: sealed at a later start, after the app stopped unexpectedly. The entry is complete and in order; it was sealed to the trail when the app next opened.";

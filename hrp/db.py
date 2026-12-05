@@ -411,6 +411,10 @@ MIGRATIONS = [
     #     the audit trail where it can't be changed; and the read marker of each person, kept out of the trail (marking read is
     #     not a change to the records). Both start empty: the bell starts empty. Nothing else in the records changes.
     lambda con: _events(con),
+    # 48. Undo (slice 10): the Undo offered on the message of a change, tied to that change's entry in the audit trail. It
+    #     holds no values (the values put back are read from the trail's own rows) and is kept out of the trail, as the
+    #     undo itself is an entry of its own there. Starts empty. Nothing else in the records changes.
+    lambda con: _undo_offers(con),
 ]
 
 
@@ -600,6 +604,11 @@ def _statutory_accounts(con):
 def _events(con):
     from . import events
     events.install(con)
+
+
+def _undo_offers(con):
+    from . import undo
+    undo.install(con)
 
 
 def _statutory_kinds(con):
