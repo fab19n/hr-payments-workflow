@@ -10,7 +10,8 @@ nothing read again; no clear answer or a broken connection: it says it isn't kno
 never "nothing was changed"; then every message the design lists passes the server's offer (Payment added, Details saved, the pair,
 Line explained, Added to a month, Setup's added, saved, stopped, in use again, deleted, the order, put back, the statutory accounts
 added, What applies and General settings saved, a checklist item and a reminder deleted), the page works out no Undo of its own any
-more, and only the SQL page's own Undos (Linked, Created, Ignored) are left outside it; and the README lists this test.
+more, and only the SQL page's own Undos (Linked, Created, Ignored) are left outside it; the audit trail's entry marks (Undone in
+entry M, Undid entry N); and the README lists this test.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.undo_page_test
 """
@@ -243,6 +244,12 @@ const click = async el => { el.click(); await sleep(30); };
   ok("the connection broke: the same, said once, with the page read again",
      toasts().length === 1 && t.textContent.includes("The connection to HR Payments broke.") && t.textContent.includes("It isn't known whether it was undone")
      && run(`__after.length`) === 1, toasts().map(x => x.textContent));
+
+  // ---- the audit trail marks both entries ----
+  const head = run(`entryHead({ headline: "Added Sample parcel", source: "user", source_label: "In the app", actor: "Sample user", at: "2026-12-01T10:00:00", undone_in: 14 })`);
+  const headU = run(`entryHead({ headline: "Undid a change", source: "user", source_label: "In the app", actor: "Sample user", at: "2026-12-01T10:01:00", undid: [13] })`);
+  ok("the audit trail marks an entry undone 'Undone in entry M', and the undo 'Undid entry N'",
+     head.includes("Undone in entry 14") && !head.includes("Undid entry") && headU.includes("Undid entry 13") && !headU.includes("Undone in entry"), head + " | " + headU);
 
   console.log(JSON.stringify(results));
   process.exit(0);

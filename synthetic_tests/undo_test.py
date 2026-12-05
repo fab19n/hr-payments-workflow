@@ -360,6 +360,9 @@ check("settings.saved: the setting is back as it was, byte for byte, and in use 
 last = last_tx()["id"]
 items = {x["id"]: x["text"] for x in j("get", "/api/overview/activity")["items"]}
 check("Recent activity on the Overview says 'Undid a change', with no figure or name", items.get(last) == "Undid a change", items.get(last))
+logged = q("SELECT what FROM activity ORDER BY id DESC LIMIT 1")[0]["what"]
+check("the activity log says which entry was undone, in words, with no figure or name",
+      logged == f"Undid entry {tx['id']} (general settings saved)", logged)
 
 # ---------- every kind was made and undone; the trail checks out ----------
 check("every kind of Undo the server knows was made and undone here", seen == set(undo.KINDS), set(undo.KINDS) - seen)

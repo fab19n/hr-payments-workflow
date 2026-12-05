@@ -136,7 +136,7 @@ changed, when it is too late, when it was undone already (a second click or anot
 again since (the message offers the audit trail entry that did it), when the Setup list was changed since, when something
 was put on a payment added (a document, a bank line, an SQL voucher), when its month is filed or a signed-off bank month
 would change, or when the record is now in use. The Undo of an SQL voucher linked, created or ignored stays as it was (no
-time limit). Removals other than Setup deletes, filing, set-up and sign-off, imports, backups, Recurring and Budget changes,
+time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes, filing, set-up and sign-off, imports, backups, Recurring and Budget changes,
 and Setup's checklist, reminder and required-documents saves have no Undo: change them back by hand.
 
 ## The monthly flow

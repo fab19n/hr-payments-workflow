@@ -135,18 +135,26 @@ r = payment("Sample late fee")
 real = undo.datetime
 
 
+AHEAD = [0]
+
+
 class Later(datetime):
     @classmethod
     def now(cls, tz=None):
-        return real.now(tz) + timedelta(seconds=undo.WINDOW + 1)
+        return real.now(tz) + timedelta(seconds=AHEAD[0])
 
 
+sealed = datetime.fromisoformat(q("SELECT at FROM audit_tx ORDER BY id DESC LIMIT 1")[0]["at"])
+check("the reply says until when Undo lasts: 2 minutes after the change's entry",
+      datetime.fromisoformat(r["undo"]["until"]) == (sealed + timedelta(seconds=120)).replace(microsecond=0), (r["undo"].get("until"), sealed))
 undo.datetime = Later
 try:
+    AHEAD[0] = 122  # two minutes after the entry, and a second for the clock's second
     refused("too late (the clock past 2 minutes)", r["undo"]["offers"], 409, "Too late to undo here: Undo lasts 2 minutes after a change.")
+    AHEAD[0] = 118  # within the 2 minutes it works
+    j("post", "/api/undo", json={"offers": r["undo"]["offers"]})
 finally:
     undo.datetime = real
-j("post", "/api/undo", json={"offers": r["undo"]["offers"]})  # within the 2 minutes it works
 
 # ---------- undone already ----------
 r = payment("Sample twice")
