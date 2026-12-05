@@ -99,10 +99,12 @@ companies, in the search only. Results are grouped by kind, best match first (an
 most 3 of each kind when there are many; Enter or a click opens the payment, the checklist item, the bank month's lines
 to explain, SQL import or the Setup record (a record of another company opens with that company). With nothing typed it
 lists your last few picks, **Actions** (add a payment, fetch from SQL exports, explain bank lines, import a statement,
-make an encrypted backup, build the audit pack, switch company) and **Go to** the pages your company uses. Arrow keys
+make an encrypted backup, build the audit pack, and switch company when no window is open over the page) and **Go to**
+the pages your company uses. Arrow keys
 move, Home and End jump, Esc closes. Search only reads: the words typed are never kept or logged (the black window's
 request line leaves them out), a person's pay or zakat is never shown or found by its amount (nor the bank lines and SQL
-entries linked to it, nor the documents filed on it), and notes, account numbers, tax and registration numbers, bank
+entries linked to it, nor a new entry of such a voucher edited in SQL, nor the documents filed on it), though it is still
+found by its other words and never hides other records that match, and notes, account numbers, tax and registration numbers, bank
 details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
 amounts. On a phone-sized window search is an icon and fills the screen.
 
@@ -116,8 +118,9 @@ figures; open SQL import to decide), a document uploaded to a payment or checkli
 type), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
 last part only, or kept on this PC). A person's pay or zakat is named only by its type and month. **The audit trail
 needs attention** sits on top while changes made outside the app wait for a reason, and comes back unread when their
-number changes. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6
-seconds; **All** and **Unread** are tabs, and **Show 50 more** reads older ones. Opening the list marks nothing. Each
+number changes or new ones come after the ones you read. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6
+seconds; **All** and **Unread** are tabs, and **Show 50 more** reads older ones. Opening the list marks nothing (the bell's number fades while it is
+open). Each
 event is written by its action in the same save and kept in the audit trail, where it can't be changed; what you have
 read is kept for each Windows user and is not part of the trail. On a phone-sized window the list is full width.
 
@@ -133,9 +136,13 @@ statutory accounts added (one Undo for them all), which statutory kinds apply, a
 back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
 N"; the trail shows "Undone in entry M" on the change and "Undid entry N" on the undo. It is refused, and nothing is
 changed, when it is too late, when it was undone already (a second click or another tab), when the record was changed
-again since (the message offers the audit trail entry that did it), when the Setup list was changed since, when something
+again since (for a bank line explained, also the payment made or linked with it; the message offers the audit trail entry
+that did it), when the Setup list was changed since, when something
 was put on a payment added (a document, a bank line, an SQL voucher), when its month is filed or a signed-off bank month
-would change, or when the record is now in use. The Undo of an SQL voucher linked, created or ignored stays as it was (no
+would change, when a value it would put back is no longer allowed (General settings' default type for new recurring
+payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
+kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
+Setup, the record's window, when still open, shows the record as the undo left it. The Undo of an SQL voucher linked, created or ignored stays as it was (no
 time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes, filing, set-up and sign-off, imports, backups, Recurring and Budget changes,
 and Setup's checklist, reminder and required-documents saves have no Undo: change them back by hand.
 
