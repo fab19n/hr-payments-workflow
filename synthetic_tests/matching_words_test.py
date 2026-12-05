@@ -556,7 +556,7 @@ const marked = () => ({ rows: rowsOnShow().filter(tr => tr.classList.contains("m
     grip(a).focus();
     answerDrop(); await idle();
     r.saved = { said: said(), posts: posts(), ids: shown().slice(0, 3), server: (await order()).slice(0, 4), focus: focusId(), off: grips().some(x => x.hasAttribute("aria-disabled")),
-      flash: grip(a).closest("tr").classList.contains("rank-flash"), result: result(), marked: marked(), places: places().slice(0, 3), toasts: toasts() };
+      flash: grip(a).closest("tr").classList.contains("rank-flash"), result: result(), marked: marked(), places: places().slice(0, 3), toasts: toasts(), undo: run(`__toasts.map(t => !!(t.opts && t.opts.undo))`) };
     run(`LIST_REDRAW["setup-guess_words"]()`); r.flashAfter = grip(a).closest("tr").classList.contains("rank-flash");
     // dropped where it was: nothing is sent
     NET.sent.length = 0;
@@ -963,9 +963,11 @@ check("until the server answers nothing says it was saved: Saving, every grip of
       k["saving"]["said"] == "Saving the new order." and k["saving"]["off"] is True and k["saving"]["pressed"] == "false" and "isn't saved yet" in k["saving"]["result"]["text"], k["saving"])
 check("while it is on its way no other move starts: a second drop, another grip, arrows and a drag send nothing and move nothing",
       k["blocked"] == {"posts": 1, "pressed": 0, "ids": [B, A, C]} and k["blockedSaid"] == "The last move is still being saved.", (k["blocked"], k["blockedSaid"]))
-check("once saved: the records have the order, the screen reader is told where it dropped and that it applies from now on, the grip keeps the focus, and Try answers on the new order",
+check("once saved: the records have the order, the screen reader is told where it dropped and that it applies from now on, the grip keeps the focus, and Try answers on the new order;"
+      " the message that says it was saved holds the server's Undo (slice 10)",
       k["saved"]["server"] == [HID, B, A, C] and k["saved"]["said"] == f"Dropped at position 3 of {N}. Applies to SQL imports from now on." and k["saved"]["focus"] == f"rank-grip-{A}" and k["saved"]["off"] is False
-      and k["saved"]["flash"] is True and k["saved"]["places"] == ["2", "3", "4"] and "Rule 2 (Zebra rent)" in k["saved"]["result"]["text"] and k["saved"]["marked"]["rows"] == [B] and k["saved"]["toasts"] == [], k["saved"])
+      and k["saved"]["flash"] is True and k["saved"]["places"] == ["2", "3", "4"] and "Rule 2 (Zebra rent)" in k["saved"]["result"]["text"] and k["saved"]["marked"]["rows"] == [B]
+      and k["saved"]["toasts"] == [f"The new order is saved. Dropped at position 3 of {N}. Applies to SQL imports from now on."] and k["saved"]["undo"] == [True], k["saved"])
 check("the row lights up once: drawing the list again doesn't light it again", k["flashAfter"] is False, k["flashAfter"])
 check("a rule dropped where it was sends nothing", k["nowhere"]["posts"] == 0 and k["nowhere"]["said"].endswith("where it was.") and k["nowhere"]["pressed"] == "false", k["nowhere"])
 e = o["escape"]
