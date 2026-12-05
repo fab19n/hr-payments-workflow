@@ -7,7 +7,8 @@ one is left out) with kind, to-do count and an overdue mark; All companies only 
 first company (opens Setup > Companies with the add form); the keys (open, move, wrap, Home, End, letters, Escape, Tab, click away,
 focus back on the button); switching company keeps the page where the company uses it (from the server's pages) and otherwise lands on its
 Overview with the 'Switched to' toast; the bar follows the address (Back, Forward); the month buttons write the address; the account menu
-holds the theme control (role group, aria-pressed per option, data-theme and the same storage key); no search box, no bell.
+holds the theme control (role group, aria-pressed per option, data-theme and the same storage key); no bell, and no search in the
+company or account menus (search is a box of its own in the bar from slice 10: palette_page_test).
 
 Run: .venv\Scripts\python -m synthetic_tests.topbar_test
 """
@@ -223,7 +224,7 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
   ok("the company button shows the code and the kind", text(btn("company")) === "AAA·Kept in SQL Account" && btn("company").getAttribute("aria-haspopup") === "menu" && btn("company").getAttribute("aria-expanded") === "false", text(btn("company")));
   ok("its name says what it is and what it does", /^AAA · Kept in SQL Account, Alpha Test Sdn Bhd, change company$/.test(btn("company").getAttribute("aria-label")), btn("company").getAttribute("aria-label"));
   ok("the menu is not drawn while closed", !menu("company") && !E.body.querySelector("button[data-tb-away]"));
-  ok("there is no search box and no bell", !/search|bell|notification/i.test(slot("company").innerHTML + slot("user").innerHTML));
+  ok("the company and account menus hold no search and no bell (search is a box of its own: palette_page_test)", !/search|bell|notification/i.test(slot("company").innerHTML + slot("user").innerHTML));
   ok("the account button names itself and starts closed", btn("user").getAttribute("aria-label") === "Account menu" && btn("user").getAttribute("aria-haspopup") === "menu" && btn("user").getAttribute("aria-expanded") === "false");
 
   // ---- the company menu ----

@@ -31,6 +31,13 @@ document.addEventListener("drop", async ev => {
     else pdAskTypes(payOf(state.openPayment), files);
   } catch (e) { toast(e.message, true); }
 });
+// Search (slice 10, core/search.js): Ctrl K, or Cmd K on a Mac, anywhere opens the palette (or takes the focus back to its box
+// when it is open). A confirm on top keeps the keys: cpOpen does nothing then.
+document.addEventListener("keydown", ev => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || (ev.key !== "k" && ev.key !== "K")) return;
+  ev.preventDefault();
+  cpOpen(document.activeElement);
+});
 // Tabs (design/motion-keyboard-spec.md section 5): on a tab of the Payments register or the Monthly checklist, the arrow keys
 // (wrapping), Home and End pick the tab and move the focus to it.
 document.addEventListener("keydown", ev => {

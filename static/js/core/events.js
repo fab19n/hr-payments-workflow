@@ -17,6 +17,7 @@ document.addEventListener("click", async ev => {
     if (ds.tbPick) return tbPick(ds.tbPick);
     if (ds.tbAdd) { ev.preventDefault(); return tbAddCompany(); }
     if (ds.tbGo) { ev.preventDefault(); tbClose(false); return menuGo(ds.tbGo); }
+    if (ds.cpOpen) return cpOpen(t);  // the top bar's search box opens the palette (core/search.js)
     if (ds.view) return go(ds.view, ds.entity);
     if (ds.goField) { ev.preventDefault(); const f = document.getElementById(ds.goField); f?.scrollIntoView?.({ block: "center" }); return f?.focus?.(); }
     if (ds.copyDetails !== undefined) return copyDetails(ds.copyDetails);

@@ -10,7 +10,8 @@ with no company count for every company; Overview counts all); every item has a 
 is its own page from slice 2); the page on show is the one item marked aria-current; items are links with their address and a click opens
 the page without the browser following the link (a modified click is left to the browser); groups fold and the one holding the page
 stays open; the five Coming soon pages, the four Kept here placeholders and the interim landings (Customers and suppliers,
-Statutory payables) land on the right existing page and tab, and e-Invoices on its own page (slice 6); a page the company does not use still gets the 0c rule.
+Statutory payables) land on the right existing page and tab, and e-Invoices on its own page (slice 6); a page the company does not use still gets the 0c rule;
+the pages not built yet are marked soon, for search's Go to (slice 10).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.menu_test
 """
@@ -274,6 +275,11 @@ const ENTS = [{ id: 1, code: "AAA", name: "Alpha Test Sdn Bhd", short_name: "Alp
     const r = run(`(() => { const i = MENU_BY_PAGE[${JSON.stringify(page)}], h = menuHref(i), q = parseAddr(h); return { view: i.view, routed: !!ROUTES[i.view], h, q: q && { view: q.view, entity: q.entity }, again: q && addrOf(q), alias: i.alias || null }; })()`);
     ok(`${page} has a route (${r.view}) and an address (${r.h}) that reads back to that page`, r.routed && r.q && r.q.view === r.view && (r.alias ? r.h.includes("/" + r.alias) : r.again === r.h), JSON.stringify(r));
   }
+  // slice 10: the pages pages/placeholders.js still draws carry soon (search's Go to leaves them out), and no other page does
+  ok("the pages not built yet are marked soon (Staff, Leave, Claims and advances, Approvals, To pay and the four Kept here), the rest not",
+    same(run("MENU_ALL.filter(i => i.soon).map(i => i.view)"), ["staff", "leave", "claims", "approvals", "topay", "sales", "purchases", "journals", "close"])
+    && run("MENU_ALL.filter(i => i.soon).every(i => /comingSoon|keptHerePage/.test(String(ROUTES[i.view].draw())))")
+    && run("MENU_ALL.filter(i => !i.soon).every(i => !/comingSoon|keptHerePage/.test(String(ROUTES[i.view].draw())))"), run("MENU_ALL.filter(i => i.soon).map(i => i.view)"));
   ok("an item for a page one kind uses goes to a company that uses it, from All companies (SQL import to AAA, Sales to BBB)", run(`menuHref(MENU_BY_PAGE["accounting/sql"])`).startsWith("#/AAA/") && run(`menuHref(MENU_BY_PAGE["accounting/sales"])`).startsWith("#/BBB/"));
 
   // ---- the page on show is the item marked ----

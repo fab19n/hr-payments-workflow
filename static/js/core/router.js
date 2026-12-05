@@ -330,6 +330,8 @@ function linkPlace(g) {
   if (view === "budget" && g.as_at) params.as_at = g.as_at;
   if (view === "bank") { if (g.account_id) params.account = String(g.account_id); if (g.filter === "to_explain") params.filter = "to_explain"; }
   if (view === "books" || view === "parties" || view === "statutory") { for (const k of ["tab", "filter", "from", "to"]) if (g[k]) params[k] = g[k]; }
+  // A Setup record found by search (slice 10): its section, and its dialog when it has an id, for the company it belongs to.
+  if (view === "setup" && g.sub) return { view, entity: g.entity_id || (state.entity ?? firstEntityId()), month: state.month, sub: String(g.sub), id: g.id != null ? String(g.id) : null, params };
   return { view, entity: g.entity_id || (view === "overview" ? "all" : state.entity ?? firstEntityId()), month: ["books", "parties", "statutory"].includes(view) ? null : g.month || state.month,
     sub: null, id: view === "entity" && g.payment_id ? g.payment_id : null, params };
 }
