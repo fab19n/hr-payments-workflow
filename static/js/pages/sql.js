@@ -773,11 +773,13 @@ async function sqAsk(what) {
 const sqEntry = id => { const d = state.sqData; return d ? [...d.unlinked, ...(d.documents || []), ...(d.before_tracking || []), ...d.linked, ...d.ignored].find(x => x.id === id) || null : null; };
 // Undo of a link: the server unlinks, and removes the payment only when it is just what Create payment made with nothing on
 // it since (no bank line matched, no document); the toast says which happened.
+// These keep their own routes, with no time limit (slice 10 kept them); the trail keeps the reason they were undone.
+const SQ_UNDONE = { title: "Undone", glyph: "undo", tone: "brand", ms: 4000 };
 const sqUndo = no => async () => {
-  const r = await api(`/api/sql/entries/${no.id}/unlink`, { json: {} });
-  toast(r.removed ? `Undone. ${no.doc} is not linked, and the payment made from it was removed.`
-    : no.made ? `Undone. ${no.doc} is not linked; the payment made from it stays, because something is on it now (a matched bank line or a document).`
-    : `Undone. ${no.doc} is not linked.`);
+  const r = await api(`/api/sql/entries/${no.id}/unlink`, { json: { reason: "Undone from the message" } });
+  toast(r.removed ? `${no.doc} is not linked, and the payment made from it was removed.`
+    : no.made ? `${no.doc} is not linked; the payment made from it stays, because something is on it now (a matched bank line or a document).`
+    : `${no.doc} is not linked.`, false, SQ_UNDONE);
   return afterSaved(render);
 };
 async function sqlEntryLink(id) {
@@ -801,7 +803,7 @@ async function sqlEntryIgnore(id) {
   const x = sqEntry(id), no = x?.doc_no || "The entry";
   await api(`/api/sql/entries/${id}`, { json: { status: "ignored" } });
   toast(`Ignored ${no}. It is kept under Ignored, below.`, false,
-    { undo: async () => { await api(`/api/sql/entries/${id}/unignore`, { json: {} }); toast(`Undone. ${no} is back under SQL entries not linked.`); return afterSaved(render); } });
+    { undo: async () => { await api(`/api/sql/entries/${id}/unignore`, { json: { reason: "Undone from the message" } }); toast(`${no} is back under SQL entries not linked.`, false, SQ_UNDONE); return afterSaved(render); } });
   return afterSaved(render);
 }
 // A lines pill or Lines button: opens the document's account lines in a row under it (or closes them).

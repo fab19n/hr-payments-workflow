@@ -385,7 +385,8 @@ async function paySave() {
   if (!Object.keys(changed).length) return toast("Nothing has changed.");
   S.saving = true; S.refused = null; pdBusy(true);
   const here = dialogHere(), name = p.description;
-  try { await api(`/api/payments/${id}`, { method: "PATCH", json: changed }); }
+  let r;
+  try { r = await api(`/api/payments/${id}`, { method: "PATCH", json: changed }); }
   catch (e) {
     S.saving = false; S.refused = { text: changeError(e), title: e.unsure ? "It may not have been saved" : "Nothing was saved" };
     if (!here()) return toast(`${name}: ${S.refused.text}`, true);  // its dialog was closed: whatever is open now is left alone
@@ -396,17 +397,10 @@ async function paySave() {
   }
   S.saving = false; S.histStale = true;
   if (here()) state.payLoaded = now;
-  // Undo puts back fields that nothing else follows from: references, notes, a paid date typed in. A change of amount,
-  // estimate or bank account moves bank lines and figures with it, so it is changed back by hand.
-  const plain = ["bank_ref", "sql_ref", "einvoice_ref", "notes", "difference_note", ...(p.paid_source === "manual" || !p.paid_date ? ["paid_date"] : [])];
-  const back = Object.keys(changed).every(k => plain.includes(k)) ? Object.fromEntries(Object.keys(changed).map(k => [k, was[k] ?? ""])) : null;
+  // Undo, when the server offers it (references, notes, a paid date typed in: nothing else follows from them; hrp/undo.py). A change
+  // of amount, estimate or bank account moves bank lines and figures with it, so it is changed back by hand.
   const moved = "account_id" in changed;
-  toast(moved ? "Details saved. Both bank accounts' reconciliations are checked again." : "Details saved", false, back ? { undo: async () => {
-    await api(`/api/payments/${id}`, { method: "PATCH", json: back });
-    toast("Undone. The details are back as they were; the undo is a new entry in the audit trail.");
-    if (state.openPayment === id) state.payLoaded = { ...state.payLoaded, ...back };
-    await afterSaved(render);
-  } } : undefined);
+  toast(moved ? "Details saved. Both bank accounts' reconciliations are checked again." : "Details saved", false, undoOffer(r));
   const form = pdQ("#payForm");
   const ok = await afterSaved(render, null, { here });
   if (!here()) return;
@@ -772,11 +766,7 @@ async function npSave() {
   state.mark = { pay: x => x.id === id };
   // The app links it to the one budget line it matches, when that is on no payment (r.budget_line: the line's description).
   const onLine = r.budget_line == null ? "" : ` and linked to the budget line ${r.budget_line ? `"${r.budget_line}"` : "with no description"}`;
-  toast((npFromOverview() ? `Payment added to ${e.code}'s ${monthName(state.month)}` : "Payment added") + onLine, false, { undo: async () => {
-    await api(`/api/payments/${id}`, { method: "DELETE", json: {} });
-    toast("Undone. The payment is taken off again; the undo is a new entry in the audit trail.");
-    await afterSaved(render);
-  } });
+  toast((npFromOverview() ? `Payment added to ${e.code}'s ${monthName(state.month)}` : "Payment added") + onLine, false, undoOffer(r));
   const ok = await afterSaved(render);  // its dialog is closed by now: any on show was opened since
   const now = document.activeElement;
   if (ok && (!now || now === document.body || now === $("#main"))) pdFocus("#addPayment");   // back on the button that opened it, drawn again

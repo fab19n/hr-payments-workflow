@@ -1,0 +1,608 @@
+"""Undo (slice 10): the Undo on the message of a change, for two minutes after it.
+
+How it works:
+- An offer (undo_offers, update 48) is tied to the audit-trail entry (its token) of the change it reverses. It holds no values:
+  what is put back is read from that entry's own sealed rows (their before images). The table is kept out of the trail
+  (audit.SKIP); every undo is checked against the trail and is an entry of its own there.
+- offer(c, kind, refs) is called by the route before its commit. It offers nothing when the change wrote a table its kind
+  can't put back (OFFER_TABLES: the kind's `tables`), or a row of the record's own table other than the record (`own`).
+  reply(c), after the commit, gives the page {offers, until} only when the request sealed exactly one new entry, it is the
+  offer's, and that entry as sealed still fits the kind (what the request wrote after the offer counts too): a route that
+  commits twice, a refusal, a rollback or a preview carries no Undo, nor does a save that changed no record. The server
+  decides, never the page.
+- POST /api/undo {offers: [ids]} (apply): all or nothing, in one new entry with the reason "Undo of entry N: <what>" set here.
+  Refused, with nothing changed, when the offer is unknown or another person's, already used (its own mark, or the trail's
+  `undo` event for the entry), the entry is missing, it is too late (WINDOW seconds after the entry, by this PC's clock), a
+  month it touches is filed, a record it changed was changed again since (any later trail row on it, made here or outside),
+  a Setup list it changed was changed since, or the kind's own check fails ("nothing put on this payment since"). The change
+  is reversed through the same functions a person's own edit uses (masters, restore, the payment and bank line routes'
+  helpers), with their own refusals (a lock, a record in use). The exact kinds are then compared with the entry's before
+  images and refused when anything differs. The commit runs recon.GUARD (a signed-off month never changes).
+- The undo writes an `undo` event naming the entry it reversed (auditread shows "Undone in entry M" and "Undid entry N"), and
+  an activity line with no figures and no names.
+
+Not offered (see the build plan's slice 10 note): removals other than Setup deletes, filing, set-up, sign-off, imports,
+backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
+documents, paste, Tidy up, printed name, logo). SQL Linked, Created and Ignored keep their own undo routes (/unlink,
+/unignore). The undo route relies on the server running one request at a time (threaded=False): its check and its mark of
+the offer as used are not one statement.
+"""
+import json
+import re
+import sqlite3
+import uuid
+from datetime import datetime, timedelta
+
+from . import appsettings, audit, db, masters
+
+WINDOW = 120  # seconds an Undo lasts after the change's entry was sealed
+KEEP = timedelta(days=1)  # offers older than this are deleted when the next one is written
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS undo_offers (
+  id TEXT PRIMARY KEY, token TEXT NOT NULL, kind TEXT NOT NULL, refs TEXT NOT NULL CHECK (json_valid(refs)),
+  entity_id INTEGER, actor TEXT NOT NULL, made_at TEXT NOT NULL, used_at TEXT, used_token TEXT
+);
+CREATE INDEX IF NOT EXISTS undo_offers_token ON undo_offers (token);
+"""
+NOTHING = "Nothing was changed."
+UNKNOWN = f"This Undo is no longer known. {NOTHING}"
+TOO_LATE = f"Too late to undo here: Undo lasts 2 minutes after a change. Change it back by hand. {NOTHING}"
+NOT_EXACT = f"This couldn't be put back exactly as it was. {NOTHING}"
+NEVER_WATCHED = ("undo", "restore", "events", "activity")
+
+
+class Refused(masters.Refused):
+    """An undo refused: the sentence, the HTTP status and, when a later change is the reason, its entry."""
+
+    def __init__(self, message, status=409, entry=None):
+        super().__init__(message, status)
+        self.entry = entry
+
+
+def install(con):
+    """Update 48: the offers, empty."""
+    for stmt in SCHEMA.split(";"):
+        if stmt.strip():
+            con.execute(stmt)
+
+
+def ready(con):
+    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'undo_offers'").fetchone())
+
+
+def _web():
+    from . import app as web  # the payment and bank line helpers live beside their routes
+    return web
+
+
+# ---------- the kinds ----------
+
+MASTERS_TABLES = {s["table"]: k for k, s in masters.KINDS.items()}
+ENTITY_KIDS = ("checklist_items", "checklist_terms", "required_sets")
+
+
+def _rows(c, token):
+    rf, c.row_factory = c.row_factory, sqlite3.Row
+    try:
+        return c.execute("SELECT * FROM audit_row WHERE token = ? ORDER BY id", (token,)).fetchall()
+    finally:
+        c.row_factory = rf
+
+
+def _img(text):
+    return json.loads(text) if text else None
+
+
+def _first_before(rows, tbl, key):
+    for r in rows:
+        if r["tbl"] == tbl and r["row_key"] == key and r["op"] in ("insert", "update", "delete"):
+            return _img(r["before"])
+    return None
+
+
+def _last_after(rows, tbl, key):
+    out = None
+    for r in rows:
+        if r["tbl"] == tbl and r["row_key"] == key and r["op"] in ("insert", "update", "delete"):
+            out = _img(r["after"])
+    return out
+
+
+def _ref(off, tbl=None):
+    for r in off["refs"]:
+        if tbl is None or r["tbl"] == tbl:
+            return r
+    raise Refused(UNKNOWN, 404)
+
+
+# reverses: (c, offer, entry rows) -> extra words or None
+
+def _rev_payment_gone(c, off, rows):
+    _web()._delete_payment(c, int(_ref(off, "payments")["key"]))
+
+
+def _rev_payment_details(c, off, rows):
+    key = _ref(off, "payments")["key"]
+    before, after = _first_before(rows, "payments", key), _last_after(rows, "payments", key)
+    if not before or not after:
+        raise Refused(NOT_EXACT)
+    web = _web()
+    back = {k: before.get(k) for k in web.PAY_FIELDS if k in before and before.get(k) != after.get(k)}
+    web._update_payment(c, int(key), back)
+
+
+def _rev_line(c, off, rows):
+    web = _web()
+    l = web._line(c, int(_ref(off, "statement_lines")["key"]))
+    if not l:
+        raise Refused(f"This bank line is no longer in the records. {NOTHING}", 404)
+    removed = web.change_line(c, l, {"payment_id": None})
+    return {"removed": removed} if removed else None
+
+
+def _rev_pair(c, off, rows):
+    from . import recon
+    r = next((x for x in rows if x["tbl"] == "recon_pairs" and x["op"] in ("insert", "update")), None)
+    if not r:
+        raise Refused(NOT_EXACT)
+    before, after = _img(r["before"]), _img(r["after"])
+    acct = c.execute("SELECT * FROM accounts WHERE id = ?", (after["account_id"],)).fetchone()
+    ent = acct and c.execute("SELECT * FROM entities WHERE id = ?", (acct["entity_id"],)).fetchone()
+    if not ent:
+        raise Refused(f"This bank account is no longer in the records. {NOTHING}", 404)
+    on = bool(before and before.get("confirmed_at"))
+    recon.confirm_pair(c, ent, acct, after["month"], after["pair_key"], before.get("reason") if on else None, on)
+
+
+def _kind_of(tbl):
+    k = MASTERS_TABLES.get(tbl)
+    if not k:
+        raise Refused(UNKNOWN, 404)
+    return k
+
+
+def _rev_setup_added(c, off, rows):
+    for r in off["refs"]:
+        masters.delete(c, _kind_of(r["tbl"]), int(r["key"]))
+
+
+def fields_from_row(kind, row, only=None):
+    """The fields of a Setup record (masters.KINDS[kind]) as the page would post them to give it the values of row (a
+    record's image from the trail): word lists as lists. only: just these keys."""
+    out = {}
+    for f in masters.spec(kind)["fields"]:
+        k = f["key"]
+        if k not in row or (only is not None and k not in only):
+            continue
+        v = row[k]
+        if f["type"] == "words" and isinstance(v, str):
+            v = json.loads(v)
+        out[k] = v
+    return out
+
+
+def _rev_setup_saved(c, off, rows):
+    r = off["refs"][0]
+    before, after = _first_before(rows, r["tbl"], r["key"]), _last_after(rows, r["tbl"], r["key"])
+    if not before or not after:
+        raise Refused(NOT_EXACT)
+    kind = _kind_of(r["tbl"])
+    changed = {k for k in before if before.get(k) != after.get(k)}
+    masters.update(c, kind, int(r["key"]), fields_from_row(kind, before, only=changed))
+
+
+def _rev_setup_active(c, off, rows):
+    r = off["refs"][0]
+    before = _first_before(rows, r["tbl"], r["key"])
+    if not before:
+        raise Refused(NOT_EXACT)
+    masters.set_active(c, _kind_of(r["tbl"]), int(r["key"]), bool(before["active"]))
+
+
+def _rev_setup_order(c, off, rows):
+    tbl = off["refs"][0]["tbl"]
+    kind = _kind_of(tbl)
+    keys = list(dict.fromkeys(r["row_key"] for r in rows if r["tbl"] == tbl and r["op"] == "update"))
+    for key in keys:
+        before = _first_before(rows, tbl, key)
+        masters.update(c, kind, int(key), {"sort": before["sort"]})
+
+
+def _rev_setup_deleted(c, off, rows):
+    from . import restore
+    r = off["refs"][0]
+    d = next((x for x in rows if x["tbl"] == r["tbl"] and x["row_key"] == r["key"] and x["op"] == "delete"), None)
+    if not d:
+        raise Refused(NOT_EXACT)
+    out = restore.put_back(c, d["id"])
+    return {"id": out["id"]}
+
+
+def _rev_setup_put_back(c, off, rows):
+    from . import monthly
+    r = off["refs"][0]
+    if r["tbl"] == "checklist_items":
+        monthly.checklist_save(c, {"action": "delete", "entity_id": r["entity_id"], "item_id": int(r["key"])})
+    elif r["tbl"] == "people_tasks":
+        monthly.reminders_save(c, {"action": "delete", "id": int(r["key"])})
+    else:
+        masters.delete(c, _kind_of(r["tbl"]), int(r["key"]))
+
+
+def _rev_applies(c, off, rows):
+    from . import statutory
+    r = off["refs"][0]
+    before = _first_before(rows, "entities", r["key"])
+    if not before:
+        raise Refused(NOT_EXACT)
+    try:
+        statutory.set_not_applying(c, int(r["key"]), [k for k in (before.get("statutory_off") or "").split(",") if k])
+    except LookupError as x:
+        raise Refused(f"{x} {NOTHING}", 404)
+    except ValueError as x:
+        raise Refused(str(x), 409)
+
+
+def _rev_settings(c, off, rows):
+    old, added = {}, []
+    for key in dict.fromkeys(r["row_key"] for r in rows if r["tbl"] == "app_settings"):
+        before = _first_before(rows, "app_settings", key)
+        if before is None:
+            added.append(key)
+        elif key in appsettings.SPEC:
+            old[key] = json.loads(before["value"])
+    # The values put back go through the check a save of them would (a payment type stopped since is no longer a default a
+    # new recurring payment may take), as do the defaults the settings saved for the first time go back to.
+    try:
+        appsettings.check({**{k: appsettings.DEFAULTS[k] for k in added if k in appsettings.DEFAULTS}, **old},
+                          _web()._out_types(c))
+    except ValueError as x:
+        raise Refused(f"{x} It can't go back to what it was, so this can't be undone. {NOTHING}")
+    if "cycle_rollover_day" in old and old["cycle_rollover_day"] != appsettings.get("cycle_rollover_day"):
+        moves = db.cycle_day_moves_filed(c, old["cycle_rollover_day"])
+        if moves:
+            raise Refused("Payroll month runs until: months already filed would change, so this can't be undone. "
+                          f"Reopen those months first if it really must change. {NOTHING}")
+    if old:
+        appsettings.save(c, old)
+    for key in added:  # a setting saved for the first time: unsaved again, it reads its default
+        c.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+    appsettings.load(c)
+
+
+# checks before the reverse: (c, offer, entry rows) raises Refused
+
+PUT_ON = f"Something was put on this payment since (a document, a bank line or an SQL voucher), so it can't be undone here. Remove it from its page. {NOTHING}"
+
+
+def _check_bare(c, off, rows):
+    """Nothing was put on the payment since it was added: no document (removed or replaced ones too), bank line, SQL
+    voucher or budget line other than the one the change itself linked, and no other record naming it."""
+    pid = int(_ref(off, "payments")["key"])
+    own_lines = {int(r["row_key"]) for r in rows if r["tbl"] == "budget_lines"}
+    for sql in ("SELECT 1 FROM documents WHERE payment_id = ?", "SELECT 1 FROM sql_entries WHERE payment_id = ?",
+                "SELECT 1 FROM statement_lines WHERE payment_id = ? OR undone_payment_id = ?",
+                f"SELECT 1 FROM {db.line_links(c)} WHERE payment_id = ?"):
+        if c.execute(sql, (pid,) * sql.count("?")).fetchone():
+            raise Refused(PUT_ON)
+    lines = {r[0] for r in c.execute("SELECT id FROM budget_lines WHERE payment_id = ?", (pid,))}
+    if lines - own_lines:
+        raise Refused(PUT_ON)
+    # any other record that names a payment (a backstop for references added later)
+    for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
+        if t in ("budget_lines", "payments"):
+            continue
+        for fk in c.execute(f"PRAGMA foreign_key_list({audit._q(t)})").fetchall():
+            if fk[2] == "payments" and c.execute(f"SELECT 1 FROM {audit._q(t)} WHERE {audit._q(fk[3])} = ? LIMIT 1", (pid,)).fetchone():
+                raise Refused(PUT_ON)
+
+
+def _check_details(c, off, rows):
+    """A paid date typed in is not blanked again on a payment a bank line or SQL voucher was put on since: the app's own
+    rules always give such a payment the date of its line or voucher."""
+    key = _ref(off, "payments")["key"]
+    before, after = _first_before(rows, "payments", key), _last_after(rows, "payments", key)
+    if before and after and not before.get("paid_date") and after.get("paid_date"):
+        pid = int(key)
+        for sql in ("SELECT 1 FROM sql_entries WHERE payment_id = ?", "SELECT 1 FROM statement_lines WHERE payment_id = ?",
+                    f"SELECT 1 FROM {db.line_links(c)} WHERE payment_id = ?"):
+            if c.execute(sql, (pid,)).fetchone():
+                raise Refused(PUT_ON)
+
+
+def _norm_pair(img):
+    """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
+    if not img or not img.get("confirmed_at"):
+        return None
+    return {**img, "confirmed_at": True}
+
+
+def _k(words, tables, watch, reverse, exact=True, own=False, check=None, setup=False, norm=None, fit=None, name=None):
+    return {"words": words, "tables": set(tables), "watch": set(watch), "reverse": reverse, "exact": exact, "own": own,
+            "check": check, "setup": setup, "norm": norm, "fit": fit, "name": name}
+
+
+SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
+KINDS = {
+    "payment.added": _k("payment added", ("payments", "budget_lines"), ("payments", "budget_lines"), _rev_payment_gone, check=_check_bare),
+    "payee.to_month": _k("payment added to the month", ("payments",), ("payments",), _rev_payment_gone, check=_check_bare),
+    "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details, check=_check_details),
+    # The payment the explaining made or linked, and the budget line it put that payment on, are watched too: a payment made
+    # from the line and changed since (its description, type, notes) is never removed by the Undo without a word.
+    "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines"),
+                         ("statement_lines", "statement_line_payments", "payments", "budget_lines"), _rev_line, exact=False),
+    "recon.pair": _k("No money moved pair", ("recon_pairs",), ("recon_pairs",), _rev_pair, norm=_norm_pair),
+    "setup.added": _k("added", SETUP_TABLES | set(ENTITY_KIDS), SETUP_TABLES | set(ENTITY_KIDS), _rev_setup_added, own=True, setup=True),
+    "statutory.added": _k("statutory accounts added", ("statutory_accounts",), ("statutory_accounts",), _rev_setup_added, own=True, setup=True),
+    "setup.saved": _k("saved", MASTERS_TABLES, MASTERS_TABLES, _rev_setup_saved, own=True, setup=True),
+    "setup.stopped": _k("stopped", MASTERS_TABLES, MASTERS_TABLES, _rev_setup_active, own=True, setup=True),
+    "setup.used": _k("in use again", MASTERS_TABLES, MASTERS_TABLES, _rev_setup_active, own=True, setup=True),
+    "setup.order": _k("order changed", MASTERS_TABLES, MASTERS_TABLES, _rev_setup_order, setup=True),
+    "setup.deleted": _k("deleted", SETUP_TABLES | set(ENTITY_KIDS) | {"people_task_terms"}, SETUP_TABLES, _rev_setup_deleted,
+                        exact=False, own=True, setup=True),
+    "setup.put_back": _k("put back", SETUP_TABLES | set(ENTITY_KIDS) | {"people_task_terms"},
+                         SETUP_TABLES | set(ENTITY_KIDS) | {"people_task_terms"}, _rev_setup_put_back, own=True, setup=True),
+    "statutory.applies": _k("statutory kinds that apply", ("entities",), ("entities",), _rev_applies, own=True, setup=True),
+    "settings.saved": _k("general settings saved", ("app_settings",), ("app_settings",), _rev_settings),
+}
+
+
+# ---------- offering ----------
+
+def _fits(K, rows, refs):
+    """Whether the entry's rows are a change the kind can put back: every row in its tables (an activity line, an event and a
+    put back's own note aside), only the records named in a kind that changes its own (own), and at least one record changed
+    (a save that changed nothing on the server, its activity line alone, has nothing to undo)."""
+    keys = {(r["tbl"], str(r["key"])) for r in refs}
+    own = {r["tbl"] for r in refs}
+    changed = False
+    for r in rows:
+        if r["tbl"] in ("activity", "events") or (r["tbl"] == "restore" and r["op"] == "event"):  # a put back's own note
+            continue
+        if r["tbl"] not in K["tables"] or r["op"] not in ("insert", "update", "delete"):
+            return False
+        if K["own"] and r["tbl"] in own and (r["tbl"], r["row_key"]) not in keys:
+            return False
+        changed = True
+    return changed and (not K["fit"] or K["fit"](rows, refs))
+
+
+def offer(c, kind, refs, entity_id=None):
+    """Offers an Undo of what this request wrote so far (call it after the change, before the commit). refs: the
+    record(s) changed, [{tbl, key, entity_id, name}]. Returns the offer's id, or None when no Undo can be offered."""
+    K = KINDS[kind]
+    if not c.ctx or not c.audited() or not ready(c):
+        return None
+    tok = c.ctx.get("token")
+    rows = _rows(c, tok)
+    refs = [{"tbl": r["tbl"], "key": str(r["key"]), "entity_id": r.get("entity_id"), "name": r.get("name")} for r in refs]
+    if not rows or not refs or not _fits(K, rows, refs):
+        return None
+    now = datetime.now()
+    c.execute("DELETE FROM undo_offers WHERE made_at < ?", ((now - KEEP).isoformat(timespec="seconds"),))
+    oid = uuid.uuid4().hex
+    c.execute("INSERT INTO undo_offers (id, token, kind, refs, entity_id, actor, made_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              (oid, tok, kind, json.dumps(refs, ensure_ascii=False), entity_id, audit.who()[0], now.isoformat(timespec="seconds")))
+    pend = getattr(c, "_undo", None)
+    if not pend or pend["token"] != tok:
+        pend = c._undo = {"token": tok, "ids": []}
+    pend["ids"].append(oid)
+    return oid
+
+
+def forget(c):
+    c._undo = None
+
+
+def reply(c):
+    """After the request's commit: {offers, until} for the page, when exactly one new entry was sealed since the
+    connection was made (undo_base) and it is the offer's; else the offers are taken back and None is given."""
+    pend, c._undo = getattr(c, "_undo", None), None
+    if not pend:
+        return None
+    base = getattr(c, "undo_base", None)
+    tx = c.execute("SELECT id, at FROM audit_tx WHERE token = ?", (pend["token"],)).fetchone()
+    last = c.execute("SELECT COALESCE(MAX(id), 0) FROM audit_tx").fetchone()[0]
+    keep = []
+    if tx and base is not None and tx[0] == last == base + 1:
+        # Checked again against the entry as it was sealed: what the request wrote after the offer (Setup's books check
+        # setting payments with no account to a bank account, say) can make it a change the kind can't put back.
+        rows = _rows(c, pend["token"])
+        for oid in pend["ids"]:
+            o = c.execute("SELECT kind, refs FROM undo_offers WHERE id = ?", (oid,)).fetchone()
+            if o and o[0] in KINDS and _fits(KINDS[o[0]], rows, json.loads(o[1])):
+                keep.append(oid)
+    gone = [i for i in pend["ids"] if i not in keep]
+    if gone:
+        c.executemany("DELETE FROM undo_offers WHERE id = ?", [(i,) for i in gone])
+        c.commit()
+    if not keep:
+        return None
+    until = datetime.fromisoformat(tx[1]) + timedelta(seconds=WINDOW)
+    return {"offers": keep, "until": until.isoformat(timespec="seconds")}
+
+
+# ---------- undoing ----------
+
+def _entry_of(c, row_id, token):
+    if token:
+        r = c.execute("SELECT id FROM audit_tx WHERE token = ?", (token,)).fetchone()
+        return r[0] if r else None
+    r = c.execute("SELECT tx_id FROM audit_sealed WHERE row_id = ?", (row_id,)).fetchone() if audit._exists(c, "audit_sealed") else None
+    return r[0] if r else None
+
+
+def _name(off):
+    names = list(dict.fromkeys(r.get("name") for r in off["refs"] if r.get("name")))
+    return names[0] if len(names) == 1 else None
+
+
+def _now_image(c, tbl, key):
+    k, _, obj = audit._exprs(c, tbl, "X")
+    pk = audit._key_columns(c, tbl)
+    if len(pk) == 1:
+        typ = next((r[2] for r in c.execute(f"PRAGMA table_info({audit._q(tbl)})") if r[1] == pk[0]), "")
+        arg = int(key) if "INT" in (typ or "").upper() and re.fullmatch(r"-?\d+", key) else key
+        row = c.execute(f"SELECT {obj} FROM {audit._q(tbl)} AS X WHERE X.{audit._q(pk[0])} = ?", (arg,)).fetchone()
+    else:
+        row = c.execute(f"SELECT {obj} FROM {audit._q(tbl)} AS X WHERE {k} = ?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def _same(a, b, norm=None):
+    if norm:
+        a, b = norm(a), norm(b)
+    if a is None or b is None:
+        return a is None and b is None
+    return all(a[k] == b[k] for k in set(a) & set(b))
+
+
+def _filed(c, rows):
+    seen = set()
+    for r in rows:
+        for img in (_img(r["before"]), _img(r["after"])):
+            if isinstance(img, dict) and img.get("entity_id") is not None and isinstance(img.get("month"), str):
+                seen.add((img["entity_id"], img["month"]))
+    for eid, month in sorted(seen):
+        if db.closed_at(c, eid, month):
+            code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+            raise Refused(f"{db.month_label(month)} is filed for {code[0] if code else 'this company'}, so this can't be undone. "
+                          f"Reopen it on the Monthly checklist first. {NOTHING}")
+
+
+OTHER_WORDS = {"payments": "The payment it was explained with", "budget_lines": "The budget line linked with it",
+               "statement_line_payments": "The bank line"}
+
+
+def _since(c, K, off, rows, top):
+    """Refuses when a record the entry changed was changed again since (a later trail row on it), or for a Setup kind
+    when its list was changed since for the same company."""
+    own = {r["tbl"] for r in off["refs"]}
+    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if r["tbl"] in K["watch"] and r["tbl"] not in NEVER_WATCHED):
+        later = c.execute("SELECT id, token FROM audit_row WHERE tbl = ? AND row_key = ? AND id > ? ORDER BY id LIMIT 1",
+                          (tbl, key, top)).fetchone()
+        if later:
+            n = _entry_of(c, later[0], later[1])
+            # the record named, else what the change wrote with it (the payment a bank line was explained with)
+            what = (_name(off) if tbl in own else OTHER_WORDS.get(tbl)) or "This"
+            raise Refused(f"{what} was changed again since" + (f", in entry {n}," if n else " outside this app,")
+                          + f" so Undo would overwrite that. Change it back by hand. {NOTHING}", entry=n)
+    if not K["setup"]:
+        return
+    for r in off["refs"]:
+        kind = MASTERS_TABLES.get(r["tbl"])
+        per = r["tbl"] != "entities" and r.get("entity_id") is not None
+        later = c.execute("SELECT id, token FROM audit_row WHERE tbl = ? AND id > ? AND op IN ('insert', 'update', 'delete')"
+                          + (" AND entity_id = ?" if per else "") + " ORDER BY id LIMIT 1",
+                          (r["tbl"], top) + ((r["entity_id"],) if per else ())).fetchone()
+        if later:
+            n = _entry_of(c, later[0], later[1])
+            label = masters.KINDS[kind]["plural"] if kind else ("checklist" if r["tbl"] == "checklist_items" else "reminders")
+            raise Refused(f"The {label} list was changed since" + (f", in entry {n}," if n else " outside this app,")
+                          + f" so Undo could undo more than this change. Change it back by hand. {NOTHING}", entry=n)
+
+
+def _exact(c, K, rows):
+    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if r["tbl"] in K["watch"]):
+        if not _same(_first_before(rows, tbl, key), _now_image(c, tbl, key), K["norm"]):
+            raise Refused(NOT_EXACT)
+
+
+def load(c, ids):
+    """The offers asked for, checked as far as they can be without the records: known, this person's, not used."""
+    if not ready(c):
+        raise Refused(UNKNOWN, 404)
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 20
+            or not all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{32}", i) for i in ids)):
+        raise Refused(f"Say which change to undo. {NOTHING}", 400)
+    rf, c.row_factory = c.row_factory, sqlite3.Row
+    try:
+        offers = [c.execute("SELECT * FROM undo_offers WHERE id = ?", (i,)).fetchone() for i in dict.fromkeys(ids)]
+    finally:
+        c.row_factory = rf
+    if not all(offers) or any(o["actor"] != audit.who()[0] for o in offers):
+        raise Refused(UNKNOWN, 404)
+    return [{**dict(o), "refs": json.loads(o["refs"])} for o in offers]
+
+
+def apply(c, ids, clock=None):
+    """Undoes the changes of these offers, all or nothing (see the module's notes). The caller commits. Returns
+    {ok, of_entries, kind, name, removed?}; raises Refused."""
+    offers = load(c, ids)
+    now = clock() if clock else datetime.now()
+    plan = []
+    for off in offers:
+        K = KINDS.get(off["kind"])
+        if not K:
+            raise Refused(UNKNOWN, 404)
+        done = c.execute("""SELECT t.id FROM audit_row r JOIN audit_tx t ON t.token = r.token
+                            WHERE r.tbl = 'undo' AND r.op = 'event' AND r.row_key = ? ORDER BY r.id LIMIT 1""", (off["token"],)).fetchone()
+        if off["used_at"] or done:
+            raise Refused(f"This was undone already" + (f", in entry {done[0]}." if done else ".") + f" {NOTHING}", entry=done[0] if done else None)
+        tx = c.execute("SELECT id, at, entity_id FROM audit_tx WHERE token = ?", (off["token"],)).fetchone()
+        if not tx:
+            raise Refused(f"The change this Undo is for isn't in the audit trail. {NOTHING}")
+        if (now - datetime.fromisoformat(tx[1])).total_seconds() > WINDOW:
+            raise Refused(TOO_LATE)
+        rows = _rows(c, off["token"])
+        _filed(c, rows)
+        top = max(r["id"] for r in rows)
+        _since(c, K, off, rows, top)
+        if K["check"]:
+            K["check"](c, off, rows)
+        plan.append((off, K, rows, tx))
+    entries = [tx[0] for *_, tx in plan]
+    kinds = list(dict.fromkeys(K["words"] for _, K, _, _ in plan))
+    head = f"Undo of entr{'y' if len(entries) == 1 else 'ies'} {', '.join(str(n) for n in entries)}: {', '.join(kinds)}"
+    ents = {tx[2] for *_, tx in plan}
+    c.arm("user", "POST /api/undo", route="/api/undo", entity_id=ents.pop() if len(ents) == 1 else None, reason=head)
+    extra = {}
+    from .recon import ReconError
+    for off, K, rows, tx in plan:
+        try:
+            out = K["reverse"](c, off, rows)
+        except Refused:
+            raise
+        except masters.Refused as x:  # the edit's own refusal (in use, the only company, the lock): its words, and that nothing changed
+            raise Refused(_nothing(x), x.status)
+        except ReconError as x:
+            raise Refused(_nothing(x), 409)
+        if out:
+            extra.update(out)
+        if K["exact"]:
+            _exact(c, K, rows)
+        audit.event(c, "undo", off["token"], {"of_entry": tx[0], "kind": off["kind"],
+                                              "records": [f"{r['tbl']}:{r['key']}" for r in off["refs"]]}, entity_id=tx[2])
+        db.log(c, f"Undid entry {tx[0]} ({K['words']})")
+        hit = c.execute("UPDATE undo_offers SET used_at = ?, used_token = ? WHERE id = ? AND used_at IS NULL",
+                        (now.isoformat(timespec="seconds"), c.ctx["token"], off["id"])).rowcount
+        if hit != 1:
+            raise Refused(f"This was undone already. {NOTHING}")
+    names = list(dict.fromkeys(n for off, *_ in plan for n in [_name(off)] if n))
+    return {"ok": True, "of_entries": entries, "kind": plan[0][0]["kind"], "name": names[0] if len(names) == 1 else None,
+            "n": 1 if len(names) == 1 else sum(len(off["refs"]) for off, *_ in plan), **extra}
+
+
+def _nothing(x):
+    s = str(x).strip()
+    return s if s.endswith(NOTHING) or s.lower().endswith("nothing was changed.") else f"{s} {NOTHING}"
+
+
+# The kinds whose Undo takes the record off again (it was added): the page closes the record's dialog rather than open it again.
+TAKEN_OFF = ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")
+
+
+def words(out, entry):
+    """What the page says once an undo is saved (entry: its own entry in the trail)."""
+    if out["kind"] == "line.explained":
+        what = (f"The bank line is waiting to be explained again; {out['removed']}, made from it, was removed too"
+                if out.get("removed") else "The bank line is waiting to be explained again")
+    elif out["kind"] == "setup.deleted":
+        what = f"{out['name'] or 'The record'} is back"
+    elif out["kind"] == "statutory.added" and out["n"] > 1:
+        what = f"The {out['n']} statutory accounts are taken off again"
+    elif out["kind"] in TAKEN_OFF:
+        what = f"{out['name'] or 'It'} is taken off again" if out["n"] == 1 else f"The {out['n']} records are taken off again"
+    else:
+        what = f"{out['name'] or 'It'} is back as it was" if out["n"] == 1 else f"The {out['n']} records are back as they were"
+    return f"{what}. The undo is entry {entry} in the audit trail."

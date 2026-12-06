@@ -509,7 +509,8 @@ async function pairTick(t) {
   if (on && !why) { t.checked = false; if (err) err.textContent = "Give the pair a reason first: it is kept with the sign-off."; box?.querySelector("[data-pair-why]")?.focus(); return; }
   const send = (confirmed, reason) => api("/api/recon/pair", { json: { entity_id: state.entity, account_id: s.account.id, month: s.month, key, reason, confirmed } });
   const again = bankAgain(false);
-  try { await send(on, why); }
+  let r;
+  try { r = await send(on, why); }
   catch (e) {
     t.checked = !on;
     // under the pair while it is still on show; left, or being read again, said in a message
@@ -517,10 +518,7 @@ async function pairTick(t) {
     return;
   }
   delete V.why[key];
-  toast(on ? `Pair confirmed: ${title}, no money moved.` : `Pair no longer confirmed: ${title}.`, false, { undo: async () => {
-    const after = bankAgain(false);
-    await send(!on, why); toast(on ? "Undone. The pair is waiting to be confirmed." : "Undone. The pair is confirmed again."); await afterSaved(after);
-  } });
+  toast(on ? `Pair confirmed: ${title}, no money moved.` : `Pair no longer confirmed: ${title}.`, false, undoOffer(r, () => bankAgain(false)));
   await afterSaved(again);
   document.querySelector(`[data-pair-tick="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(key) : key}"]`)?.focus?.();
 }
@@ -692,10 +690,10 @@ function explainLine(lineId) {
   };
   const done = async (body, msg) => {
     const here = dialogHere();
-    try { await api(`/api/statement-lines/${lineId}`, { json: body }); } catch (e) { return toast(changeError(e), true); }
+    let r;
+    try { r = await api(`/api/statement-lines/${lineId}`, { json: body }); } catch (e) { return toast(changeError(e), true); }
     if (here()) await closeDrawer();
-    toast(msg || "Line explained", false, { undo: async () => {
-      await api(`/api/statement-lines/${lineId}`, { json: { payment_id: null } }); toast("Undone. The line is waiting to be explained."); await afterSaved(render); } });
+    toast(msg || "Line explained", false, undoOffer(r));
     await afterSaved(render);
   };
   $("#ex-link").onclick = () => !pick.sels.length ? ($("#ex-err").textContent = "Choose a payment from the list first.")

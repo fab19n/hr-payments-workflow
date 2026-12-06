@@ -71,3 +71,39 @@ const savedPart = (still, draw) => opts => still() ? draw() : render(opts);
 // asked for again) it would, if it failed, leave that page with nothing. A part of its own (the budget's lines, the SQL preview) needs only
 // savedPart.
 const savedPagePart = (still, draw) => savedPart(() => still() && pageWhole(), draw);
+
+/* ---------------- Undo in a message (slice 10) ----------------
+   undoOffer(r): what a message confirming a change gets to offer Undo, from the change's reply r: { undo } when the server offered one
+   (r.undo, hrp/undo.py), else nothing. The server decides what can be undone; the page never works out what to send back. Undo sends
+   only the offer's ids (POST /api/undo): the server puts the change back through the same rules as any change, or refuses (too late,
+   changed since, a filed month, undone already, a lock), and the undo is an entry of its own in the audit trail. After it, the page on
+   show now is read again (again(), asked when Undo is clicked: the page's draw by default), as a change with no dialog of its own, so
+   a dialog opened since is left alone. A refusal is said with the server's words, and a way to the entry that was changed since when
+   there is one; with no clear answer (or the connection broke) it says it isn't known and reads the page again. It says its own errors,
+   so the message's click never shows one. It is sent once: a second click while the message goes sends nothing.
+   again() may also give { refresh, reopen }: reopen(res), once the undo is kept and the page read again, opens again (or closes) the
+   record's dialog the change left on show, so it never shows what was undone (Setup's record dialog: suUndoAgain, pages/setup.js); it
+   is asked only when no dialog was asked for, shown or closed since the page was read (afterSaved). */
+const UNDO_UNSURE = "It isn't known whether it was undone: the page is read again.";
+function undoOffer(r, again) {
+  const ids = r && r.undo && r.undo.offers;
+  if (!Array.isArray(ids) || !ids.length) return {};
+  let sent = false;
+  return { undo: async () => {
+    if (sent) return;
+    sent = true;
+    const how = again ? again() : render;
+    const refresh = typeof how === "function" ? how : how.refresh, reopen = typeof how === "function" ? null : how.reopen;
+    let res;
+    try { res = await api("/api/undo", { json: { offers: ids } }); }
+    catch (e) {
+      if (e.unsure || e.network) { toast(`${errorWords(e)} ${UNDO_UNSURE}`, true); return afterSaved(refresh); }
+      if (appStopped(e)) throw e;
+      const entry = e.data && e.data.entry;
+      const to = entry ? addrOf({ view: "trail", params: { entry: String(entry) } }) : null;
+      return toast(e.message, true, to ? { action: { label: "Open in the audit trail", href: to } } : {});
+    }
+    toast(res && res.words || "Undone.", false, { title: "Undone", glyph: "undo", tone: "brand", ms: 4000 });
+    return reopen ? afterSaved(refresh, () => reopen(res || {})) : afterSaved(refresh);
+  } };
+}

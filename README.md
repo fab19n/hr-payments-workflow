@@ -87,6 +87,70 @@ page asks "Printed and filed?" whenever the pack is up to date). The counts on e
 (past due, part paid, documents missing, lines to explain, not in SQL) are buttons to what they count. A page drawn on a
 new day (a click, or coming back to the tab) sets up the new payroll month and moves to it if it was on the one before.
 
+## Search
+
+**Ctrl K** (Cmd K on a Mac), or the search box at the top of every page, opens search over this PC's records: payments
+(by description, payee, type, PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
+RM 1,163.20), bank lines (description, date, amount, account), SQL documents (doc no., description, payee, code, cheque
+no., amount), documents filed on a payment or a checklist item (by file name), checklist items, Recurring payments (by
+name and description) and Setup records. Every word typed must match, in capitals or small letters (accented letters
+too); a payment with no amount yet is found by its words only. It searches the company in the top bar (all
+companies on the Overview of all) and **This month** or **All months**; nothing found offers to search all months and
+companies, in the search only. Results are grouped by kind, best match first (an exact PV or doc no. first), with at
+most 3 of each kind when there are many (a result is a link: Ctrl or middle click, or Open in new tab, keeps this page);
+Enter or a click opens the payment, the checklist item, the bank month's lines
+to explain, SQL import or the Setup record (a record of another company opens with that company). With nothing typed it
+lists your last few picks, **Actions** (add a payment, fetch from SQL exports, explain bank lines, import a statement,
+make an encrypted backup, build the audit pack, and switch company when no window is open over the page) and **Go to**
+the pages your company uses. Explain bank lines counts the lines on the page it opens (the newest month of the first
+company that has any) and says how many wait in other months or companies. Add a payment in a filed month says it is filed. Arrow keys
+move, Home and End jump, Esc closes. Search only reads: the words typed are never kept or logged (the black window's
+request line leaves them out), a person's pay or zakat is never shown or found by its amount (nor the bank lines and SQL
+entries linked to it, nor any entry of such a voucher edited in SQL, whatever its status, nor the documents filed on it), though it is still
+found by its other words and never hides other records that match, and notes, account numbers, tax and registration numbers, bank
+details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
+amounts. A link, the bell or a recent pick for a payment or checklist item removed since says it is no longer in the records.
+On a phone-sized window search is an icon and fills the screen.
+
+## Notifications
+
+The **bell** in the top bar says what has happened since you last looked; what still needs doing stays in **Next up**.
+Its number is how many you haven't read (read again at most once a minute, and soon after you change something). Open it
+for the list, newest first, each naming its company: a bank statement imported (lines and how many matched), an SQL
+listing imported (its counts), an SQL voucher whose amount changed after it was linked to a payment (told once, with no
+figures; open SQL import to decide), a document uploaded to a payment or checklist item (never the file's name or its
+type), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
+last part only, or kept on this PC). A person's pay or zakat is named only by its type and month. **The audit trail
+needs attention** sits on top while changes made outside the app wait for a reason, and comes back unread when their
+number changes or new ones come after the ones you read. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6
+seconds; **All** and **Unread** are tabs, and **Show 50 more** reads older ones. Opening the list marks nothing (the bell's number fades while it is
+open). Each
+event is written by its action in the same save and kept in the audit trail, where it can't be changed; what you have
+read is kept for each Windows user and is not part of the trail. On a phone-sized window the list is full width.
+
+## Undo
+
+The message that confirms a change offers **Undo** for 8 seconds (longer while the pointer or the keyboard is on it), and
+the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
+Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
+in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
+waiting to be explained; a No money moved pair confirmed or no longer confirmed; and in Setup, a record added, saved,
+stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
+statutory accounts added (one Undo for them all), which statutory kinds apply, and General settings. Undo puts the change
+back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
+N"; the trail shows "Undone in entry M" on the change and "Undid entry N" on the undo. It is refused, and nothing is
+changed, when it is too late, when it was undone already (a second click or another tab), when the record was changed
+again since (for a bank line explained, also the payment made or linked with it; the message offers the audit trail entry
+that did it), when the Setup list was changed since, when something
+was put on a payment added (a document, a bank line, an SQL voucher), or a bank line or voucher was put on a payment
+whose paid date the change typed in, when its month is filed or a signed-off bank month
+would change, when a value it would put back is no longer allowed (General settings' default type for new recurring
+payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
+kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
+Setup, the record's window, when still open, shows the record as the undo left it. The Undo of an SQL voucher linked, created or ignored stays as it was (no
+time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes, filing, set-up and sign-off, imports, backups, Recurring and Budget changes,
+and Setup's checklist, reminder and required-documents saves have no Undo: change them back by hand.
+
 ## The monthly flow
 
 1. **Recurring** – keep salaries, consultant fees, bills and statutory payments up to date. The current payroll month and the
@@ -332,12 +396,12 @@ after it a note.
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
-  einvoices_groups_test, einvoices_page_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
+  accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
-  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test and zakat_amounts_test.
+  myinvois_test, next_one_row_test, overview_cards_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

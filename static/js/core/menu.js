@@ -8,17 +8,19 @@
    use); with no company it is the same menu with no numbers. Calendar and reminders is a tab of Staff, Salary advances a tab of
    Claims and advances: neither is an item. Users and access comes with sign-in (slice 16).
    The number on an area is how many Next up rows belong to that area (row.area, hrp/nextup.py) for the company on show (All:
-   every company), red with an alert mark when one of them is overdue. Overview carries the total. */
+   every company), red with an alert mark when one of them is overdue. Overview carries the total.
+   soon: a page pages/placeholders.js still draws (Coming soon, or a Kept here placeholder). Search's Go to (core/search.js)
+   leaves it out; the slice that builds the page drops the flag. */
 const MENU = [
   { key: "overview", label: "Overview", head: false, items: [{ page: "overview", view: "overview", label: "Overview", glyph: "overview" }] },
   { key: "hr", label: "HR", items: [
-    { page: "hr/staff", view: "staff", label: "Staff", glyph: "staff" },
-    { page: "hr/leave", view: "leave", label: "Leave", glyph: "leave" },
-    { page: "hr/claims", view: "claims", label: "Claims and advances", glyph: "claim" },
+    { page: "hr/staff", view: "staff", label: "Staff", glyph: "staff", soon: true },
+    { page: "hr/leave", view: "leave", label: "Leave", glyph: "leave", soon: true },
+    { page: "hr/claims", view: "claims", label: "Claims and advances", glyph: "claim", soon: true },
     { page: "hr/payroll", view: "payroll", label: "Payroll", glyph: "payroll" }] },
   { key: "payments", label: "Payments", items: [
-    { page: "payments/approvals", view: "approvals", label: "Approvals", glyph: "approval" },
-    { page: "payments/to-pay", view: "topay", label: "To pay", glyph: "toPay" },
+    { page: "payments/approvals", view: "approvals", label: "Approvals", glyph: "approval", soon: true },
+    { page: "payments/to-pay", view: "topay", label: "To pay", glyph: "toPay", soon: true },
     { page: "payments/register", view: "entity", label: "Payments register", glyph: "payment" },
     { page: "payments/checklist", view: "checklist", label: "Monthly checklist", glyph: "checklist" },
     { page: "payments/budget", view: "budget", label: "Budget", glyph: "budget" },
@@ -31,10 +33,10 @@ const MENU = [
     { page: "accounting/parties", view: "parties", label: "Customers and suppliers", glyph: "users" },
     { page: "accounting/statutory", view: "statutory", label: "Statutory payables", glyph: "statutory" }],
     sub: { label: "Kept here", items: [
-      { page: "accounting/sales", view: "sales", label: "Sales", glyph: "receipt" },
-      { page: "accounting/purchases", view: "purchases", label: "Purchases", glyph: "inbox" },
-      { page: "accounting/journals", view: "journals", label: "Journals", glyph: "sheet" },
-      { page: "accounting/period-close", view: "close", label: "Period close", glyph: "lock" }] } },
+      { page: "accounting/sales", view: "sales", label: "Sales", glyph: "receipt", soon: true },
+      { page: "accounting/purchases", view: "purchases", label: "Purchases", glyph: "inbox", soon: true },
+      { page: "accounting/journals", view: "journals", label: "Journals", glyph: "sheet", soon: true },
+      { page: "accounting/period-close", view: "close", label: "Period close", glyph: "lock", soon: true }] } },
   { key: "admin", label: "Admin", items: [
     { page: "admin/setup", view: "setup", label: "Setup", glyph: "sliders" },
     { page: "admin/audit-pack", view: "audit", label: "Audit pack", glyph: "pack" },

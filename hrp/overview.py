@@ -296,7 +296,8 @@ ROUTE_WORDS = {"/api/statements": "Imported a bank statement", "/api/sql/apply":
                "/api/upload": "Uploaded a document", "/api/recon/sign-off": "Signed off a bank reconciliation",
                "/api/recon/reopen": "Reopened a bank reconciliation", "/api/payments": "Added a payment",
                "/api/payroll-check": "Checked a payroll workbook", "/api/budget/setup": "Set up a budget",
-               "/api/setup/import": "Imported a setup file", "/api/auditor-export": "Built an auditor package"}
+               "/api/setup/import": "Imported a setup file", "/api/auditor-export": "Built an auditor package",
+               "/api/undo": "Undid a change"}
 
 
 def _words(tx):
@@ -305,7 +306,7 @@ def _words(tx):
         return ROUTE_WORDS[path]
     parts = []
     for tbl, ops in (tx["counts"] or {}).items():
-        if tbl in ("read", "audit"):
+        if tbl in ("read", "audit", "events", "undo"):  # a notification is told of by the change it comes with, not as a change of its own
             continue
         for op, n in ops.items():
             if op in auditread.OPS and op not in ("baseline", "event"):

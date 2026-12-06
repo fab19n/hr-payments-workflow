@@ -145,7 +145,9 @@ async function rankSave(L, moved, ids) {
   finally { RANK.saving = false; }
   rankMarks(RANK.list);  // also a list drawn while it was being saved
   if (failed) return rankNotSaved(L, failed);
-  if (!rankOn(L)) toast(`The new order is saved. ${words}`);  // the list that would say so is no longer on show
+  // Said in a message when the list that would say so is no longer on show, or when it can be undone (the message holds the Undo)
+  const u = undoOffer(r);
+  if (!rankOn(L) || u.undo) toast(`The new order is saved. ${words}`, false, u);
   if (state.view !== "setup" || state.setup.kind !== L.kind) return;  // nothing on show holds this order: nothing to read back or draw again
   const readBack = savedPagePart(() => rankOn(L), async () => {
     L.rows = r.rows; L.saved = r.rows.map(x => x.id); L.flash = moved;

@@ -17,6 +17,8 @@ document.addEventListener("click", async ev => {
     if (ds.tbPick) return tbPick(ds.tbPick);
     if (ds.tbAdd) { ev.preventDefault(); return tbAddCompany(); }
     if (ds.tbGo) { ev.preventDefault(); tbClose(false); return menuGo(ds.tbGo); }
+    if (ds.cpOpen) return cpOpen(t);  // the top bar's search box opens the palette (core/search.js)
+    if (ds.bellOpen) return bellOpen(t);  // the top bar's bell opens the notifications (core/bell.js)
     if (ds.view) return go(ds.view, ds.entity);
     if (ds.goField) { ev.preventDefault(); const f = document.getElementById(ds.goField); f?.scrollIntoView?.({ block: "center" }); return f?.focus?.(); }
     if (ds.copyDetails !== undefined) return copyDetails(ds.copyDetails);
@@ -304,7 +306,7 @@ document.addEventListener("click", async ev => {
     if (ds.editPayee) { if (!(await mayLeave())) return; return await editPayee(ds.editPayee); }
     if (ds.addMonth) {
       const month = state.month, r = await api(`/api/payees/${ds.addMonth}/add-to-month`, { json: { month } });
-      toast(r.opened ? `${monthName(month)} is set up: its checklist and recurring payments were added` : `Added to ${monthName(month)}`);
+      toast(r.opened ? `${monthName(month)} is set up: its checklist and recurring payments were added` : `Added to ${monthName(month)}`, false, undoOffer(r));
       return afterSaved(render);
     }
     if (t.id === "buildPack") return await packBuild();  // the Audit pack page (pages/audit.js)

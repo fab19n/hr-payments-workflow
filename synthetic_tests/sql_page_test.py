@@ -249,6 +249,7 @@ const out = {};
   await run(`sqUndo({ id: ${fx.id202}, doc: "PV2610-202", made: true })()`); await pause(); out.undoKept = el("toast").textContent;
   replies[`/api/sql/entries/${fx.id202}/unlink`] = { ok: true, removed: true, doc_no: "PV2610-202" };
   await run(`sqUndo({ id: ${fx.id202}, doc: "PV2610-202", made: true })()`); await pause(); out.undoGone = el("toast").textContent;
+  out.undoSent = posts.filter(p => p[1] === `/api/sql/entries/${fx.id202}/unlink`).map(p => p[2]);
   // A question left armed doesn't come back when the page is opened again from another page
   await click({}, "sqlCreateAll"); run('render.last = "overview:0"'); out.backAsk = await show(fx.exq, true);
   // Ignore and Create payment say what they did
@@ -370,9 +371,11 @@ if o:
     check("Create payments for all: Yes pressed twice while it is on its way sends it once", o["twice"] == 1, o["twice"])
     check("...refused: it says why, and the question goes (the list is read again, never left armed)",
           o["refusedToast"] == "Refused for the test" and "Create 2 payments?" not in o["refusedAsk"], (o["refusedToast"], "Create 2 payments?" in o["refusedAsk"]))
-    check("Undo of Create payment says what the server did: the payment stays when something is on it, or was removed",
-          o["undoKept"] == "Undone. PV2610-202 is not linked; the payment made from it stays, because something is on it now (a matched bank line or a document)."
-          and o["undoGone"] == "Undone. PV2610-202 is not linked, and the payment made from it was removed.", (o["undoKept"], o["undoGone"]))
+    check("Undo of Create payment says what the server did: the payment stays when something is on it, or was removed (under the shared title Undone)",
+          o["undoKept"] == "PV2610-202 is not linked; the payment made from it stays, because something is on it now (a matched bank line or a document)."
+          and o["undoGone"] == "PV2610-202 is not linked, and the payment made from it was removed.", (o["undoKept"], o["undoGone"]))
+    check("...each Undo is kept in the trail with its reason, Undone from the message (slice 10)",
+          o["undoSent"] == [{"reason": "Undone from the message"}] * 2, o["undoSent"])
     check("a question left armed doesn't come back when the page is opened again", "Create 2 payments?" not in o["backAsk"] and 'id="sqlCreateAll"' in o["backAsk"])
     check("while reading, the skeleton sits over the preview shown, dimmed", "Reading the folder…" in o["readingOver"] and 'class="sq-dim" inert' in o["readingOver"] and "PV2610-213" in o["readingOver"])
     check("a fetch that fails keeps the preview and the payment picked in it", "PV2610-213" in o["keptAfterFetch"] and o["pickAfterFetch"] == water, o["pickAfterFetch"])

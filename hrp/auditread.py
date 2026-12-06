@@ -33,10 +33,11 @@ TABLE_LABELS = {
     "statement_line_payments": ("Bank line link", "bank line links"),
     "recon_pairs": ("No money moved pair", "no money moved pairs"),
     "recon_reopens": ("Month reopened", "months reopened"),
+    "events": ("Notification", "notifications"),
     # events
     "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"), "export": ("Export", "exports"),
     "settings": ("Setting", "settings"), "audit": ("Audit trail", "audit trail notes"), "read": ("Opened file", "opened files"),
-    "restore": ("Put back", "records put back"),
+    "restore": ("Put back", "records put back"), "undo": ("Undo", "undos"),
 }
 SOURCES = {"user": "You", "auto": "Automatic", "import": "Import", "migration": "Update", "seed": "Starting data",
            "system": "System", "outside": "Outside this app"}
@@ -64,6 +65,7 @@ RECORD_GROUPS = {
                         "parties", "gl_accounts", "statutory_accounts"), ("setup export",)),
     "setting": ("Settings", ("app_settings", "settings"), ()),
     "restore": ("Put back", ("restore",), ()),
+    "undo": ("Undo", ("undo",), ()),
     "audit": ("Audit trail", ("audit",), ("audit trail export",)),
 }
 OPS = {"insert": "Added", "update": "Changed", "delete": "Removed", "baseline": "As it stood", "event": "Done"}
@@ -115,6 +117,8 @@ FIELD_LABELS = {
     # a record put back (restore.put_back's event)
     "record": "Record", "from_entry": "Put back from entry", "from_row": "Trail row of the delete", "as_key": "Put back as", "deleted_at": "Deleted",
     "with": "Put back with it",
+    # an undo (undo.apply's event): the entry it reversed, what kind of change it was and the records it put back
+    "of_entry": "Undid entry", "records": "Records",
     # an audit pack built (app._pack_event): its file and what built it
     "file": "File", "sha256": "Fingerprint (SHA-256)", "size": "Size in bytes", "via": "Built for", "today": "Statuses worked out on",
     "generated": "Generated (printed on the cover)", "trail_entry": "Audit trail entry (printed on the cover)",
@@ -190,7 +194,8 @@ def describe_row(r, names, show=False):
     out = {"id": r["id"], "at": r["at"], "table": tbl, "table_label": _label(tbl), "op": op, "op_label": OPS[op],
            "key": r["row_key"], "entity_id": r["entity_id"], "record": _record_name(after or before, r["row_key"]), "fields": []}
     if op == "event":
-        out["record"] = r["row_key"]
+        # an undo is kept under the token of the entry it undid (undo.apply): named here by that entry's number
+        out["record"] = f"Entry {after.get('of_entry')}" if tbl == "undo" and isinstance(after, dict) else r["row_key"]
         out["fields"] = [{"name": k, "label": field_label(k), "before": None, "after": mask(tbl, k, v, show)} for k, v in (after or {}).items()]
         return out
     keys = list((after or before or {}).keys())
@@ -290,7 +295,29 @@ def entries(con, f, limit=50):
         where.append("t.id < ?"); args.append(int(f["before_id"]))
     rows = _fetch(con, f"SELECT * FROM audit_tx t WHERE {' AND '.join(where)} ORDER BY t.id DESC LIMIT ?", args + [limit + 1])
     comp = _companies(con)
-    return {"entries": [_tx_out(t, comp) for t in rows[:limit]], "more": len(rows) > limit}
+    out = [_tx_out(t, comp) for t in rows[:limit]]
+    _undo_marks(con, out)
+    return {"entries": out, "more": len(rows) > limit}
+
+
+def _undo_marks(con, out):
+    """Marks entries undone by Undo (undone_in: the undo's entry) and the undos themselves (undid: the entry undone)."""
+    ids = [e["id"] for e in out]
+    if not ids:
+        return
+    marks = ", ".join("?" * len(ids))
+    found = con.execute(f"""SELECT CAST(json_extract(r.after, '$.of_entry') AS INTEGER), t.id FROM audit_row r JOIN audit_tx t ON t.token = r.token
+                            WHERE r.tbl = 'undo' AND r.op = 'event'
+                            AND (t.id IN ({marks}) OR CAST(json_extract(r.after, '$.of_entry') AS INTEGER) IN ({marks}))""", ids + ids).fetchall()
+    undone = {of: by for of, by in found}
+    undid = {}
+    for of, by in found:
+        undid.setdefault(by, []).append(of)
+    for e in out:
+        if e["id"] in undone:
+            e["undone_in"] = undone[e["id"]]
+        if e["id"] in undid:
+            e["undid"] = sorted(undid[e["id"]])
 
 
 def _fetch(con, sql, args=()):
@@ -316,6 +343,7 @@ def entry(con, tx_id, show=False):
     base = [r for r in rows if r["op"] == "baseline"]
     shown = [r for r in rows if r["op"] != "baseline"] + base[:BASELINE_SHOWN]
     out = _tx_out(tx, _companies(con))
+    _undo_marks(con, [out])
     out["changes"] = [describe_row(r, names, show) for r in shown]
     out["not_shown"] = max(0, len(base) - BASELINE_SHOWN)
     out["prev_hash"], out["hash"] = tx["prev_hash"], tx["hash"]

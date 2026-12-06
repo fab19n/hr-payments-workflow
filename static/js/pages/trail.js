@@ -52,7 +52,7 @@ function restoreHtml(ch, shownKey) {
 // An entry's row: what it did and why, then how, who, which company and when. Sealed late is explained once the entry is opened.
 function entryHead(e) {
   return `${icon("chevronRight", "ap-chev")}<span class="tr-what"><b>${esc(e.headline)}</b>${e.reason ? `<span class="note">Why: ${esc(e.reason)}</span>` : ""}</span>
-    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span><span>${esc(e.actor)}</span>${e.company ? `<span class="pill grey">${esc(e.company)}</span>` : ""}${e.late ? `<span class="pill warn">Sealed late</span>` : ""}<span class="mono muted">${esc(fmtWhen(e.at))}</span></span>`;
+    <span class="tr-who"><span class="pill ${SRC_TONE[e.source] ?? "grey"}">${esc(e.source_label)}</span><span>${esc(e.actor)}</span>${e.company ? `<span class="pill grey">${esc(e.company)}</span>` : ""}${e.late ? `<span class="pill warn">Sealed late</span>` : ""}${e.undone_in ? `<span class="pill grey">Undone in entry ${esc(e.undone_in)}</span>` : ""}${e.undid ? `<span class="pill grey">Undid entry ${esc(e.undid.join(", "))}</span>` : ""}<span class="mono muted">${esc(fmtWhen(e.at))}</span></span>`;
 }
 const entryHtml = e => `<div class="tr-row" id="tx-${e.id}"><button type="button" class="tr-head" data-tx="${e.id}"${e.late ? ` data-late="1"` : ""} aria-expanded="false">${entryHead(e)}</button><div class="tr-body" hidden></div></div>`;
 const SEALED_LATE = "Sealed late: sealed at a later start, after the app stopped unexpectedly. The entry is complete and in order; it was sealed to the trail when the app next opened.";
@@ -445,11 +445,12 @@ async function restoreGo(rowId, btn) {
   }
   finally { restoreGo.busy = false; }
   if (here()) closeDrawer(true);
-  toast(`${r.label} put back${r.same_id ? "" : ` as #${r.id}`}`);
-  return afterSaved(async o => {
+  const again = async o => {
     if (["checklist", "reminders", "payees"].includes(r.kind)) await reloadMeta(); else await afterSetupChange(r.kind);
     return render(o);
-  });
+  };
+  toast(`${r.label} put back${r.same_id ? "" : ` as #${r.id}`}`, false, undoOffer(r, () => again));
+  return afterSaved(again);
 }
 
 // The Overview says when the trail needs attention (changes made outside the app, a records.db behind or rebuilt).

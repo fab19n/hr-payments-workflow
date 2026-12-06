@@ -154,6 +154,31 @@ with sqlite3.connect(config.DB_PATH) as r:
 check("a backup is an event with the zip's fingerprint", ev and json.loads(ev[0])["sha256"] == audit.file_sha256(Path(out["file"]))
       and json.loads(ev[0])["encrypted"] is False)
 
+# An Undo (slice 10): the undo is an entry of its own, sealed and chained like any other, with the reason the server gives it;
+# the trail shows each entry undone and each undo, and the Undo filter finds the undo. The offers table (update 48) and the
+# notifications' read marker (update 47) are kept out of the trail: no triggers, no baseline rows; events have the capture
+# trigger and the guards.
+added = call("post", "/api/payments", json={"entity_id": 1, "month": "2026-10", "description": "Sample undone", "category": "other", "amount": 3})
+was = last_tx()
+n = tx_count()
+u = call("post", "/api/undo", json={"offers": added["undo"]["offers"]})
+t = last_tx()
+check("an undo is one new entry, chained to the last, by the person, with the server's reason",
+      tx_count() == n + 1 and t["prev_hash"] == was["hash"] and t["route"] == "/api/undo" and t["source"] == "user"
+      and t["reason"] == f"Undo of entry {was['id']}: payment added" and u["entry"] == t["id"], (dict(t), u))
+e = call("get", f"/api/audit/tx/{was['id']}")
+eu = call("get", f"/api/audit/tx/{t['id']}")
+listed = {x["id"]: x for x in call("get", "/api/audit?rec=undo")["entries"]}
+check("the trail marks the change 'Undone in entry M' and the undo 'Undid entry N'; the Undo filter finds the undo",
+      e.get("undone_in") == t["id"] and eu.get("undid") == [was["id"]] and t["id"] in listed and was["id"] not in listed
+      and any(ch["table_label"] == "Undo" for ch in eu["changes"]), (e.get("undone_in"), eu.get("undid"), list(listed)))
+with sqlite3.connect(config.DB_PATH) as r:
+    trig = {x[0] for x in r.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
+    base = r.execute("SELECT COUNT(*) FROM audit_row WHERE tbl IN ('undo_offers', 'event_reads')").fetchone()[0]
+check("updates 47 and 48: the offers and the read marker have no trigger and no row in the trail; events has its capture and guards",
+      not any(x.startswith(("audit_undo_offers", "audit_event_reads")) for x in trig) and base == 0
+      and {"audit_events_i", "audit_guard_events_u", "audit_guard_events_d"} <= trig, sorted(x for x in trig if "event" in x or "undo" in x))
+
 # ---------- 3. nothing unattributed, nothing unsealed, the chain checks out ----------
 with db.connect() as r:
     v = audit.verify(r)

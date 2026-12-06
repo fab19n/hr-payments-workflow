@@ -165,7 +165,7 @@ fixture = {"exa": EXA, "exh": EXH, "month": M, "routes": {
     # the Overview's cards (slice 1), each on its own route, for EXA's Overview
     **{f"/api/overview/{k}?month={M}&entity_id={EXA}": j("get", f"/api/overview/{k}?month={M}&entity_id={EXA}")
        for k in ("attention", "checklist", "due", "funds", "bank", "pl", "customers", "suppliers", "leave", "dates", "headcount", "requests", "rollover", "activity")}},
-    "wb_doc": wb_docs[0]["id"], "salary": salary_pay, "unpaid": unpaid_pay, "nosql": nosql_pay, "here_pay": here_pay}
+    "wb_doc": wb_docs[0]["id"], "task": wb_task["id"], "salary": salary_pay, "unpaid": unpaid_pay, "nosql": nosql_pay, "here_pay": here_pay}
 fx = tmp / "fixture.json"
 fx.write_text(json.dumps(fixture), encoding="utf-8")
 
@@ -221,6 +221,19 @@ const out = {};
   out.here = await show("entity", fx.exh);
   run(`openPayment(${fx.here_pay})`); out.here_drawer = el("drawer").innerHTML;
   run(`closeDrawer(true)`);
+  // a link, the bell or Recent for a payment or checklist item removed since says so, once (an item still there says nothing)
+  const link = async (view, addr, mark) => { el("toast").textContent = "";
+    run(`state.view = "${view}"; state.entity = ${fx.exa}; state.month = "${fx.month}"; state.day = dayKey(); state.reg = null; state.cl = null;
+         state.addr = { all: false, id: ${addr.id ? `"${addr.id}"` : "null"}, params: ${JSON.stringify(addr.params || {})} }; state.openPayment = ${addr.id ? +addr.id : "null"}; state.mark = ${mark || "null"}`);
+    await run("render()"); const said = el("toast").textContent;
+    el("toast").textContent = ""; await run("render()"); const again = el("toast").textContent; run("closeDrawer(true)"); return { said, again }; };
+  out.gone_pay = await link("entity", { id: 99999 });
+  out.gone_pay_ok = await link("entity", { id: fx.unpaid });
+  out.gone_pays = await link("entity", { params: { pay: "99998,99999" } }, `{ pay: x => [99998, 99999].includes(x.id) }`);
+  out.gone_pay_some = await link("entity", { params: { pay: `99999,${fx.unpaid}` } }, `{ pay: x => [99999, ${fx.unpaid}].includes(x.id) }`);
+  out.gone_task = await link("checklist", { params: { task: "99999" } }, `{ task: t => [99999].includes(t.id) }`);
+  out.gone_tasks = await link("checklist", { params: { task: "99998,99999" } }, `{ task: t => [99998, 99999].includes(t.id) }`);
+  out.gone_task_ok = await link("checklist", { params: { task: "7" } }, `{ task: t => [${fx.task}].includes(t.id) }`);
   out.cl = await show("checklist", fx.exa);
   out.cl_addr0 = run("currentAddr()");
   run(`clPick("missing")`); out.missing = { panel: el("clPanel").innerHTML, addr: run("currentAddr()"), tabs: el("clTabs").innerHTML };
@@ -334,6 +347,18 @@ check("...and its payment opens read only: fields disabled, no upload, replace, 
       re.search(r'<input id="pf-amount" type="number" step="0\.01"[^>]* value="45" disabled>', hd) and "data-upload" not in hd and "data-remove-doc" not in hd
       and "data-pd-menu" not in hd and "Save details" not in hd and "deletePayment" not in hd and "so this payment is read only" in hd
       and "Read only: the month is filed" in hd, hd[:500])
+
+# ---------- a link to a payment or checklist item removed since ----------
+check("a link for a payment that is no longer in the records says so, once, and opens nothing",
+      o["gone_pay"]["said"] == "That payment is no longer in the records." and o["gone_pay"]["again"] == "", o["gone_pay"])
+check("...a payment that is there says nothing", o["gone_pay_ok"]["said"] == "", o["gone_pay_ok"])
+check("...several payments, none of them there, say so in the plural; some of them there, nothing",
+      o["gone_pays"]["said"] == "Those payments are no longer in the records." and o["gone_pays"]["again"] == "" and o["gone_pay_some"]["said"] == "",
+      (o["gone_pays"], o["gone_pay_some"]))
+check("...a checklist item is said the same way, once; one that is there says nothing",
+      o["gone_task"]["said"] == "That checklist item is no longer in the records." and o["gone_task"]["again"] == ""
+      and o["gone_tasks"]["said"] == "Those checklist items are no longer in the records." and o["gone_task_ok"]["said"] == "",
+      (o["gone_task"], o["gone_tasks"], o["gone_task_ok"]))
 
 # ---------- the checklist ----------
 T = [t for t in month["tasks"] if not t["waiting"]]

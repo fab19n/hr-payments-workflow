@@ -418,8 +418,8 @@ async function stAppliesSave() {
   if (JSON.stringify([...off].sort()) === JSON.stringify([...A.off].sort())) return toast("Nothing has changed.");
   const reason = $("#sa-reason")?.value.trim(), body = { entity_id: A.entity, not_applying: off };
   if (reason) body.reason = reason;
-  await api("/api/statutory/applies", { json: body });
-  toast("Saved");
+  const r = await api("/api/statutory/applies", { json: body });
+  toast("Saved", false, undoOffer(r));
   return afterSaved(o => render(o));
 }
 
@@ -539,6 +539,16 @@ async function whySubmit() {
 // After a company, bank account, payment type, document type, matching words, customer or supplier, or GL account
 // change: the page's copy of them is read again (the labels and pickers), and a company stopped or deleted while it was
 // showing gives way to the first one in use.
+// An Undo of a Setup change reads the records' overview again too, as the change did (the record may be back in the pickers, or gone).
+// The record's dialog the change left on show (id: the record), when it still is once the undo is kept (not closed, nor another record
+// opened, since Undo was clicked), is opened again with what the records hold now, what is typed in it kept, as after a save; or closed,
+// when the Undo took the record off again (res.gone) and nothing is typed in it. It never shows what was undone.
+const suUndoAgain = (kind, id) => () => {
+  const D = state.setup.drawer, mine = id != null && drawerShown() && !!D && D.kind === kind && String(D.id) === String(id);
+  const still = mine ? suDialog(() => state.setup.drawer) : () => false;
+  return { refresh: async o => { await afterSetupChange(kind); return render(o); },
+    reopen: res => !still() ? null : res.gone ? (drawerDirty() ? null : closeDrawer(true)) : openSetup(kind, id, { force: true, keep: drawerEdits }) };
+};
 async function afterSetupChange(kind) {
   if (!["entities", "accounts", "payment_types", "doc_types", "guess_words", "hint_words", "filing_words", "parties", "gl_accounts"].includes(kind)) return;
   state.meta = await readMeta();
@@ -760,7 +770,7 @@ async function setupSave() {
     const { r, own } = await suSendSave(D, `/api/setup/${D.kind}`, { json: body });
     if (!r) return;
     D.saved = true;
-    toast(`${spec.label} added`);
+    toast(`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id)));
     return afterSaved(async o => { await afterSetupChange(D.kind); return render(o); },
       () => r.id != null ? openSetup(D.kind, r.id, { force: true, keep: drawerEdits }) : drawerDirty() ? null : closeDrawer(true), { here: () => own });
   }
@@ -772,7 +782,7 @@ async function setupSave() {
   }
   const { r, own } = await suSendSave(D, `/api/setup/${D.kind}/${D.id}`, { method: "PATCH", json: { fields: changed } });
   if (!r) return;
-  toast("Saved");
+  toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)));
   return afterSaved(async o => { await afterSetupChange(D.kind); return render(o); }, () => openSetup(D.kind, D.id, { force: true, notes: r.notes, keep: drawerEdits }), { here: () => own });
 }
 // Sends a record dialog's Save. {r: the answer, own: whether the dialog is still the one on show}. Refused (or no clear answer): said in
@@ -812,15 +822,15 @@ async function setupAct(act, btn) {
   return askWhy(btn, label, async (reason, used) => {
     const still = suDialog(() => state.setup.drawer);
     if (act === "delete") {
-      await api(`/api/setup/${D.kind}/${D.id}`, { method: "DELETE", json: { reason } });
+      const r = await api(`/api/setup/${D.kind}/${D.id}`, { method: "DELETE", json: { reason } });
       if (still()) closeDrawer(true);  // a dialog opened meanwhile is left alone
-      toast(`${spec.label} deleted`);
+      toast(`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind, D.id)));
       return afterSaved(async o => { await afterSetupChange(D.kind); return render(o); });
     }
-    await api(`/api/setup/${D.kind}/${D.id}/${act}`, { json: { reason } });
+    const r = await api(`/api/setup/${D.kind}/${D.id}/${act}`, { json: { reason } });
     const own = still();
     used();
-    toast(act === "stop" ? "Stopped. Its history stays." : "In use again");
+    toast(act === "stop" ? "Stopped. Its history stays." : "In use again", false, undoOffer(r, suUndoAgain(D.kind, D.id)));
     return afterSaved(async o => { await afterSetupChange(D.kind); return render(o); }, () => openSetup(D.kind, D.id, { force: true, keep: drawerEdits }), { here: () => own });
   }, { note, glyph: { stop: "eyeOff", use: "eye", delete: "trash" }[act], danger: act === "delete" });
 }

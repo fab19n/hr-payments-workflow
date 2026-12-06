@@ -125,6 +125,9 @@ const unusedPage = (view = state.view, e = state.meta && ent()) => { const r = P
 function switchedNote(name, e, plural) {
   toast(`${name} ${plural ? "aren't" : "isn't"} used for ${e.code} (${keptLabel(e)}). Showing ${e.code}'s Overview.`, false, { title: `Switched to ${e.code}`, glyph: "company", tone: "brand", refocus: "#tb-mb-company" });
 }
+// A link, the bell, Recent or Next up named a payment or checklist item that is no longer in the records (removed since the link was made):
+// said once, by the page that would have opened it. what: "That payment is", "Those checklist items are".
+function goneNote(what) { toast(`${what} no longer in the records.`, false, { glyph: "alert", tone: "brand" }); }
 // The card: what the page is, why this company has no use for it, and a way to a company that does.
 function unusedCard(view = state.view, e = ent()) {
   const r = PAGE_RULES[view]; if (!r || !e) return "";
