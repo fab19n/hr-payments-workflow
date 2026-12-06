@@ -142,6 +142,8 @@ async function checklistDraw(page, main) {
   // Opened from Before you print, Next up or a count to fix a checklist item: it is brought into view and marked for a moment.
   const { mark } = state;
   state.mark = null;
+  const asked = mark?.task && state.addr?.params?.task ? String(state.addr.params.task).split(",").length : 0;  // items the link named, none of them in the records now
+  if (asked && !d.tasks.some(mark.task)) goneNote(asked === 1 ? "That checklist item is" : "Those checklist items are");
   flash(mark?.task ? d.tasks.filter(mark.task).map(t => $(`#task-${t.id}`)) : []);
 }
 

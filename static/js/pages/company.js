@@ -194,10 +194,16 @@ async function entityDraw(page, main) {
       <div id="regPanel" role="tabpanel" tabindex="0" aria-labelledby="reg-tab-${tab}">${regPanelHtml(d)}</div>
     </section>`;
   // What was typed in the open payment and not saved yet stays after the refresh (an upload, a save).
-  if (state.openPayment) openPayment(state.openPayment, unsavedEdits());
+  if (state.openPayment) {
+    // A link, the bell or Recent for a payment removed since: said once (a dialog already open that loses its payment closes without it).
+    if (!d.payments.some(p => p.id === state.openPayment) && !dlgDrawerOpen()) goneNote("That payment is");
+    openPayment(state.openPayment, unsavedEdits());
+  }
   // Opened from Before you print, Next up or a count to fix some payments: they are brought into view and marked for a moment.
   const { mark } = state;
   state.mark = null;
+  const asked = mark?.pay && state.addr?.params?.pay ? String(state.addr.params.pay).split(",").length : 0;  // payments the link named, none of them in the records now
+  if (asked && !d.payments.some(mark.pay)) goneNote(asked === 1 ? "That payment is" : "Those payments are");
   flash(mark?.pay ? d.payments.filter(mark.pay).map(p => $(`#pay-${p.id}`)) : []);
 }
 
