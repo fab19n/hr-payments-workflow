@@ -465,6 +465,11 @@ check("the panel is 420 px under the bell, below the search palette and above th
 check("the panel and its rows are on the board's panel colour, unread rows tinted apart from it in both themes, and the number fades while it is open",
       "overflow: hidden; background: var(--surface);" in part and ".nt-row { display: flex;" in part and "background: var(--surface); }" in part[part.find(".nt-row {"):part.find(".nt-row {") + 220]
       and ".nt-row.unread { background: light-dark(#F7F9FE, #162033); }" in part and ".tb-bell.seen .tb-bell-n { opacity: 0; }" in part and ".tb-bell-n { transition: opacity .2s ease-out; }" in part)
+forced = part[part.find("@media (forced-colors: active) {"):]
+forced = forced[:forced.find("\n}\n") + 3]
+check("in Windows high contrast the unread dot, the numbers and the tiles are drawn in system colours and an unread row has a bar",
+      ".nt-dot, .nt-count, .tb-bell-n { forced-color-adjust: none; background: Highlight; color: HighlightText; }" in forced
+      and ".nt-tile { forced-color-adjust: none;" in forced and ".nt-row.unread { border-inline-start: 4px solid Highlight;" in forced, forced)
 check("on a phone the panel is full width", ".nt-panel { top: 0; left: 0; right: 0; width: 100%; max-width: none;" in narrow)
 check("the badge is hidden at 0", ".tb-bell-n[hidden] { display: none; }" in part)
 

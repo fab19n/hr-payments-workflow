@@ -2383,6 +2383,13 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
 .nt-dot { width: 8px; height: 8px; border-radius: 99px; background: var(--accent); margin-top: 6px; flex: none; }
 @keyframes ntDotOut { to { opacity: 0; transform: scale(.4); } }
 .nt-fading .nt-dot { animation: ntDotOut .2s ease-in both; }
+/* Windows high contrast: backgrounds are replaced, so the unread dot, the numbers and the tiles are drawn in system colours (the dot is
+   the only mark of an unread row besides its weight). */
+@media (forced-colors: active) {
+  .nt-dot, .nt-count, .tb-bell-n { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .nt-tile { forced-color-adjust: none; background: Canvas; color: CanvasText; border: 1px solid CanvasText; --glyph-tint: CanvasText; }
+  .nt-row.unread { border-inline-start: 4px solid Highlight; padding-inline-start: 14px; }
+}
 .nt-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 18px; color: var(--muted); font-size: 13px; }
 .nt-more button { font-weight: 600; text-decoration: none; cursor: pointer; min-height: 32px; }
 .nt-state { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 18px; text-align: center; }
