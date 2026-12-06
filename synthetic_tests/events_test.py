@@ -364,6 +364,11 @@ key1 = top["id"]
 n_unread = lst["unread"]
 check("...counted in the unread number", j("get", "/api/events/count")["unread"] == n_unread >= 1)
 check("...and never stored", not q("SELECT 1 FROM events WHERE kind = 'trail'"))
+n_stored = q("SELECT COUNT(*) AS n FROM events")[0]["n"]
+last_id = [x["id"] for x in lst["rows"] if not x.get("computed")][-1]
+later = j("get", f"/api/events?before={last_id}")
+check("the total counts stored events only, with the attention row on top or not, so a later page gives the same total as the first",
+      lst["total"] == n_stored and later["total"] == n_stored and not any(x.get("computed") for x in later["rows"]), (lst["total"], later["total"], n_stored))
 j("post", "/api/events/read", json={"ids": [top["id"]]})
 check("marked read, it stays, read", (lambda r: r["rows"][0]["id"] == key1 and not r["rows"][0]["unread"] and r["unread"] == n_unread - 1)(j("get", "/api/events")))
 with sqlite3.connect(config.DB_PATH) as raw:

@@ -170,7 +170,7 @@ const LIST = { rows: [
   EV(9, { title: "Document uploaded to Studio rent", body: "KLM · Payment for October 2026.", glyph: "upload", kind: "upload", go: { view: "entity", entity_id: 1, month: "2026-10", payment_id: 41 } }),
   EV(8, { title: "SQL amount changed for EXAMPLE POWER", tone: "warn", kind: "sql_amount", entity_id: 2, entity: "NOP", body: "NOP · The payment and SQL amounts now differ. Open SQL import to see them.", go: { view: "sql", entity_id: 2, month: "2026-10" } }),
   EV(7, { title: "Audit trail checked", body: "4,812 entries, chain intact.", glyph: "verified", entity_id: null, entity: null, unread: false, at: "2025-03-02T10:00:00", go: { view: "trail" } })],
-  unread: 3, more: false, total: 4 };
+  unread: 3, more: false, total: 3 };
 
 (async () => {
   const E = mkEnv(""), { run, loc } = E;
@@ -316,6 +316,14 @@ const LIST = { rows: [
   ok("Show 50 more reads the next 50, before the last one shown", lists().length === 1 && lists()[0].url === "/api/events?limit=50&before=151", lists().map(a => a.url));
   await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: Array.from({ length: 50 }, (_, i) => EV(150 - i, { unread: false })), unread: 0, more: true, total: 120 });
   ok("...added below, the focus on the first of them, and the line says 100 of 120", titles().length === 100 && /Showing 100 of 120\./.test(rowsHtml()) && active() === "50", active());
+  key(layer().querySelector(".nt-panel"), "Escape"); await settle();
+  // the attention row on top: it is no stored event, so 101 stored events read 'of 101' on every page
+  click(bell); await settle();
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: [LIST.rows[0], ...Array.from({ length: 50 }, (_, i) => EV(500 - i, { unread: false }))], unread: 1, more: true, total: 101 });
+  ok("with the attention row on top: 'Showing 50 of 101.'", /Showing 50 of 101\./.test(rowsHtml()), rowsHtml().slice(-200));
+  click($("[data-nt-more]")); await settle();
+  await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: Array.from({ length: 50 }, (_, i) => EV(450 - i, { unread: false })), unread: 1, more: true, total: 101 });
+  ok("...Show 50 more: 'Showing 100 of 101.' (not 100 of 100)", /Showing 100 of 101\./.test(rowsHtml()) && !/of 100\./.test(rowsHtml()), rowsHtml().slice(-200));
   key(layer().querySelector(".nt-panel"), "Escape"); await settle();
   click(bell); await settle();
   await answerAll(a => a.url.startsWith("/api/events?"), 200, { rows: [EV(300, { unread: true }), ...Array.from({ length: 49 }, (_, i) => EV(299 - i, { unread: false }))], unread: 1, more: true, total: 120 });

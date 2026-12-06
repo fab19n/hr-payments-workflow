@@ -78,7 +78,7 @@ function bellListHtml() {
       ? "Nothing unread. Every notification here has been read." : BELL_EMPTY}</span></div>`;
   }
   let h = rows.map(bellRowHtml).join("");
-  const stored = BELL.rows.filter(r => !r.computed).length, of = BELL.total - BELL.rows.length + stored;
+  const stored = BELL.rows.filter(r => !r.computed).length, of = Math.max(BELL.total, stored);  // total counts stored events only, on every page
   if (BELL.more) {
     h += `<div class="nt-more"><span>Showing ${fmtCount(stored)} of ${fmtCount(of)}.</span>`
       + (BELL.moreErr ? ` <span role="alert">${esc(BELL.moreErr)}</span>` : "")
@@ -143,7 +143,7 @@ function bellRead(more) {
     const got = Array.isArray(r?.rows) ? r.rows : [];
     const was = BELL.rows.length;
     BELL.rows = more ? [...BELL.rows, ...got.filter(x => !x.computed)] : got;
-    Object.assign(BELL, { loading: false, moreBusy: false, err: null, more: !!r.more, total: +r.total || BELL.rows.length });
+    Object.assign(BELL, { loading: false, moreBusy: false, err: null, more: !!r.more, total: +r.total || BELL.rows.filter(x => !x.computed).length });
     if (n === BELL.seq) bellBadge(r.unread);
     BELL.countAt = Date.now();
     bellPaint();

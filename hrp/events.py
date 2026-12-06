@@ -197,10 +197,11 @@ def unread(con):
 
 def listing(con, before=None, limit=PAGE_SIZE):
     """A page of events, newest first, each with its company's code and whether it is unread; the computed rows on top of the
-    first page. {rows, unread, more, total}."""
+    first page. {rows, unread, more, total}; total is the number of stored events on every page, the computed rows not among them,
+    so a page read later gives the same total as the first."""
     m = marker(con)
     rows = [] if before else [dict(r, unread=not _is_read(m, r)) for r in computed(con)]
-    more, total = False, len(rows)
+    more, total = False, 0
     if ready(con):
         got = con.execute("""SELECT v.*, e.code AS entity FROM events v LEFT JOIN entities e ON e.id = v.entity_id
                              WHERE (? IS NULL OR v.id < ?) ORDER BY v.id DESC LIMIT ?""", (before, before, limit + 1)).fetchall()
