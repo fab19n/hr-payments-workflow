@@ -395,6 +395,17 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
     !!layer() && loc.hash === hashBefore && run("__drawn.length") === drawnBeforeAdd && E.asks.length === n + 1, loc.hash);
   await answer(n, { ...RENT, q: "add a pay", groups: [] }); await settle();
   ok("...the answer's first row then opens: Add a payment, on the company's register", !layer() && run("state.view") === "entity" && loc.hash === "#/KLM/2026-10/payments/register", loc.hash);
+  // In a filed month the register draws no Add a payment button: the action says why nothing opened, not nothing.
+  run("globalThis.__toasts = []; toast = (m, bad) => { globalThis.__toasts.push(m); };");
+  const filedBanner = mk("div", "filedBanner", E.content); filedBanner.className = "banner ok filed";
+  ctrlK(prevM); await settle();
+  n = E.asks.length; await type("add a pay", 20); key(input(), "Enter"); await settle(); await answer(n, { ...RENT, q: "add a pay", groups: [] }); await settle();
+  ok("Add a payment in a filed month opens the register and says why no form opened", !layer() && run("__toasts.length") === 1
+    && /is filed, so no payment can be added/.test(run("__toasts[0]")) && run("__added") === 0, run("__toasts"));
+  filedBanner.remove(); run("__toasts = []");
+  ctrlK(prevM); await settle();
+  n = E.asks.length; await type("add a pay", 20); key(input(), "Enter"); await settle(); await answer(n, { ...RENT, q: "add a pay", groups: [] }); await settle();
+  ok("...and says nothing in a month that isn't filed", run("__toasts.length") === 0, run("__toasts"));
   ctrlK(prevM); await settle();
   n = E.asks.length; await type("budget"); await answer(n, { ...RENT, q: "budget", groups: [] });
   ok("Go to rows are matched by their words too", titles().includes("Budget"), titles());

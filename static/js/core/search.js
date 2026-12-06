@@ -49,7 +49,8 @@ const cpCodes = () => { const c = cpLive().map(e => e.code); return c.length > 1
 // Add leave (13), New claim (14), Print approval form and Upload a signed form (11).
 const CP_ACTIONS = [
   { key: "add-payment", glyph: "plus", title: "Add a payment", page: "payments/register", needs: true, sub: () => "Opens the new payment form",
-    run: () => { const e = cpEnt(); return navigate(e ? goPlace("entity", e.id) : homePlace(), { fresh: true, then: () => $("#addPayment") ? addPaymentDrawer() : null }); } },
+    run: () => { const e = cpEnt(); return navigate(e ? goPlace("entity", e.id) : homePlace(), { fresh: true, then: () => $("#addPayment") ? addPaymentDrawer() : $(".banner.filed")
+      ? toast("This month is filed, so no payment can be added to it. Reopen it on the Monthly checklist first.") : null }); } },
   { key: "sql-fetch", glyph: "database", title: "Fetch from SQL exports", page: "accounting/sql", needs: true, sub: () => "Opens SQL import, ready to read the export folder",
     run: () => navigate(cpPlace("accounting/sql"), { fresh: true, then: () => $("#sqlFetch")?.focus?.() }) },
   { key: "explain", glyph: "inbox", title: "Explain bank lines", page: "accounting/bank", needs: true,
