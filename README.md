@@ -100,10 +100,11 @@ most 3 of each kind when there are many; Enter or a click opens the payment, the
 to explain, SQL import or the Setup record (a record of another company opens with that company). With nothing typed it
 lists your last few picks, **Actions** (add a payment, fetch from SQL exports, explain bank lines, import a statement,
 make an encrypted backup, build the audit pack, and switch company when no window is open over the page) and **Go to**
-the pages your company uses. Arrow keys
+the pages your company uses. Explain bank lines counts the lines on the page it opens (the newest month of the first
+company that has any) and says how many wait in other months or companies. Add a payment in a filed month says it is filed. Arrow keys
 move, Home and End jump, Esc closes. Search only reads: the words typed are never kept or logged (the black window's
 request line leaves them out), a person's pay or zakat is never shown or found by its amount (nor the bank lines and SQL
-entries linked to it, nor a new entry of such a voucher edited in SQL, nor the documents filed on it), though it is still
+entries linked to it, nor any entry of such a voucher edited in SQL, whatever its status, nor the documents filed on it), though it is still
 found by its other words and never hides other records that match, and notes, account numbers, tax and registration numbers, bank
 details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
 amounts. On a phone-sized window search is an icon and fills the screen.
@@ -138,7 +139,8 @@ N"; the trail shows "Undone in entry M" on the change and "Undid entry N" on the
 changed, when it is too late, when it was undone already (a second click or another tab), when the record was changed
 again since (for a bank line explained, also the payment made or linked with it; the message offers the audit trail entry
 that did it), when the Setup list was changed since, when something
-was put on a payment added (a document, a bank line, an SQL voucher), when its month is filed or a signed-off bank month
+was put on a payment added (a document, a bank line, an SQL voucher), or a bank line or voucher was put on a payment
+whose paid date the change typed in, when its month is filed or a signed-off bank month
 would change, when a value it would put back is no longer allowed (General settings' default type for new recurring
 payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
 kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
