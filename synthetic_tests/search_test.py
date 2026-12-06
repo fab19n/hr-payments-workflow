@@ -370,6 +370,16 @@ check("its new entry is never found by its new amount", s_sal_new not in ids(s("
 nw = [r for r in rows(s("PV2610-020"), "sql") if r["id"] == s_sal_new]
 check("...found by its doc no., marked private, with no amount", nw and nw[0]["private"] and "5,200" not in json.dumps(nw) and "5200" not in json.dumps(nw), nw)
 
+# the owner clicks Ignore on the new entry, or SQL no longer lists it: it is still that person's pay
+for how, sql in (("ignored", "UPDATE sql_entries SET status = 'ignored' WHERE id = ?"),
+                 ("deleted in SQL", "UPDATE sql_entries SET status = 'ignored', deleted_in_sql = '2026-11-20' WHERE id = ?")):
+    write((sql, (s_sal_new,)))
+    check(f"a new entry of an edited pay voucher {how} is not found by its new amount",
+          s_sal_new not in ids(s("5200.10"), "sql") and s_sal_new not in ids(s("5,200.10"), "sql") and s_sal_new not in ids(s("5200"), "sql"))
+    nw = [r for r in rows(s("PV2610-020"), "sql") if r["id"] == s_sal_new]
+    check(f"...found by its doc no. with no amount ({how})", nw and nw[0]["private"] and "5,200" not in json.dumps(nw) and "5200" not in json.dumps(nw), nw)
+    write(("UPDATE sql_entries SET status = 'unlinked', deleted_in_sql = NULL WHERE id = ?", (s_sal_new,)))
+
 # ---- a linked pay voucher by its cheque no. and code, as any voucher ----
 s_sal2 = sqle(QAS, imp, "PV2610-021", f"{M}-25", "Payroll October part", 5123.45, payment_id=salary, status="linked", cheque_no="CHQ5151", code="300-W01")
 check("a linked pay voucher is found by its cheque no. and its code (no amount shown)", s_sal2 in ids(s("CHQ5151"), "sql") and s_sal2 in ids(s("300-W01"), "sql")

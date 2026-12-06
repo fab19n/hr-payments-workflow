@@ -30,7 +30,7 @@ records are left out (the stopped company's own Setup record is still found, mar
 from their tables and are never found.
 
 Privacy: a payment that is a person's pay or zakat (budget.is_pay_payment, budget.is_zakat_payment), and a bank line or
-SQL entry linked to one (or an entry of the same voucher edited in SQL, its newer entry not linked yet), shows no amount and
+SQL entry linked to one (or an entry of the same voucher edited in SQL, whatever its status: not linked yet, ignored, deleted in SQL), shows no amount and
 is never found by an amount word; it is still found by its other fields. No IC number, account number, tax or
 registration number, medical detail or leave type is matched or shown.
 
@@ -131,7 +131,7 @@ class Scope:
         self.month = month if isinstance(month, str) and MONTH_RE.match(month) else None
         self.sql_ids = [i for i in self.ids if int(self.live[i]["uses_sql"] or 0)]
         self.R = rulebook.get(con)
-        self.sql_private = {}  # company id -> its SQL entries private through an edited voucher (_sql_private)
+        self.sql_private = {}  # company id -> its SQL entries private through their voucher (_sql_private)
 
     def label(self):
         who = self.all_ents[self.entity_id]["code"] if self.entity_id else "all companies"
@@ -285,21 +285,23 @@ def k_sql(sc, words, q):
 
 
 def _sql_private(sc, eid):
-    """The SQL entries of a company that are a person's pay or zakat through a voucher edited in SQL (sqlimport.edited): the
-    entries of a voucher one of whose entries is linked to a pay or zakat payment, the newer one not linked yet among them.
-    Worked out once per search and company."""
-    from . import sqlimport
+    """The SQL entries of a company that are a person's pay or zakat through their voucher: every entry that is not replaced,
+    whatever its status (a new version not linked yet, ignored, deleted in SQL), of a doc no. and doc type any entry of which
+    is linked to a pay or zakat payment. SQL keeps one voucher under one doc no., so an edit fetched again is the same
+    voucher, and its new figure is still that person's pay. Worked out once per search and company."""
     memo = sc.sql_private
     if eid not in memo:
-        by_new = {}
-        for o, n in sqlimport.edited(sc.con, eid):
-            by_new.setdefault(n["id"], []).append(o)
-        out = set()
-        for nid, olds in by_new.items():
-            if _any_private(sc, [o["payment_id"] for o in olds]):
-                out.add(nid)
-                out.update(o["id"] for o in olds)
-        memo[eid] = out
+        groups, linked = {}, {}
+        for r in sc.con.execute("""SELECT id, doc_no, doc_type, payment_id, status FROM sql_entries
+                                   WHERE entity_id = ? AND TRIM(COALESCE(doc_no, '')) <> ''""", (eid,)):
+            g = groups.setdefault((r["doc_no"].strip().upper(), r["doc_type"] or ""), [False, []])
+            if r["payment_id"]:
+                if r["payment_id"] not in linked:
+                    linked[r["payment_id"]] = _any_private(sc, [r["payment_id"]])
+                g[0] = g[0] or linked[r["payment_id"]]
+            if r["status"] != "superseded":
+                g[1].append(r["id"])
+        memo[eid] = {i for pay, ids in groups.values() if pay for i in ids}
     return memo[eid]
 
 
