@@ -166,7 +166,7 @@ const ENTS = [{ id: 1, code: "KLM", name: "Kelmscott Test Sdn Bhd", short_name: 
 // what /api/search might answer (made-up records)
 const ROW = (o) => Object.assign({ kind: "payment", id: 41, title: "Office rent for the annex", sub: "RM 1,850.00 · Rent", glyph: "payment", entity_id: 1, entity: "KLM",
   month: "2026-10", chip: "Due 3 Nov", tone: "warn", private: false, go: { view: "entity", entity_id: 1, month: "2026-10", payment_id: 41 } }, o);
-const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM · October 2026" }, actions: { to_explain: { n: 4, entity_id: 1, month: "2026-10" }, last_backup: "2026-11-02T09:15:00" },
+const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM · October 2026" }, actions: { to_explain: { n: 4, elsewhere: 3, entity_id: 1, month: "2026-10" }, last_backup: "2026-11-02T09:15:00" },
   groups: [
     { kind: "payment", label: "Payments", found: 2, more: false, rows: [ROW({}), ROW({ id: 42, title: "Parking rent, level 3", sub: "Rent", private: false, chip: "Paid", tone: "ok",
       go: { view: "entity", entity_id: 1, month: "2026-10", payment_id: 42 } })] },
@@ -235,6 +235,8 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM �
       && !t.includes("Staff") && !t.includes("Leave") && !t.includes("Approvals") && !t.includes("To pay") && !t.includes("Claims and advances") && !t.includes("Sales"), t); }
   await answer(0, { q: "", groups: [], actions: RENT.actions });
   ok("the read's numbers fill the actions: lines still to explain, the last backup", /4 lines still to explain/.test(resHtml()) && /Last one 2 Nov/.test(resHtml()), resHtml().slice(0, 200));
+  ok("lines waiting in other companies or months are said apart from the count the click opens",
+    /4 lines still to explain, and 3 more in other months or companies/.test(resHtml()), resHtml().slice(0, 300));
   ok("Switch company's line names the companies in use (a stopped one is left out)", /KLM or NOP</.test(resHtml()) && !/QRS/.test(resHtml()));
   key(input(), "Tab"); const t1 = active(); $('[data-cp-mo="all"]').focus(); ctrlK(); await settle();
   ok("Ctrl K while it is open takes the focus back to the box (nothing else opens)", active() === "cp-input" && E.body.querySelectorAll("#cp-layer").length === 1, t1 + " " + active());

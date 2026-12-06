@@ -517,25 +517,22 @@ def rank(rows, q, words, month):
 # ---------- the Actions' numbers ----------
 
 def actions(sc):
-    """What the palette's actions say: the lines still to explain in scope (with the company and month the first one is
-    in) and the last backup made."""
+    """What the palette's actions say: the lines still to explain on the page the action opens (the newest month in scope,
+    in the first company that has any, as its Bank page shows them), how many more wait elsewhere in scope, and the last
+    backup made."""
     mon = "AND s.month = ?" if sc.month else ""
-    n = 0
-    first = None
+    base = f"""FROM statement_lines l JOIN statements s ON s.id = l.statement_id JOIN accounts a ON a.id = s.account_id
+               WHERE a.entity_id IN {_in(sc.ids)} {mon} AND l.status = 'unmatched'"""
+    args = [sc.month] if sc.month else []
+    n, elsewhere, first = 0, 0, None
     if sc.ids:
-        r = sc.con.execute(
-            f"""SELECT COUNT(*) AS n FROM statement_lines l JOIN statements s ON s.id = l.statement_id
-                JOIN accounts a ON a.id = s.account_id WHERE a.entity_id IN {_in(sc.ids)} {mon} AND l.status = 'unmatched'""",
-            [sc.month] if sc.month else []).fetchone()
-        n = r["n"]
-        if n:
-            f = sc.con.execute(
-                f"""SELECT a.entity_id, s.month FROM statement_lines l JOIN statements s ON s.id = l.statement_id
-                    JOIN accounts a ON a.id = s.account_id WHERE a.entity_id IN {_in(sc.ids)} {mon} AND l.status = 'unmatched'
-                    ORDER BY s.month DESC, a.entity_id LIMIT 1""", [sc.month] if sc.month else []).fetchone()
+        f = sc.con.execute(f"SELECT a.entity_id, s.month {base} ORDER BY s.month DESC, a.entity_id LIMIT 1", args).fetchone()
+        if f:
             first = {"entity_id": f["entity_id"], "month": f["month"]}
+            n = sc.con.execute(f"SELECT COUNT(*) {base} AND a.entity_id = ? AND s.month = ?", [*args, f["entity_id"], f["month"]]).fetchone()[0]
+            elsewhere = sc.con.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0] - n
     last = auditread.last_backup(sc.con)
-    return {"to_explain": {"n": n, **(first or {"entity_id": None, "month": None})},
+    return {"to_explain": {"n": n, "elsewhere": elsewhere, **(first or {"entity_id": None, "month": None})},
             "last_backup": last["at"] if last else None}
 
 

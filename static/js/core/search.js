@@ -53,7 +53,9 @@ const CP_ACTIONS = [
   { key: "sql-fetch", glyph: "database", title: "Fetch from SQL exports", page: "accounting/sql", needs: true, sub: () => "Opens SQL import, ready to read the export folder",
     run: () => navigate(cpPlace("accounting/sql"), { fresh: true, then: () => $("#sqlFetch")?.focus?.() }) },
   { key: "explain", glyph: "inbox", title: "Explain bank lines", page: "accounting/bank", needs: true,
-    sub: () => { const n = CP.acts?.to_explain?.n; return n == null ? "Opens the lines still to explain" : n ? `${n} line${n === 1 ? "" : "s"} still to explain` : "No lines left to explain"; },
+    // The count is of what the click opens (one company's month); lines waiting in other companies or months are said apart.
+    sub: () => { const t = CP.acts?.to_explain, n = t?.n, more = t?.elsewhere || 0;
+      return n == null ? "Opens the lines still to explain" : n ? `${n} line${n === 1 ? "" : "s"} still to explain${more ? `, and ${more} more in other months or companies` : ""}` : "No lines left to explain"; },
     run: () => { const t = CP.acts?.to_explain || {}, p = cpPlace("accounting/bank");
       return goTo({ view: "bank", entity_id: t.entity_id || p?.entity, month: t.month || state.month, filter: "to_explain" }); } },
   { key: "statement", glyph: "upload", title: "Import a bank statement", page: "accounting/bank", needs: true, sub: () => "Opens Bank and reconciliation",

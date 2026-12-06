@@ -405,6 +405,26 @@ logged = buf.getvalue()
 check("the console line for /api/search leaves the query out, and other lines are as they were",
       "Secret" not in logged and "5123" not in logged and "Hidden" not in logged and logged.count('"GET /api/search HTTP/1.1" 200 -') == 2 and "/api/payments?x=Kept" in logged, logged)
 
+# ---- the Explain bank lines count is of what its click opens ----
+cnt = {QAS: 2, TFN: 3}
+for eid, n_lines in cnt.items():
+    st = one("INSERT INTO statements (account_id, month, imported_at, check_ok) VALUES (?, '2031-03', ?, 1)", (ACCT["QAS" if eid == QAS else "TFN"], NOW))
+    write(*[("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance) VALUES (?, ?, '2031-03-05', 'SAMPLE COUNT LINE', -5, 0)",
+             (st, i)) for i in range(1, n_lines + 1)])
+st_feb = one("INSERT INTO statements (account_id, month, imported_at, check_ok) VALUES (?, '2031-02', ?, 1)", (ACCT["QAS"], NOW))
+one("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance) VALUES (?, 1, '2031-02-05', 'SAMPLE COUNT LINE', -5, 0)", (st_feb,))
+total_wait = q("SELECT COUNT(*) AS n FROM statement_lines WHERE status = 'unmatched' AND statement_id IN "
+               "(SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id IN (?, ?))", (QAS, TFN))[0]["n"]
+opens = min(QAS, TFN)
+a_all = s("")["actions"]["to_explain"]
+check("all companies, all months: the count is of the company and month the click opens, the rest is said apart",
+      a_all["entity_id"] == opens and a_all["month"] == "2031-03" and a_all["n"] == cnt[opens]
+      and a_all["elsewhere"] > 0 and a_all["n"] + a_all["elsewhere"] == total_wait, a_all)
+a_mo = s("", "all", "2031-02")["actions"]["to_explain"]
+check("one month: only that month's lines of the first company count", a_mo["n"] == 1 and a_mo["entity_id"] == QAS and a_mo["month"] == "2031-02" and a_mo["elsewhere"] == 0, a_mo)
+a_one = s("", QAS, "2031-03")["actions"]["to_explain"]
+check("one company and month: no more elsewhere", a_one["n"] == 2 and a_one["elsewhere"] == 0, a_one)
+
 # ---- speed ----
 big = [("INSERT INTO payments (entity_id, month, category, description, amount, due_date, created_at) VALUES (?, ?, 'other', ?, ?, ?, ?)",
         (QAS, f"2025-{(i % 12) + 1:02d}", f"Bulk payment {i} supplier {i % 97}", 100 + i, "2025-01-20", NOW)) for i in range(20000)]
