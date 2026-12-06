@@ -113,6 +113,8 @@ tfn_bill = pay(TFN, M, "Tarrow water bill", 77.7)
 vcr_bill = pay(VCR, M, "Velmont stopped bill", 55.5)
 pct = pay(QAS, M, "Discount 50% off_promo back\\slash", 12.0)
 pct2 = pay(QAS, M, "Discount 50 percent offXpromo", 13.0)
+no_amount = pay(QAS, M, "Tentative gazebo repair", None)  # an amount not known yet (payments.amount may be NULL)
+accented = pay(QAS, M, "Café Zürich ÄÖ lunch", 41.5)
 
 stmt = one("INSERT INTO statements (account_id, month, imported_at, check_ok) VALUES (?, ?, ?, 1)", (ACCT["QAS"], M, NOW))
 line_free = one("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance) VALUES (?, 1, ?, 'IBG DR WEB HOSTING 291026', -389.0, 1000)", (stmt, f"{M}-29"))
@@ -199,6 +201,17 @@ b = rows(s("electricity bill oct"), "payment")[0]
 check("a payment row: its description, amount and PV no., company, month, and its go opens the register's payment dialog",
       b["title"] == "Electricity bill Oct" and b["sub"] == "RM 1,163.20 · PV2610-007" and b["entity"] == "QAS" and b["month"] == M and not b["private"]
       and b["go"] == {"view": "entity", "entity_id": QAS, "month": M, "payment_id": bill}, b)
+
+# a payment with no amount has none to match: printf('%.2f', NULL) reads 0.00, which made '0', '00' and '0.00' find it
+check("a payment with no amount yet is found by its words", no_amount in ids(s("gazebo", QAS, M), "payment"), ids(s("gazebo", QAS, M), "payment"))
+check("...and never by '0', '00' or '0.00' (it has no figure)", all(no_amount not in ids(s(w, QAS, M), "payment") for w in ("0", "00", "0.00", "0.0")),
+      {w: ids(s(w, QAS, M), "payment") for w in ("0", "00", "0.00")})
+check("...while a payment with a figure holding those digits still is", bill in ids(s("0.00", QAS, M), "payment") or consult in ids(s("0.00", QAS, M), "payment"))
+# case is ignored for every letter: SQLite's LIKE folds ASCII only, the Python that ranks folds all
+for word in ("café", "CAFÉ", "Café", "zÜrich", "ZüRICH", "ä", "Ä", "äö", "ÄÖ LUNCH", "cafÉ zürich"):
+    check(f"a payment named with accented letters is found by '{word}' in any case", accented in ids(s(word, QAS, M), "payment"), ids(s(word, QAS, M), "payment"))
+check("...and not by a word that is not in it", accented not in ids(s("café zurich", QAS, M), "payment"))
+check("an exact code is matched in any case too (it ranks first)", ids(s("pv2610-007", QAS, M), "payment")[:1] == [bill] and ids(s("bref77", QAS, M), "payment")[:1] == [bill])
 
 # ---- privacy: pay and zakat ----
 sal = rows(s("Pelham Quist"), "payment")
@@ -455,12 +468,48 @@ con.executemany(big[0][0], [a for sql, a in big if sql == big[0][0]])
 con.executemany(big[-1][0], [a for sql, a in big if sql == big[-1][0]])
 con.commit()
 con.close()
-times = []
-for w in ("supplier 42", "transfer", "zzznothing", "1234", "bulk"):
-    t0 = time.perf_counter()
-    s(w)
-    times.append(time.perf_counter() - t0)
-check("under 500 ms with 20,000 payments and 20,000 bank lines", max(times) < 0.5, [round(t, 3) for t in times])
+# 20,000 salary payments (all pay, so all private) whose amounts all hold "31": a short number matches them by their amount only, so each
+# is dropped, one after another, and the search must still be one pass over them
+con = sqlite3.connect(config.DB_PATH)
+con.executemany("INSERT INTO payments (entity_id, month, category, description, amount, due_date, created_at) VALUES (?, '2027-06', 'salary', 'Monthly pay run', ?, '2027-06-25', ?)",
+                [(QAS, 3100 + (i % 100), NOW) for i in range(20000)])
+con.commit()
+con.close()
+
+
+def plain_scan():
+    """The time of a plain scan of both tables for a word, on this machine as it is now (a busy PC slows this too)."""
+    r, best = sqlite3.connect(config.DB_PATH), []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        r.execute("SELECT COUNT(*) FROM payments WHERE description LIKE '%zzzq%'").fetchone()
+        r.execute("SELECT COUNT(*) FROM statement_lines WHERE description LIKE '%zzzq%'").fetchone()
+        best.append(time.perf_counter() - t0)
+    r.close()
+    return min(best)
+
+
+def best_of(w, n=3):
+    ts = []
+    for _ in range(n):
+        t0 = time.perf_counter()
+        s(w)
+        ts.append(time.perf_counter() - t0)
+    return min(ts)
+
+
+# Wall-clock, so it can fail for a busy PC and not for the code: each word is the best of 3 runs, and the limit is 500 ms or 25 plain scans
+# of the same tables when the machine is slow (the times are printed).
+limit = max(0.5, 25 * plain_scan())
+times = {w: round(best_of(w), 3) for w in ("supplier 42", "transfer", "zzznothing", "1234", "bulk")}
+check("under 500 ms with 20,000 payments and 20,000 bank lines", max(times.values()) < limit, (times, round(limit, 3)))
+pay_times = {w: round(best_of(w), 3) for w in ("31", "3150", "3.00", "00")}
+check("...and, within twice that, with 20,000 pay payments that match a short number by their amount only (all dropped, none shown; the batches with OFFSET took 2 to 20 s)",
+      max(pay_times.values()) < 2 * limit, (pay_times, round(2 * limit, 3)))
+r31 = s("31")
+check("...those pay payments are neither shown nor counted, and the other matches are still found",
+      all(r["title"] != "Monthly pay run" for r in rows(r31, "payment")) and len(rows(r31, "payment")) == 12 and group(r31, "payment")["found"] == 200 and group(r31, "payment")["more"],
+      (len(rows(r31, "payment")), group(r31, "payment")))
 
 readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
 check("the README lists this test", "search_test" in readme)

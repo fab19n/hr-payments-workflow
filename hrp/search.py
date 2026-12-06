@@ -22,7 +22,8 @@ What is searched, kind by kind, in the order the palette groups them (KINDS):
     reminders by the title of their current wording.
 
 Every word typed must match (AND), anywhere in the kind's fields, as LIKE '%word%' with % _ and \\ taken literally. A word
-that is an amount (1163.2, 1163.20, 1,163.20) also matches the amount. LIKE ignores case for ASCII letters only.
+that is an amount (1163.2, 1163.20, 1,163.20) also matches the amount (a payment with no amount yet has none to match). Case is
+ignored for every letter, accented and non-Latin ones too (ulower, registered on the connection, folds both sides).
 
 Scope: the company (entity_id, or all) and the month (YYYY-MM, or all). Rows with no month (Recurring, Setup) are in
 every month; global Setup kinds and customers or suppliers of every company are in every company. Stopped companies'
@@ -63,8 +64,20 @@ def words_of(q):
     return " ".join(ws), ws
 
 
+def ulower(s):
+    """Lower case for every letter (SQLite's own LOWER and LIKE fold ASCII letters only), the one folding both sides use: the SQL
+    here (registered on the connection by search()) and the Python that ranks and drops rows (_text_has, _tier)."""
+    return s.lower() if isinstance(s, str) else s
+
+
+def _fold(expr, text):
+    """(sql, argument) for comparing expr with text in any case: SQLite's own LOWER for plain ASCII text (it folds ASCII only, and
+    costs no call into Python for each row), ulower for text with any other letter."""
+    return (f"LOWER({expr})", text.lower()) if text.isascii() else (f"ulower({expr})", ulower(text))
+
+
 def _like(w):
-    return "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return "%" + ulower(w).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def _hay(*cols):
@@ -75,9 +88,11 @@ def _match(hay, words, amount=None):
     """SQL that every word matches the fields (hay), or for an amount word the amount; and its arguments."""
     parts, args = [], []
     for w in words:
-        cond, a = f"{hay} LIKE ? ESCAPE '\\'", [_like(w)]
+        # LIKE folds ASCII letters itself; a word with any other letter compares both sides lower-cased by ulower
+        cond, a = f"{hay if w.isascii() else 'ulower(' + hay + ')'} LIKE ? ESCAPE '\\'", [_like(w)]
         if amount and AMOUNT_RE.match(w):
-            cond = f"({cond} OR printf('%.2f', ABS({amount})) LIKE ? ESCAPE '\\')"
+            # a payment with no amount yet (NULL) has no figure to match: printf('%.2f', NULL) would read 0.00
+            cond = f"({cond} OR ({amount} IS NOT NULL AND printf('%.2f', ABS({amount})) LIKE ? ESCAPE '\\'))"
             a.append(_like(w.replace(",", "")))
         parts.append(cond)
         args += a
@@ -97,20 +112,21 @@ def _in(ids):
 
 def _read_kept(sc, sql, args, keep):
     """The rows of sql (ordered, no LIMIT) that keep(row) makes a result of (None: dropped, a pay or zakat record found only by
-    its amount, or a pay payment's document), read a batch at a time until FOUND_MAX + 1 are kept or none are left: so rows
-    dropped never hide others further down, and found and more count only what is kept. (rows, more)."""
-    out, off, batch = [], 0, FOUND_MAX + 1
-    while len(out) <= FOUND_MAX:
-        got = sc.con.execute(f"{sql} LIMIT {batch} OFFSET {off}", args).fetchall()
-        for row in got:
+    its amount, or a pay payment's document), read in one pass down the ordered rows until FOUND_MAX + 1 are kept or none are
+    left: so rows dropped never hide others further down, and found and more count only what is kept. One pass, not a batch
+    at a time with LIMIT and OFFSET: that sorted every row again for each batch, which a company with thousands of pay
+    payments matched only by their amount felt on every key. (rows, more)."""
+    out = []
+    cur = sc.con.execute(sql, args)
+    try:
+        for row in cur:
             r = keep(row)
             if r is not None:
                 out.append(r)
                 if len(out) > FOUND_MAX:
                     break
-        if len(got) < batch:
-            break
-        off += batch
+    finally:
+        cur.close()
     return out[:FOUND_MAX], len(out) > FOUND_MAX
 
 
@@ -165,7 +181,7 @@ def k_payments(sc, words, q):
     hay = _hay("p.description", "pe.name", "pt.label", "p.sql_ref", "p.bank_ref", "p.einvoice_ref")
     where, args = _match(hay, words, "p.amount")
     mon = "AND p.month = ?" if sc.month else ""
-    code = q.strip().upper()
+    exact = [_fold(f"TRIM(COALESCE(p.{col}, ''))", q.strip()) for col in ("sql_ref", "bank_ref", "einvoice_ref")]  # an exact code ranks first
 
     def keep(p):
         private = _private_payment(sc, p)
@@ -181,9 +197,8 @@ def k_payments(sc, words, q):
     return _read_kept(sc, f"""SELECT p.*, pe.name AS payee_name, pt.label AS type_label FROM payments p
             LEFT JOIN payees pe ON pe.id = p.payee_id LEFT JOIN payment_types pt ON pt.key = p.category
             WHERE p.entity_id IN {_in(sc.ids)} {mon} AND {where}
-            ORDER BY (UPPER(TRIM(COALESCE(p.sql_ref, ''))) = ? OR UPPER(TRIM(COALESCE(p.bank_ref, ''))) = ?
-                      OR UPPER(TRIM(COALESCE(p.einvoice_ref, ''))) = ?) DESC, p.month DESC, p.id DESC""",
-                      ([sc.month] if sc.month else []) + args + [code, code, code], keep)
+            ORDER BY ({" OR ".join(e + " = ?" for e, _ in exact)}) DESC, p.month DESC, p.id DESC""",
+                      ([sc.month] if sc.month else []) + args + [a for _, a in exact], keep)
 
 
 def chip_payment(sc, r):
@@ -249,7 +264,7 @@ def k_sql(sc, words, q):
     where, args = _match(_hay("s.doc_no", "s.description", "s.payee", "s.code", "s.cheque_no"), words, "s.amount")
     # 'this month' is the document's own month, or the month of the payment it is linked to
     mon = "AND (substr(s.doc_date, 1, 7) = ? OR p.month = ?)" if sc.month else ""
-    code = q.strip().upper()
+    exact, code = _fold("TRIM(s.doc_no)", q.strip())
 
     def keep(s):
         # pay or zakat: linked to such a payment, or an entry of a voucher whose linked entry is (an edit in SQL fetched
@@ -280,7 +295,7 @@ def k_sql(sc, words, q):
                    s.payment_id, s.task_id, s.deleted_in_sql, p.month AS pay_month, t.month AS task_month, t.title AS task_title
             FROM sql_entries s LEFT JOIN payments p ON p.id = s.payment_id LEFT JOIN tasks t ON t.id = s.task_id
             WHERE s.entity_id IN {_in(sc.sql_ids)} AND s.status <> 'superseded' {mon} AND {where}
-            ORDER BY (UPPER(TRIM(s.doc_no)) = ?) DESC, s.doc_date DESC, s.id DESC""",
+            ORDER BY ({exact} = ?) DESC, s.doc_date DESC, s.id DESC""",
                       ([sc.month, sc.month] if sc.month else []) + args + [code], keep)
 
 
@@ -541,6 +556,7 @@ def actions(sc):
 # ---------- the route's answer ----------
 
 def search(con, q, entity_id=None, month=None, today=None):
+    con.create_function("ulower", 1, ulower, deterministic=True)  # on a query_only connection too: it writes nothing
     sc = Scope(con, entity_id, month, today or date.today())
     text, words = words_of(q)
     out = {"q": text, "scope": {"entity_id": sc.entity_id, "month": sc.month, "label": sc.label()}, "groups": [],
