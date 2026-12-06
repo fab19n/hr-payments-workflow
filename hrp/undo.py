@@ -297,6 +297,19 @@ def _check_bare(c, off, rows):
                 raise Refused(PUT_ON)
 
 
+def _check_details(c, off, rows):
+    """A paid date typed in is not blanked again on a payment a bank line or SQL voucher was put on since: the app's own
+    rules always give such a payment the date of its line or voucher."""
+    key = _ref(off, "payments")["key"]
+    before, after = _first_before(rows, "payments", key), _last_after(rows, "payments", key)
+    if before and after and not before.get("paid_date") and after.get("paid_date"):
+        pid = int(key)
+        for sql in ("SELECT 1 FROM sql_entries WHERE payment_id = ?", "SELECT 1 FROM statement_lines WHERE payment_id = ?",
+                    f"SELECT 1 FROM {db.line_links(c)} WHERE payment_id = ?"):
+            if c.execute(sql, (pid,)).fetchone():
+                raise Refused(PUT_ON)
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -313,7 +326,7 @@ SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
 KINDS = {
     "payment.added": _k("payment added", ("payments", "budget_lines"), ("payments", "budget_lines"), _rev_payment_gone, check=_check_bare),
     "payee.to_month": _k("payment added to the month", ("payments",), ("payments",), _rev_payment_gone, check=_check_bare),
-    "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details),
+    "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details, check=_check_details),
     # The payment the explaining made or linked, and the budget line it put that payment on, are watched too: a payment made
     # from the line and changed since (its description, type, notes) is never removed by the Undo without a word.
     "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines"),

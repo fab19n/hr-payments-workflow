@@ -225,6 +225,28 @@ for what, sqls in (
     write(f"{what} put on the payment", *sqls(r["id"]))
     refused(f"{what} put on the payment added since", r["undo"]["offers"], 409, "Something was put on this payment since")
 
+# ---------- a typed paid date, then a bank line or an SQL voucher put on the payment ----------
+for what, sqls in (
+        ("a bank line", lambda p: [("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status, payment_id) "
+                                    "VALUES (?, 11, ?, 'SAMPLE', -50, 0, 'matched', ?)", (STMT, day(4), p))]),
+        ("an SQL voucher", lambda p: [("INSERT INTO sql_entries (import_id, entity_id, doc_no, doc_date, amount, payment_id, status) "
+                                       "VALUES (?, ?, 'PV-SAMPLE-2', ?, 50, ?, 'linked')", (IMP, PSG, day(4), p))])):
+    pid = payment(f"Sample date then {what}")["id"]
+    r = j("patch", f"/api/payments/{pid}", json={"paid_date": day(8)})
+    check(f"a typed paid date, then {what}: the date save offers its Undo", bool(r.get("undo")), r)
+    write(f"{what} put on the payment", *sqls(pid))
+    refused(f"{what} put on a payment whose paid date was typed in, since", r["undo"]["offers"], 409,
+            "Something was put on this payment since")
+    check(f"...the typed date is still there", q("SELECT paid_date, paid_source FROM payments WHERE id = ?", (pid,))[0]
+          == {"paid_date": day(8), "paid_source": "manual"})
+# a date typed over an earlier typed date still goes back, a link or not (the link is shown by that earlier date)
+pid = payment("Sample date moved", paid_date=day(3))["id"]
+r = j("patch", f"/api/payments/{pid}", json={"paid_date": day(9)})
+write("a bank line put on the payment", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status, payment_id) "
+                                          "VALUES (?, 12, ?, 'SAMPLE', -50, 0, 'matched', ?)", (STMT, day(4), pid)))
+j("post", "/api/undo", json={"offers": r["undo"]["offers"]})
+check("a typed date moved, then a bank line: the earlier typed date comes back", q("SELECT paid_date FROM payments WHERE id = ?", (pid,))[0]["paid_date"] == day(3))
+
 # ---------- a filed month ----------
 pid3 = payment("Sample filed")["id"]
 r = j("patch", f"/api/payments/{pid3}", json={"notes": "A made-up note"})
