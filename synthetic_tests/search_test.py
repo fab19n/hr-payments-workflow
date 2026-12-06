@@ -331,6 +331,15 @@ write(("DELETE FROM payments WHERE description LIKE 'Manyrow item 0%'", ()))
 g = group(s("manyrow"), "payment")
 check("with fewer, found is exact and more is not set", g["found"] == 105 and g["more"] is False, {k: g[k] for k in ("found", "more")})
 
+# Setup is one group of several tables: no table passes 200, the group does
+write(*[("INSERT INTO parties (entity_id, kind, name) VALUES (NULL, 'supplier', ?)", (f"Plumquat Trading {i:03d}",)) for i in range(120)])
+write(*[("INSERT INTO gl_accounts (entity_id, code, name) VALUES (?, ?, ?)", (QAS, f"950-{i:03d}", f"Plumquat expense {i:03d}")) for i in range(120)])
+g = group(s("plumquat"), "setup")
+check("a Setup group of 240 rows over several tables says found 200 and more", len(g["rows"]) == 12 and g["found"] == 200 and g["more"] is True, {k: g[k] for k in ("found", "more")})
+write(("DELETE FROM gl_accounts WHERE name LIKE 'Plumquat expense 0%' OR name LIKE 'Plumquat expense 10%'", ()))
+g = group(s("plumquat"), "setup")
+check("...with 130 it is exact and not more", g["found"] == 130 and g["more"] is False, {k: g[k] for k in ("found", "more")})
+
 # ---- chips ----
 due = pay(TFN, M, "Chiprow overdue", 1, due=(date.today() - timedelta(days=3)).isoformat())
 check("a payment's chip: Overdue with its date", rows(s("chiprow"), "payment")[0]["chip"].startswith("Overdue ") and rows(s("chiprow"), "payment")[0]["tone"] == "bad")

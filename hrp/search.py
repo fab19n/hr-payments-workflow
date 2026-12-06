@@ -552,6 +552,7 @@ def search(con, q, entity_id=None, month=None, today=None):
         if not rows:
             continue
         rows = rank(rows, text, words, sc.month)
+        more = more or len(rows) > FOUND_MAX  # a group made of several tables (Setup) can pass 200 with no table passing it
         shown = rows[:SHOW]
         if "chip" in k:
             for r in shown:
