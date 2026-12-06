@@ -14,6 +14,7 @@
      groups, Go to; more than 12 in all lists at most 3 of each kind. Actions and Go to are matched here, by their words.
    - Recent picks are kept in this browser (localStorage hrp.search.recent, at most 8): kind, id, title, glyph and where
      it opens. Never a sub line, an amount, a query, nor a row marked private (a person's pay or zakat).
+   - A result and a Go to row are links (an address, so a new tab or Copy link address works, as the bell's rows do); an action is not.
    - Keys: arrows move (and wrap), Home and End jump, Enter opens (pressed before the answer to what was typed: the first
      row of that answer, never a row of before), Esc or a click on the dim closes, Tab stays inside. The focus goes back to
      what opened it, else #tb-search. Back closes it.
@@ -125,14 +126,18 @@ function cpTitle(title, q) {
   return at < 0 ? esc(t) : `${esc(t.slice(0, at))}<b>${esc(t.slice(at, at + len))}</b>${esc(t.slice(at + len))}`;
 }
 const CP_TONE = { bad: "bad", warn: "warn", ok: "ok" };
+// Where a result or a Go to row opens, as a link (a new tab, Copy link address): none for an action, which has no address.
+function cpHref(r) {
+  try { const p = r.kind === "page" ? cpPlace(r.page) : r.kind === "action" ? null : r.go ? linkPlace(r.go) : null; return (p && addrOf(p)) || ""; } catch { return ""; }
+}
 function cpRowHtml(r, i) {
-  const on = i === CP.sel, tone = CP_TONE[r.tone] || "brand";
+  const on = i === CP.sel, tone = CP_TONE[r.tone] || "brand", href = cpHref(r), tag = href ? "a" : "div";
   const where = r.entity ? `${r.entity}${r.month ? ` · ${MONTHS[+r.month.slice(5, 7) - 1]} ${r.month.slice(0, 4)}` : ""}` : "";
   const sub = [r.sub, where].filter(Boolean).join(" · ");
   const chip = r.chip ? `<span class="pill ${r.tone === "muted" || !CP_TONE[r.tone] ? "grey" : r.tone}">${esc(r.chip)}</span>` : "";
-  return `<div role="option" id="cp-opt-${i}" class="cp-opt" aria-selected="${on}" data-cp-i="${i}"><span class="cp-tile ${tone}">${icon(r.glyph || "search")}</span>`
+  return `<${tag} role="option"${href ? ` href="${esc(href)}" tabindex="-1"` : ""} id="cp-opt-${i}" class="cp-opt" aria-selected="${on}" data-cp-i="${i}"><span class="cp-tile ${tone}">${icon(r.glyph || "search")}</span>`
     + `<span class="cp-words"><span class="cp-line"><span class="cp-title">${cpTitle(r.title, CP.q)}</span>${chip}</span>${sub ? `<span class="cp-sub">${esc(sub)}</span>` : ""}</span>`
-    + `<kbd class="cp-kbd cp-enter" aria-hidden="true">Enter</kbd></div>`;  // shown on the selected row only (app.css)
+    + `<kbd class="cp-kbd cp-enter" aria-hidden="true">Enter</kbd></${tag}>`;  // shown on the selected row only (app.css)
 }
 // The groups to show now, with their rows, and the counts for the many-rows line: {groups, found, more, shown}.
 function cpGroups() {
@@ -333,12 +338,16 @@ function cpClick(ev) {
   if (!b) return;
   const ds = b.dataset;
   if (ds.cpClose) return cpClose();
-  if (ds.cpI != null) return cpPick(+ds.cpI);
+  if (ds.cpI != null) {
+    if (b.hasAttribute?.("href") && (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey)) return;  // a new tab or window is the browser's: this page stays as it is
+    ev.preventDefault();  // a plain click goes through navigate (an unsaved dialog asks first), not the address
+    return cpPick(+ds.cpI);
+  }
   if (ds.cpRetry) return cpRead();
   if (ds.cpWiden) { CP.mo = "all"; CP.co = "all"; CP.sel = 0; CP.pick = false; $("#cp-input")?.focus?.({ preventScroll: true }); return cpRead(); }
   if (ds.cpMo && ds.cpMo !== CP.mo) { CP.mo = ds.cpMo === "all" ? "all" : "this"; CP.sel = 0; CP.pick = false; return cpRead(); }
 }
-const CP_FOCUSABLE = 'button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+const CP_FOCUSABLE = 'button:not([disabled]),a[href]:not([tabindex="-1"]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 function cpKey(ev) {
   const k = ev.key, n = CP.rows.length;
   if (CP.closing) return;

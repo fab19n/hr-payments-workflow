@@ -265,6 +265,16 @@ const RENT = { q: "rent", scope: { entity_id: 1, month: "2026-10", label: "KLM Â
   ok("the hidden status says how many, where", status() === "4 results in KLM Â· October 2026", status());
   ok("the first row is selected and is the box's active descendant", selected() === 0 && input().getAttribute("aria-activedescendant") === "cp-opt-0" && $("#cp-opt-0").getAttribute("role") === "option");
   ok("the results are drawn, not the page: no page was drawn again", run("__drawn.length") === drawnBefore, run("__drawn.length") - drawnBefore);
+  { const rows = resBox().querySelectorAll("[data-cp-i]"), want = RENT.groups.flatMap(g => g.rows).map(r => run(`addrOf(linkPlace(${JSON.stringify(r.go)}))`));
+    ok("a result is a link to the address it opens (a new tab and Copy link address work), skipped by Tab, as the bell's rows are",
+      rows.length === 4 && rows.every((r, i) => r.tagName === "a" && r.getAttribute("href").replace(/&amp;/g, "&") === want[i] && r.getAttribute("role") === "option" && r.getAttribute("tabindex") === "-1")
+      && want[0] === "#/KLM/2026-10/payments/register/41", rows.map(r => r.tagName + " " + r.getAttribute("href")));
+    ok("...and Tab's controls leave the result links out", !layer().querySelector(".cp-panel").querySelectorAll(run("CP_FOCUSABLE")).some(n => n.tagName === "a"));
+    const at = loc.hash, drawn = run("__drawn.length");
+    const ctrl = E.dispatch(rows[0], { type: "click", button: 0, ctrlKey: true }), mid = E.dispatch(rows[0], { type: "click", button: 1 }), shift = E.dispatch(rows[1], { type: "click", button: 0, shiftKey: true });
+    await settle();
+    ok("Ctrl, Shift and middle clicks are the browser's: nothing is prevented, the palette stays and the page is not changed",
+      !ctrl.defaultPrevented && !mid.defaultPrevented && !shift.defaultPrevented && !!layer() && loc.hash === at && run("__drawn.length") === drawn && !E.store["hrp.search.recent"], [at, loc.hash]); }
 
   // ---- keys ----
   key(input(), "ArrowDown"); const s1 = selected(); key(input(), "ArrowDown"); key(input(), "ArrowDown"); const s3 = selected(); key(input(), "ArrowDown");
@@ -487,6 +497,13 @@ check("the box stays at 17 px (iOS does not zoom), and the key hints are hidden 
       "#cp-input { font-size: 17px; }" in narrow and "font: 400 17px" in phone and "@media (pointer: coarse) { .cp-keys { display: none; } }" in phone)
 check("the palette is 640 px wide on a wide screen, above the toast and below a confirm",
       ".cp-panel { position: relative; width: 640px; max-width: 100%;" in phone and ".cp-layer { position: fixed; inset: 0; z-index: 36;" in phone)
+check("the matched words in a title are bold in the accent colour, as the board draws them", ".cp-title b { font-weight: 700; color: var(--accent); }" in phone)
+forced = phone[phone.find("@media (forced-colors: active) {"):]
+forced = forced[:forced.find("\n}\n") + 3]
+check("in Windows high contrast the selected row's sub line, bold match, tile, chip and Enter key are all in system colours on Highlight",
+      '.cp-opt[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }' in forced
+      and '.cp-opt[aria-selected="true"] .cp-sub, .cp-opt[aria-selected="true"] .cp-title b { color: HighlightText; }' in forced
+      and '.cp-opt[aria-selected="true"] .cp-tile, .cp-opt[aria-selected="true"] .pill, .cp-opt[aria-selected="true"] .cp-kbd { background: Highlight; color: HighlightText;' in forced, forced)
 check("the palette is on the board's panel colour, and the selected row on the accent wash (both apart from the panel in both themes)",
       "background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 64px var(--shadow); }" in phone
       and '.cp-opt[aria-selected="true"] { background: var(--accent-soft);' in phone)
