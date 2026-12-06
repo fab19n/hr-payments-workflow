@@ -93,10 +93,12 @@ new day (a click, or coming back to the tab) sets up the new payroll month and m
 (by description, payee, type, PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
 RM 1,163.20), bank lines (description, date, amount, account), SQL documents (doc no., description, payee, code, cheque
 no., amount), documents filed on a payment or a checklist item (by file name), checklist items, Recurring payments (by
-name and description) and Setup records. Every word typed must match. It searches the company in the top bar (all
+name and description) and Setup records. Every word typed must match, in capitals or small letters (accented letters
+too); a payment with no amount yet is found by its words only. It searches the company in the top bar (all
 companies on the Overview of all) and **This month** or **All months**; nothing found offers to search all months and
 companies, in the search only. Results are grouped by kind, best match first (an exact PV or doc no. first), with at
-most 3 of each kind when there are many; Enter or a click opens the payment, the checklist item, the bank month's lines
+most 3 of each kind when there are many (a result is a link: Ctrl or middle click, or Open in new tab, keeps this page);
+Enter or a click opens the payment, the checklist item, the bank month's lines
 to explain, SQL import or the Setup record (a record of another company opens with that company). With nothing typed it
 lists your last few picks, **Actions** (add a payment, fetch from SQL exports, explain bank lines, import a statement,
 make an encrypted backup, build the audit pack, and switch company when no window is open over the page) and **Go to**
@@ -107,7 +109,8 @@ request line leaves them out), a person's pay or zakat is never shown or found b
 entries linked to it, nor any entry of such a voucher edited in SQL, whatever its status, nor the documents filed on it), though it is still
 found by its other words and never hides other records that match, and notes, account numbers, tax and registration numbers, bank
 details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
-amounts. On a phone-sized window search is an icon and fills the screen.
+amounts. A link, the bell or a recent pick for a payment or checklist item removed since says it is no longer in the records.
+On a phone-sized window search is an icon and fills the screen.
 
 ## Notifications
 
