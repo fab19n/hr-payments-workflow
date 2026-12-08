@@ -421,9 +421,9 @@ PROBE = r"""
 const fs = require("fs"), vm = require("vm");
 const [appPath, fxPath] = process.argv.slice(2);
 const fx = JSON.parse(fs.readFileSync(fxPath, "utf8"));
-const els = {}, posts = [], asked = [], focused = [], delay = {};
+const els = {}, posts = [], asked = [], focused = [], scrolled = [], delay = {};
 const el = id => els[id] ||= { id, innerHTML: "", value: "", checked: false, hidden: id === "drawer", textContent: "", dataset: {}, classList: { add() {}, remove() {} },
-  setAttribute() {}, getAttribute() { return null; }, focus() { focused.push(id); }, remove() { delete els[id]; }, querySelectorAll() { return []; }, querySelector() { return null; },
+  setAttribute() {}, getAttribute() { return null; }, focus() { focused.push(id); }, scrollIntoView() { scrolled.push(id); }, remove() { delete els[id]; }, querySelectorAll() { return []; }, querySelector() { return null; },
   addEventListener() {}, contains() { return false; } };
 const document = { querySelector: s => /^#[\w-]+$/.test(s) ? el(s.slice(1)) : null, addEventListener() {}, activeElement: null };
 async function fetch(path, init = {}) {
@@ -465,7 +465,7 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
   asked.length = 0; out.exh = await show(fx.exh); out.exh_asked = asked.slice();
   // Try again moves the focus only when its answer was drawn on the page it was asked for
   await show(fx.exa); focused.length = 0;
-  await run(`ovRetry("checklist")`); out.focus_same = focused.slice();
+  scrolled.length = 0; await run(`ovRetry("checklist")`); out.focus_same = focused.slice(); out.scroll_same = scrolled.slice();
   focused.length = 0; await run(`ovRetry("attention")`); out.focus_attn = focused.slice();
   const slow = ["checklist", "attention"].map(k => `/api/overview/${k}?month=${fx.month}&entity_id=${fx.exa}`);
   for (const p of slow) delay[p] = 250;
@@ -486,8 +486,8 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
   // Bank can't load: it stays in its place; Try again then finds nothing, and it joins the others
   reset(); delete fx.routes[path("bank", fx.exh)];
   out.bank_failed = await show(fx.exh);
-  fx.routes[path("bank", fx.exh)] = kept[path("bank", fx.exh)]; focused.length = 0;
-  await run(`ovRetry("bank")`); out.bank_back = { cards: slots(), column: column(), focused: focused.slice() };
+  fx.routes[path("bank", fx.exh)] = kept[path("bank", fx.exh)]; focused.length = 0; scrolled.length = 0;
+  await run(`ovRetry("bank")`); out.bank_back = { cards: slots(), column: column(), focused: focused.slice(), scrolled: scrolled.slice() };
   // ---- HR: hidden unless a card has something to show or failed, decided once all four have answered ----
   reset(); delete fx.routes[path("leave", fx.exa)]; delay[path("dates", fx.exa)] = 150;
   set(fx.exa); await run("render()"); await pause(); out.hr_loading = column().hr;
@@ -549,6 +549,7 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
     due_soon: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 2, sums: { MYR: 90 }, pay_n: 0, zakat_n: 0 }, days: 7 })]),
     due_none: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, days: 7 })]),
     sup_zero: calm("suppliers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, due_sen: 0, due_count: 0, before_tracking_sen: 0, count: 2, days: 14, sql_to: "2026-11-17" }), co(2, "BBB", { empty: "No balances", overdue_sen: 0, before_tracking_sen: 0 })]),
+    sup_due: calm("suppliers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, due_sen: 500000, due_count: 1, before_tracking_sen: 0, count: 1, days: 14 }), co(2, "BBB", { empty: "No balances", overdue_sen: 0, before_tracking_sen: 0 })]),
     cus_zero: calm("customers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, before_tracking_sen: 0, count: 2, sql_to: "2026-11-17" })]),
     // the strip's links: by counter, then by company
     att_busy: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, docs_missing: 5, not_in_sql: 1 }), co(2, "BBB", { ...zeroes, past_due: 6, docs_missing: 2, not_in_sql: null }),
@@ -681,6 +682,10 @@ check("a card that failed is never counted as nothing to show: it stays in the s
       and bf["column"]["count"] == "· 3" and bf["column"]["stack"], bf["column"])
 check("...Try again that finds nothing moves it under Nothing to show yet, the focus on its link there",
       bb["cards"]["bank"]["grouped"] and bb["column"]["count"] == "· 4" and not bb["column"]["stack"] and bb["focused"] == ["ov-link-bank"], bb)
+check("...and brought into view there, as the card left its place; one that stayed scrolls nothing", bb["scrolled"] == ["ov-link-bank"] and o["scroll_same"] == [],
+      (bb["scrolled"], o["scroll_same"]))
+check("the stacked Bank and Suppliers due card has a heading of its own for a screen reader, so its two are not read as part of Customers overdue",
+      re.search(r'id="ov-stack"><h3 class="sr-only">Bank and suppliers</h3><div class="ov-slot" id="ov-c-bank"', A["main"]), A["main"][-1500:])
 
 # ---------- more than 5 companies ----------
 check("more than 5 companies: 5 rows and 'Show all 7 companies'", o["many_first"].count('class="ov-corow"') == 5 and 'data-ov-more="funds">Show all 7 companies</button>' in o["many_first"], o["many_first"][-600:])
@@ -795,6 +800,9 @@ check("...nothing overdue: 'Nothing overdue', with no red; nothing at all: 'Noth
       and '<span class="ov-why">Nothing due</span>' in t["due_none"] and "ov-alert" not in t["due_none"] and "ov-big" not in t["due_none"], (t["due_soon"], t["due_none"]))
 check("Suppliers with nothing overdue or due reads so (a zero balance or none), Customers with nothing over 30 days too",
       '<span class="ov-why">Nothing overdue or due in 14 days</span>' in t["sup_zero"] and '<span class="ov-why">No balances over 30 days</span>' in t["cus_zero"], (t["sup_zero"], t["cus_zero"]))
+check("...a company's row with nothing overdue but bills due in 14 days says what is due, never None; None only with neither",
+      row("AAA", "RM 5,000.00 due in 14 days") in t["sup_due"] and row("BBB", "None", " quiet") in t["sup_due"]
+      and '<span class="ov-code">AAA</span> <span class="ov-val quiet">None<' in t["sup_zero"], (t["sup_due"], t["sup_zero"]))
 quiet = {k: re.sub(r"<[^>]+>", "", re.sub(r"<details.*?</details>", "", X["cards"][k]["html"], flags=re.S)) for k in ("pl", "customers", "suppliers")}
 check("Profit or loss, Customers overdue and Suppliers due say the date SQL's data runs to on the card: in one company's note",
       all("SQL data to 17 Nov" in v for v in quiet.values()), quiet)
@@ -822,6 +830,10 @@ check("nothing on the Overview is cut short: its own styles have no ellipsis and
 check("the narrow rules come after the base ones: one column, Next up's rows wrapping",
       block.index("@container ov (max-width: 560px)") > block.index(".ov-page .ov-wide { grid-column: span 2; }")
       and ".ov-page .ov-wide { grid-column: auto; }" in block and ".ov-page .ov-nrow { flex-wrap: wrap;" in block)
+check("the 'Budget page' link inside its sentence is underlined, not told apart by colour alone",
+      ".ov-page .ov-fine a { text-decoration: underline; }" in block
+      and block.index(".ov-page .ov-fine a {") > block.index(".ov-page a { color: var(--ov-accent); text-decoration: none; }"))
+check("Next up's heading is never squeezed by the company chip: the chip takes the next line", ".ov-page .ov-next .ov-hd h2 { flex: 1 0 auto; }" in block)
 check("Profit or loss: a company whose month can't be worked out is not counted as 0; the total says it leaves it out",
       head(t["pl_unknown"]) == ("Profit RM 1,500", "this month, the companies together · leaves out BBB: the month can&#39;t be worked out"), head(t["pl_unknown"]))
 check("...with none that can, there is no total", head(t["pl_nototal"]) == ("No total", "AAA and BBB: the month can&#39;t be worked out"), head(t["pl_nototal"]))

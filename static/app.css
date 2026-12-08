@@ -1670,6 +1670,7 @@ button.pill.pill-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ov-page h1, .ov-page h2, .ov-page h3, .ov-page h4 { font-family: var(--f-body); margin: 0; color: var(--ov-ink); overflow-wrap: anywhere; }
 .ov-page a { color: var(--ov-accent); text-decoration: none; }
 .ov-page a:hover { text-decoration: underline; }
+.ov-page .ov-fine a { text-decoration: underline; }   /* a link inside a sentence: its colour alone does not show it */
 .ov-page .glyph { --glyph-tint: transparent; }
 .ov-page > #ovRollBox:empty { display: none; }
 
@@ -1774,6 +1775,7 @@ button.pill.pill-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ov-page .ov-next { gap: 8px; }
 .ov-page .ov-next:has(> .ov-nfoot) { padding-bottom: 6px; }
 .ov-page .ov-next .ov-hd { flex-wrap: wrap; }
+.ov-page .ov-next .ov-hd h2 { flex: 1 0 auto; }   /* never squeezed by the company chip: on a narrow page the chip takes the next line */
 .ov-page .ov-nlist { list-style: none; margin: 0; padding: 0; }
 .ov-page .ov-nrow { display: flex; align-items: center; gap: 14px; min-height: 56px; border-top: 1px solid var(--ov-row); }
 .ov-page .ov-what { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }

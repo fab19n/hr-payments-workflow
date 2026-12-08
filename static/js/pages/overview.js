@@ -145,7 +145,9 @@ const OV_CARDS = {
     get: c => {
       if (c.empty && !c.before_tracking_sen) return { empty: c.empty, short: c.empty === "No balances" ? "None" : "Nothing fetched", asZero: c.empty === "No balances" };
       const n = c.overdue_sen / 100, d = c.due_sen / 100, bt = c.before_tracking_sen / 100;
-      return { u: "RM", n, d14: d, bt, zero: !n && !d && !bt, head: `${money0(n)} overdue`, headTone: n ? "bad" : "muted", line: n ? `${money(n)} overdue` : "None", lineTone: n ? "bad" : "muted",
+      // A company's row says what is overdue; with nothing overdue, what is due soon; None only with neither.
+      const line = n ? `${money(n)} overdue` : d ? `${money(d)} due in ${c.days} days` : "None";
+      return { u: "RM", n, d14: d, bt, zero: !n && !d && !bt, head: `${money0(n)} overdue`, headTone: n ? "bad" : "muted", line, lineTone: n ? "bad" : d ? "" : "muted",
         note: d ? `${money0(d)} due in the next ${c.days} days` : `none due in the next ${c.days} days`, extra: bt ? `Before tracking ${money0(bt)}` : "",
         bit: c.overdue_count ? `${c.code}: ${plural(c.overdue_count, "bill")} overdue.` : "" };
     },
@@ -379,7 +381,8 @@ function ovLoad(id, seq) {
 // The page the answer was asked for is still on show: the same Overview drawn, the same month and company choice.
 const ovSame = (seq, month, scope) => seq === OV.seq && state.view === "overview" && state.month === month && ovScope() === scope;
 // Try again on one card: only that card is read again; once it is back and drawn, on the same page, the focus goes to its
-// link (else its first counter, else its heading). An answer dropped as late moves no focus.
+// link (else its first counter, else its heading). A card that moved to Nothing to show yet is brought into view with it.
+// An answer dropped as late moves no focus.
 async function ovRetry(id) {
   if (!OV_CARDS[id]) return;
   const seq = OV.seq, month = state.month, scope = ovScope();
@@ -391,6 +394,7 @@ async function ovRetry(id) {
   } else if (OV_HR.includes(id) && !OV.hrShown) to = $("#ov-row-accounting");  // the HR section went: nothing in it to focus
   else to = $(`#ov-link-${id}`) || $(`#ov-h-${id}`);
   to?.focus?.({ preventScroll: true });
+  if (OV.grouped[id]) to?.scrollIntoView?.({ block: "nearest" });  // it left its place: never a focus off the screen
 }
 // Show all N companies: every row of that card, kept while on the Overview; the focus goes to the first row that was not there.
 function ovMore(id) {
@@ -459,7 +463,8 @@ async function overviewDraw(page, main) {
   const slot = id => `<div class="ov-slot${id === "due" || id === "pl" ? " ov-wide" : ""}" id="ov-c-${id}"${OV_CARDS[id].hidden ? " hidden></div>" : `>${ovLoading(id, OV_STACK.includes(id))}</div>`}`;
   // The Accounting row's places: Profit or loss, Customers overdue, then Bank and Suppliers due stacked, with Nothing to show
   // yet under them.
-  const column = `<div class="ov-col"><div class="ov-card ov-stack" id="ov-stack">${OV_STACK.map(slot).join("")}</div>
+  // The stacked card has a heading for a screen reader only, so its two h4s are not read as part of Customers overdue.
+  const column = `<div class="ov-col"><div class="ov-card ov-stack" id="ov-stack"><h3 class="sr-only">Bank and suppliers</h3>${OV_STACK.map(slot).join("")}</div>
     <article class="ov-card ov-dashed" id="ov-nothing" aria-labelledby="ov-nothing-h" hidden><h3 id="ov-nothing-h" class="ov-dh">Nothing to show yet <span id="ov-nothing-n"></span></h3>
     ${OV_ACCT.map(id => `<div class="ov-slot" id="ov-g-${id}" hidden></div>`).join("")}</article></div>`;
   const sections = OV_ROWS.map(r => `<section class="ov-sec"${r.key === "hr" ? ` id="ov-hr" hidden` : ""} aria-labelledby="ov-row-${r.key}">
