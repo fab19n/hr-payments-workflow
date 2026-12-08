@@ -360,12 +360,6 @@ tr.group td { background: var(--bg); font-weight: 600; font-size: .85rem; color:
 tr.focus td { animation: flash var(--t-flash) both; }
 @keyframes flash { from { background-color: var(--flash); } to { background-color: transparent; } }
 .task, td { transition: background-color var(--t-fast); }
-.next-list { display: grid; }
-.next-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
-.next-row:first-child { border-top: 0; }
-.next-due { min-width: 8.5em; text-align: right; }
-.next-act { flex-wrap: nowrap; justify-content: flex-end; min-width: 3.2em; }
-@media (max-width: 640px) { .next-row { grid-template-columns: minmax(0, 1fr) auto; } .next-due { grid-row: 2; min-width: 0; text-align: left; } }
 .task, tr.click, main > .card, #stmtList > .card { scroll-margin-top: 110px; }  /* brought into view below the sticky header */
 /* Banners: a tinted block with its own line */
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border: 1px solid transparent; border-radius: 12px; padding: 10px 16px; }
@@ -1654,90 +1648,168 @@ button.pill.pill-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
   .ei-bar { padding: 0 16px; }
   .ei-src, .ei-unused { padding-left: 16px; padding-right: 16px; }
 }
-/* ---------- The Overview (slice 1, Main.dc.html / DarkOverview.dc.html): the top part, then 13 cards in four rows ---------- */
-.ov-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; }
-.ov-head-words { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ov-head h1 { font-size: 32px; letter-spacing: -.01em; }
-.ov-lead { margin: 0; color: var(--ink-2); max-width: 640px; }
-.ov-roll { background: var(--accent-soft); border-color: var(--info-line); color: var(--accent); }
-.ov-roll > .glyph { width: 22px; height: 22px; }
-.ov-roll-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; }
-.ov-roll-text span { color: var(--ink-2); }
-.ov-top { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-.ov-next { flex: 2 1 560px; min-width: 0; }
-.ov-act { flex: 1 1 320px; min-width: 0; }
-.next-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
-.ov-who { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
-.cp { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 8px; border: 1px solid; font-size: 12px; font-weight: 600; white-space: nowrap; }
+/* ---------- The Overview (the redesign of 8 December, from the owner's approved preview) ----------
+   The page is inside one wrapper, .ov-page (pages/overview.js). Every rule of the redesign is under it, or is for
+   #trailNotice, which pages/trail.js puts above it and on the Overview only, so no other page changes. The colours are the
+   preview's, light and dark in one. The rules for a narrow page come after the others, so they win. */
+.cp { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 8px; border: 1px solid; font-size: 12px; font-weight: 600; white-space: nowrap; }   /* a company's code as a chip: search and the audit trail */
 .cp.info { background: var(--accent-soft); color: var(--accent); border-color: var(--info-line); }
 .cp.mute { background: var(--mute-soft); color: var(--mute-ink); border-color: var(--line); }
 .sub { color: var(--muted); font-size: 12px; }
-.ov-acts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.ov-acts li { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.ov-act-empty { display: flex; gap: 10px; align-items: center; color: var(--ink-2); font-size: 13px; }
-.ov-act-empty .glyph { width: 18px; height: 18px; color: var(--muted); }
-.ov-rows { display: flex; flex-direction: column; gap: 28px; }
-.ov-row { display: flex; flex-direction: column; gap: 12px; }
-.ov-row-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.rh { font-family: var(--f-body); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.ovg { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; align-items: stretch; }
-.ov-grid1 { display: grid; grid-template-columns: minmax(0, 1fr); }
-.ov-slot { display: flex; min-width: 0; }
-.ov-slot[hidden] { display: none; }
-.ovc { position: relative; display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; transition: background-color var(--t-fast), border-color var(--t-fast); }
-.ovc.lk:hover { border-color: var(--line-strong); }
-.ovt { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }   /* a long title wraps; the tile and the pill stay at its first line */
-.ovtt { flex: 1; min-width: 0; font-family: var(--f-body); font-size: 14px; font-weight: 600; line-height: 24px; overflow-wrap: anywhere; outline: none; }   /* the full title always shows, on two lines when it must */
-.ov-tile { width: 24px; height: 24px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--accent-soft); color: var(--accent); }
-.ov-tile .glyph { width: 16px; height: 16px; }
-.ova-card .ov-tile { width: 32px; height: 32px; border-radius: 10px; }
-.ova-card .ov-tile .glyph { width: 20px; height: 20px; }
-.ov-tile.bad { background: var(--bad-soft); color: var(--bad); --glyph-tint: var(--tint-bad); }
-.ov-tile.warn { background: var(--warn-soft); color: var(--warn); --glyph-tint: var(--tint-warn); }
-.ov-tile.muted { background: var(--mute-soft); color: var(--muted); --glyph-tint: var(--tint-mute); }
-.tday { flex: none; margin-top: 2px; display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 99px; background: var(--mute-soft); color: var(--mute-ink); font-size: 12px; font-weight: 500; }
-.ovb { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ovh { font-size: 20px; font-weight: 500; line-height: 28px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }   /* a headline with its amount wraps rather than being cut */
-.ovh.bad { color: var(--bad); } .ovh.muted { color: var(--muted); }
-.ovn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ove { font-size: 14px; line-height: 20px; color: var(--ink-2); }
-.ov-bt { align-self: flex-start; margin-top: 4px; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 8px; background: var(--mute-soft); color: var(--mute-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ovw { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--warn); }
-.ovw .glyph { width: 14px; height: 14px; }
-.ovk { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--hairline); }
-.ovr { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; white-space: nowrap; }
-.ovr b { font-variant-numeric: tabular-nums; } .ovr b.bad { color: var(--bad); } .ovr b.muted { color: var(--muted); }
-.ovco { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-.ovr b { text-align: right; }   /* the figure stays on one line; a company's SQL date goes under it */
-.ovr-to { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.ovf { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
-.ovo { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
-.ovo:hover { text-decoration: underline; }
-.ovtip { position: relative; }
-.ovtip summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); }
-.ovtip summary::-webkit-details-marker { display: none; }
-.ovtip summary:hover { background: var(--hover); }
-.ovtip summary .glyph { width: 18px; height: 18px; }
-.ovtip p { position: absolute; right: 0; bottom: 36px; z-index: 5; width: min(280px, 70vw); margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--toast-bg); color: var(--toast-ink); font-size: 12px; line-height: 1.45; box-shadow: 0 6px 18px var(--shadow); }
-.ov-sk { display: flex; flex-direction: column; gap: 8px; }
-.ov-sk .sk { height: 18px; }
-.ov-sk.act .sk { height: 30px; }
-.ov-fail { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
-.ov-fail [role=alert] { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--bad); font-weight: 500; }
-.ov-fail .glyph { width: 16px; height: 16px; }
-.ova { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ova + .ova { padding-top: 10px; border-top: 1px solid var(--line); }
-.ovco-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ova-ctrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-.ctr { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 32px; min-width: 0; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: inherit; text-decoration: none; }
-.ctr:hover { background: var(--hover); border-color: var(--line-strong); }
-.ctr span { font-size: 12px; color: var(--ink-2); }
-.ctr-n { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
-.ctr-n.bad { color: var(--bad); } .ctr-n.warn { color: var(--warn); }
-.ov-how summary { cursor: pointer; list-style: none; }
-.ov-how summary h2 { display: inline; }
 .ov-first { max-width: 720px; }
-@media (max-width: 640px) { .ov-head h1 { font-size: 26px; } .ovg { grid-template-columns: minmax(0, 1fr); } }
+
+.ov-page, #trailNotice {
+  --ov-card: light-dark(#ffffff, #121A27); --ov-line: light-dark(#e4e8ef, #243044); --ov-row: light-dark(#edf0f5, #243044);
+  --ov-ink: light-dark(#101828, #E6EBF2); --ov-ink2: light-dark(#344054, #B4BFCE); --ov-mid: light-dark(#475467, #B4BFCE);
+  --ov-muted: light-dark(#596579, #8E9BB0); --ov-icon: light-dark(#6b7588, #8E9BB0); --ov-accent: light-dark(#1f4fd1, #8DB0FA);
+  --ov-soft: light-dark(#eaf0fe, #1B2A4A); --ov-bad: light-dark(#b42318, #F58C80); --ov-badsoft: light-dark(#fde8e6, #4A1F22);
+  --ov-alert: light-dark(#fffbfa, #1D141B); --ov-alertline: light-dark(#f1c4c0, #7D2F2B); --ov-alertrow: light-dark(#f1d9d6, #43262A);
+  --ov-chip: light-dark(#eef1f6, #1E2838); --ov-dash: light-dark(#f9fafc, #0B111C); --ov-dashline: light-dark(#b8c0cd, #3A4A66);
+}
+.ov-page { container: ov / inline-size; width: 100%; max-width: 1240px; min-width: 0; display: flex; flex-direction: column; gap: 24px; color: var(--ov-ink); }
+.ov-page h1, .ov-page h2, .ov-page h3, .ov-page h4 { font-family: var(--f-body); margin: 0; color: var(--ov-ink); overflow-wrap: anywhere; }
+.ov-page a { color: var(--ov-accent); text-decoration: none; }
+.ov-page a:hover { text-decoration: underline; }
+.ov-page .ov-fine a { text-decoration: underline; }   /* a link inside a sentence: its colour alone does not show it */
+.ov-page .glyph { --glyph-tint: transparent; }
+.ov-page > #ovRollBox:empty { display: none; }
+
+/* The notices on top: the audit trail's (red) and the rollover banner (blue) */
+.ov-page .ov-note, #trailNotice { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 14px 20px; background: var(--ov-soft); border: 1px solid var(--info-line); border-radius: 16px; color: var(--ov-accent); }
+#trailNotice { background: var(--ov-alert); border-color: var(--ov-alertline); color: var(--ov-bad); }
+.ov-page .ov-note > .glyph, #trailNotice > .glyph { flex: none; width: 20px; height: 20px; }
+.ov-page .ov-note-text, #trailNotice .ov-note-text { flex: 1; min-width: 220px; display: flex; flex-direction: column; color: var(--ov-ink); overflow-wrap: anywhere; }
+.ov-page .ov-note-acts, #trailNotice .ov-note-acts, .ov-page .ov-bar-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.ov-page .ov-note-acts > *, #trailNotice .ov-note-acts > *, .ov-page .ov-bar-acts > * { min-height: 44px; border-radius: 12px; }
+.ov-page .ov-note-acts .ghost, #trailNotice .ov-note-acts .ghost, .ov-page .ov-bar-acts .ghost { --b-bg: var(--ov-card); --b-fg: var(--ov-ink); --b-bd: var(--control-border); }
+
+/* The toolbar */
+.ov-page .ov-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ov-page .ov-bar-words { display: flex; flex-direction: column; min-width: 0; }
+.ov-page .ov-bar h1 { font-size: 18px; font-weight: 600; }
+.ov-page .ov-bar-words span { color: var(--ov-muted); }
+.ov-page .ov-bar-acts a.ghost { color: var(--ov-ink); text-decoration: none; }
+
+/* Sections and their grid; the two wide cards span two places */
+.ov-page .ov-sec { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.ov-page .ov-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ov-page .ov-rh { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ov-muted); }
+.ov-page .ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; align-items: stretch; }
+.ov-page .ov-slot { display: flex; min-width: 0; }
+.ov-page .ov-wide { grid-column: span 2; }
+
+/* A card, its head and its "?" */
+.ov-page .ov-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 20px; padding: 20px 24px 6px; background: var(--ov-card); border: 1px solid var(--ov-line); border-radius: 16px; }
+.ov-page .ov-card:not(:has(.ov-foot)) { padding-bottom: 20px; }
+.ov-page .ov-alert { background: var(--ov-alert); border-color: var(--ov-alertline); }
+.ov-page .ov-hd { display: flex; align-items: center; gap: 12px; }
+.ov-page .ov-hd h2, .ov-page .ov-hd h3 { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.ov-page .ov-tile { flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--ov-soft); color: var(--ov-accent); }
+.ov-page .ov-tile.bad { background: var(--ov-badsoft); color: var(--ov-bad); }
+.ov-page .ov-chip { min-width: 0; font-size: 12px; font-weight: 600; color: var(--ov-mid); background: var(--ov-chip); border-radius: 999px; padding: 2px 10px; }
+.ov-page .ov-about { position: relative; flex: none; margin: -10px -12px -10px 0; }
+.ov-page .ov-about summary { list-style: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; color: var(--ov-icon); cursor: pointer; }
+.ov-page .ov-about summary::-webkit-details-marker { display: none; }
+.ov-page .ov-about summary:hover { background: var(--hover); }
+.ov-page .ov-pop { position: absolute; right: 0; top: 44px; z-index: 5; width: min(240px, calc(100vw - 48px)); max-height: min(320px, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; background: var(--raised); border: 1px solid var(--ov-line); border-radius: 12px; box-shadow: 0 8px 24px var(--shadow); font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; color: var(--ov-ink2); overflow-wrap: anywhere; }
+
+/* Figures: nothing is cut short, a long amount or note wraps */
+.ov-page .ov-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 20px 40px; align-items: start; }
+.ov-page .ov-figs { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.ov-page .ov-figs > div, .ov-page .ov-calm { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; }
+.ov-page .ov-over { font-weight: 600; color: var(--ov-bad); }
+.ov-page .ov-over.plain { color: var(--ov-ink2); }
+.ov-page .ov-big, .ov-page .ov-num, .ov-page .ov-mid { max-width: 100%; font-variant-numeric: tabular-nums; overflow-wrap: normal; }   /* breaks at spaces only: never inside a number */
+.ov-page .ov-big { font-size: 40px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
+.ov-page .ov-num { font-size: 32px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
+.ov-page .ov-num.ov-sm { font-size: 22px; }
+.ov-page .ov-big.ov-long { font-size: 30px; }
+.ov-page .ov-num.ov-long { font-size: 24px; }
+.ov-page .ov-mid { font-size: 22px; line-height: 1.25; font-weight: 600; }
+.ov-page .ov-big.bad, .ov-page .ov-num.bad { color: var(--ov-bad); }
+.ov-page .ov-big.muted, .ov-page .ov-num.muted { color: var(--ov-muted); }
+.ov-page .ov-lbl, .ov-page .ov-why { color: var(--ov-muted); overflow-wrap: anywhere; }
+.ov-page .ov-lbl.ov-gap { margin-top: 6px; }
+.ov-page .ov-fine { margin-top: 4px; font-size: 12px; color: var(--ov-muted); overflow-wrap: anywhere; }
+.ov-page .ov-stale { margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
+.ov-page .ov-tag { align-self: flex-start; max-width: 100%; margin-top: 10px; padding: 4px 10px; border-radius: 8px; background: var(--ov-chip); color: var(--ov-ink2); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov-page .ov-prog { align-self: stretch; height: 6px; margin-top: 10px; border-radius: 999px; background: var(--ov-line); overflow: hidden; }
+.ov-page .ov-prog > div { height: 100%; border-radius: 999px; background: var(--ov-accent); }
+
+/* A row per company */
+.ov-page .ov-cos { display: flex; flex-direction: column; }
+.ov-page .ov-corow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 12px; padding: 11px 0; border-top: 1px solid var(--ov-row); color: var(--ov-ink); }
+.ov-page a.ov-corow:hover { text-decoration: none; }
+.ov-page a.ov-corow:hover .ov-code { text-decoration: underline; color: var(--ov-accent); }
+.ov-page .ov-alert .ov-corow { border-top-color: var(--ov-alertrow); }
+.ov-page .ov-code { max-width: 100%; font-weight: 600; color: var(--ov-ink2); overflow-wrap: anywhere; }
+.ov-page .ov-val { min-width: 0; margin-left: auto; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: normal; }   /* beside the code, or under it when it doesn't fit */
+.ov-page .ov-val.quiet { font-weight: 500; color: var(--ov-muted); }
+.ov-page .ov-val.bad { color: var(--ov-bad); }
+.ov-page .ov-to { display: block; font-size: 12px; font-weight: 400; color: var(--ov-muted); }
+.ov-page .ov-cos.ov-small .ov-corow { padding: 8px 0; font-size: 13px; border-top-color: var(--ov-line); }
+.ov-page .ov-allco, .ov-page .ov-nmore { align-self: flex-start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--ov-accent); font-weight: 600; text-align: left; }
+.ov-page .ov-allco:hover, .ov-page .ov-nmore:hover { text-decoration: underline; }
+.ov-page .ov-foot { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-weight: 600; }
+
+/* The Accounting row's fourth column: Bank and Suppliers due stacked, and Nothing to show yet */
+.ov-page .ov-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ov-page .ov-stack, .ov-page .ov-dashed { gap: 14px; }
+.ov-page .ov-stack:has(+ .ov-dashed:not([hidden])) { flex: none; }
+.ov-page .ov-dashed { background: var(--ov-dash); border: 1px dashed var(--ov-dashline); }
+.ov-page .ov-dh { font-size: 16px; font-weight: 600; line-height: 36px; }
+.ov-page .ov-dh span { font-weight: 500; color: var(--ov-muted); }
+.ov-page .ov-dashed > .ov-slot, .ov-page .ov-stack > .ov-slot:not([hidden]) ~ .ov-slot { padding-top: 14px; border-top: 1px solid var(--ov-line); }
+.ov-page .ov-item { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ov-page .ov-ihd { display: flex; align-items: center; gap: 10px; }
+.ov-page .ov-ihd h4 { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.ov-page .ov-iic { flex: none; display: flex; color: var(--ov-muted); }
+.ov-page .ov-item .ov-cos { margin-top: 6px; }
+
+/* Loading and failed */
+.ov-page .ov-sk { display: flex; flex-direction: column; gap: 8px; }
+.ov-page .ov-sk .sk { height: 18px; }
+.ov-page .ov-fail { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.ov-page .ov-alarm { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ov-bad); }
+.ov-page .ov-alarm .glyph { width: 16px; height: 16px; }
+
+/* Next up */
+.ov-page .ov-next { gap: 8px; }
+.ov-page .ov-next:has(> .ov-nfoot) { padding-bottom: 6px; }
+.ov-page .ov-next .ov-hd { flex-wrap: wrap; }
+.ov-page .ov-next .ov-hd h2 { flex: 1 0 auto; }   /* never squeezed by the company chip: on a narrow page the chip takes the next line */
+.ov-page .ov-nlist { list-style: none; margin: 0; padding: 0; }
+.ov-page .ov-nrow { display: flex; align-items: center; gap: 14px; min-height: 56px; border-top: 1px solid var(--ov-row); }
+.ov-page .ov-what { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.ov-page .ov-what .muted { color: var(--ov-muted); font-weight: 400; }
+.ov-page .ov-ndue .pill { min-height: 0; padding: 2px 10px; font-size: 12px; line-height: 1.5; }
+.ov-page .ov-ndue .pill.bad { background: var(--ov-badsoft); color: var(--ov-bad); }
+.ov-page .ov-nrow .btn, .ov-page .ov-nrow .ghost { flex: none; min-height: 36px; padding: 0 14px; border-radius: 12px; }
+.ov-page .ov-nfoot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; border-top: 1px solid var(--ov-row); }
+.ov-page .ov-older { margin-left: auto; color: var(--ov-muted); }
+
+/* Needs attention: a thin strip */
+.ov-page .ov-attn { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; padding: 4px 24px; background: var(--ov-card); border: 1px solid var(--ov-line); border-radius: 16px; }
+.ov-page .ov-al { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-right: auto; font-size: 14px; font-weight: 600; }
+.ov-page .ov-ctr { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; }
+.ov-page .ov-ctr b.bad { color: var(--ov-bad); }
+.ov-page .ov-ctr b.warn { color: var(--warn); }
+.ov-page .ov-attn-none { color: var(--ov-ink2); }
+.ov-page .ov-attn-note { font-size: 12px; color: var(--ov-muted); overflow-wrap: anywhere; }
+.ov-page .ov-attn-load .sk { width: 160px; height: 14px; }
+.ov-page .ov-attn .ov-fine { margin: 0; }
+
+/* Narrow: one column, the Next up rows wrap */
+@container ov (max-width: 560px) {
+  .ov-page .ov-wide { grid-column: auto; }
+  .ov-page .ov-nrow { flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+  .ov-page .ov-what { flex-basis: 100%; }
+  .ov-page .ov-ndue { margin-right: auto; }
+}
+@media (forced-colors: active) {
+  .ov-page .ov-prog { height: 8px; border: 1px solid CanvasText; }
+  .ov-page .ov-prog > div { forced-color-adjust: none; background: CanvasText; }
+}
 
 /* ---------- Setup (slice 9a: Setup.dc.html and the boards of each section, FirstRun.dc.html) ----------
    One list pattern and one record dialog for every section. The dialog is the New payment dialog's frame (pay-dlg np-dlg) a little

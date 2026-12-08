@@ -69,23 +69,39 @@ the backup goes to OneDrive.
    folder first).
 4. Start HR Payments again.
 
-## What to do next
+## The Overview and what to do next
 
-The **Overview** opens with **Next up** and today's date: what is due or waiting, worked out from your records each time
-the page is drawn (nothing is stored, so a row goes as soon as the records show it done). Most urgent first: by priority,
-then overdue, due today, due soon, later. Each row has a due pill (red overdue, amber today or within 3 days, grey later)
-and **Go**, which sets the company and month and opens the payment, the checklist items or payments the row names (marked
-for a moment), the Bank statements page on the right account with only the lines to explain, or the SQL, Budget, Audit or
-Backup page. On a "Pay ... by 6 Nov" row, **Go** opens the Budget page as at today, which is what the row adds up (not
-the balance date you saved there; a note offers it). **Show all** lists the rest, for the Overview and for each company's
-page apart; **Back up now** on the backup row backs up without leaving the page. A company's month page shows its own
-three most urgent. Months still open from before are named in one line under the list; they only give the rows that cost
-money or risk a penalty (payments not found, statutory payments past the legal deadline, part paid, lines to explain),
-so with nothing due the card says so rather than "All caught up". A statutory payment not recorded as paid gets a row
-from 3 days before its legal deadline. Once a pack is built, a row stays until you mark the month as filed (the Audit
-page asks "Printed and filed?" whenever the pack is up to date). The counts on each company's card
-(past due, part paid, documents missing, lines to explain, not in SQL) are buttons to what they count. A page drawn on a
-new day (a click, or coming back to the tab) sets up the new payroll month and moves to it if it was on the one before.
+The **Overview** is for the company in the top bar, or for all of them. From the top: a notice when the audit trail needs
+attention; a note once the next month is set up and the one on show still has things to do; the month's heading with
+today's date, **Open budget** and **Add a payment**; **Next up**; the **Needs attention** strip; then the cards.
+
+**Next up** is what is due or waiting, worked out from your records each time the page is drawn (nothing is stored, so a
+row goes as soon as the records show it done). Most urgent first: by priority, then overdue, due today, due soon, later.
+Each row has a due pill (red overdue, amber today or within 3 days, grey later) and **Go**, which sets the company and
+month and opens the payment, the checklist items or payments the row names (marked for a moment), the Bank statements
+page on the right account with only the lines to explain, or the SQL, Budget, Audit or Backup page. On a "Pay ... by
+6 Nov" row, **Go** opens the Budget page as at today, which is what the row adds up (not the balance date you saved
+there; a note offers it). It shows 7 rows; **Show all** lists the rest, kept for the Overview of all companies and of
+each company apart. **Open backup** on the backup row goes to the Backup page, where the password is typed. The payments
+register and the Monthly checklist link to the company's to-dos there. Months still open from before are named in one
+line under the list; they only give the rows that cost money or risk a penalty (payments not found, statutory payments
+past the legal deadline, part paid, lines to explain), so with nothing due the card says so rather than "All caught up".
+A statutory payment not recorded as paid gets a row from 3 days before its legal deadline. Once a pack is built, a row
+stays until you mark the month as filed (the Audit page asks "Printed and filed?" whenever the pack is up to date). A
+page drawn on a new day (a click, or coming back to the tab) sets up the new payroll month and moves to it if it was on
+the one before.
+
+**Needs attention** has a link for each count that is not 0 (past due, part paid, documents missing, lines to explain,
+not in SQL), naming the company with All companies, to what it counts; with nothing to do it says so, with the day each
+filed month was filed.
+
+The cards: under **Payments**, Due and overdue, Checklist and Still to pay excluding pay. Due and overdue says what its
+amounts leave out (pay and zakat payments are counted, never added in). Under **Accounting**, Profit or loss, Customers
+overdue, Bank and Suppliers due; those with nothing to show for any company in view are listed together under **Nothing
+to show yet**, once all four are read (a card that could not be read stays in its place with **Try again**). The **HR**
+cards show only once one of them has something to show, or could not be read. Each card's **?** says where its figures
+come from, its **Open** link goes to its page, and with All companies a row for each company goes to that company's (5
+rows, then **Show all companies**).
 
 ## Search
 
@@ -334,12 +350,17 @@ set up on their own and nothing in them counts as overdue; SQL documents from th
 apart as **Before tracking**, and their bank reconciliation can be marked **Reconciled before tracking**. **Tidy up
 months before this** removes what was set up there with nothing in it.
 
-A payment is **Complete** only when it is paid and every required document is uploaded, or already shown by what is
-imported here: a linked SQL PV, OR or JV (print it from SQL), an e-Invoice SQL shows as validated and no refund or
-credit note takes back, or its line on an imported bank statement. A payment past due and not paid yet says why: **Not on
-Oct statement** once that statement is imported without it; until then **Waiting for SQL record** (AISB) or **Waiting for
-Oct statement**. Statutory payments not paid by the 15th of the next month show **Past legal deadline**, and those paid
-after it a note.
+**How a payment is completed.** It goes from **Not paid** to **Paid** with documents missing to **Complete**. It becomes
+**Paid** when you enter the paid date or its bank statement line is matched. A payment is **Complete** only when it is
+paid and every required document is uploaded, or already shown by what is imported here: a linked SQL PV, OR or JV
+(print it from SQL), an e-Invoice SQL shows as validated and no refund or credit note takes back, or its line on an
+imported bank statement. Only complete payments are ready to file. If the bank lines matched add up to less than the
+amount, it shows **Part paid** until the rest is matched, or you note why in the payment (the balance paid the next
+month, say). A payment past due and not paid yet says why: **Not on Oct statement** (the month it fell due in) once that
+month's statement is imported without it; until then **Waiting for SQL record** while SQL isn't imported up to its due
+date (a company Kept in SQL Account), or else **Waiting for Oct statement**. Statutory payments not paid by the 15th of
+the next month show **Past legal deadline**, and those paid after it a note. Money received (a tenant's rent, say) is set
+up on the Recurring page as **Money in**; it is counted apart from the payments and is never in the Budget.
 
 ## Developer notes
 

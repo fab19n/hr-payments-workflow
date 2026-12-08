@@ -10,12 +10,16 @@ tracking), the empty and out-of-date states, that a card that fails leaves the o
 Overview" list: no pay figure, IC or registration number, bank account number, bank details or address in any card's answer
 or in Recent activity.
 
-The page part runs the page script in Node against a small stand-in for the page, with the server's answers: every card drawn
-in its row, each card's link and each Needs attention counter opening its page (Customers overdue and Suppliers due open
-Customers and suppliers filtered as they count, slice 7), the HR cards and Requests waiting with no link, Paid without approval hidden, one card that can't load
-saying "Could not load, try again" while the others show (and Try again reading that card alone), the company lines with All
-companies, one company's Overview, a company with nothing yet, the rollover banner counting the rows of the company it names,
-and Add a payment asking which company from the Overview.
+The page part runs the page script in Node against a small stand-in for the page, with the server's answers (and made-up
+ones): the page's order (heading, Next up, the Needs attention strip, Payments, Accounting, HR), each card's link, company
+row and Needs attention counter opening its page (Customers overdue and Suppliers due open Customers and suppliers filtered
+as they count, slice 7), the HR cards and Requests waiting with no link and their section hidden unless one has something to
+show or failed, Paid without approval hidden, one card that can't load saying "Could not load, try again" while the others
+show (and Try again reading that card alone), the Accounting cards with nothing to show listed together once all four have
+answered (never one still loading or failed), the company rows with All companies and Show all for more than 5, Due and
+overdue with only pay overdue and the line saying what its amounts leave out, the strip with nothing to do, filed months and
+counters, one company's Overview, a company with nothing yet, the rollover banner counting the rows of the company it names,
+Recent activity and How a payment is completed gone from the page, and Add a payment asking which company from the Overview.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.overview_cards_test
 """
@@ -417,9 +421,9 @@ PROBE = r"""
 const fs = require("fs"), vm = require("vm");
 const [appPath, fxPath] = process.argv.slice(2);
 const fx = JSON.parse(fs.readFileSync(fxPath, "utf8"));
-const els = {}, posts = [], asked = [], focused = [], delay = {};
+const els = {}, posts = [], asked = [], focused = [], scrolled = [], delay = {};
 const el = id => els[id] ||= { id, innerHTML: "", value: "", checked: false, hidden: id === "drawer", textContent: "", dataset: {}, classList: { add() {}, remove() {} },
-  setAttribute() {}, getAttribute() { return null; }, focus() { focused.push(id); }, remove() { delete els[id]; }, querySelectorAll() { return []; }, querySelector() { return null; },
+  setAttribute() {}, getAttribute() { return null; }, focus() { focused.push(id); }, scrollIntoView() { scrolled.push(id); }, remove() { delete els[id]; }, querySelectorAll() { return []; }, querySelector() { return null; },
   addEventListener() {}, contains() { return false; } };
 const document = { querySelector: s => /^#[\w-]+$/.test(s) ? el(s.slice(1)) : null, addEventListener() {}, activeElement: null };
 async function fetch(path, init = {}) {
@@ -437,13 +441,19 @@ const ctx = vm.createContext({ document, fetch, FormData: class {}, console, set
 const run = code => vm.runInContext(code, ctx);
 const pause = () => new Promise(r => setTimeout(r, 30));
 const out = {};
-const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" + k).innerHTML, hidden: !!el("ov-c-" + k).hidden }]));
+const ACCT = ["pl", "customers", "bank", "suppliers"];
+// a card's markup, wherever it is drawn: in its own place, or (an Accounting card) under Nothing to show yet
+const under = k => ACCT.includes(k) && !el("ov-g-" + k).hidden ? el("ov-g-" + k).innerHTML : "";
+const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" + k).innerHTML + under(k), hidden: !!el("ov-c-" + k).hidden && !under(k),
+  grouped: !!under(k), place: el("ov-c-" + k).innerHTML }]));
+const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing-n").textContent, stack: !el("ov-stack").hidden, hr: !el("ov-hr").hidden });
 (async () => {
   run(fs.readFileSync(appPath, "utf8"));
   await pause();
-  const show = async (scope) => { run(`state.view = "overview"; state.entity = ${scope || fx.exa}; state.month = "${fx.month}"; state.day = dayKey(); state.addr = { all: ${!scope}, id: null, params: {} }`);
+  const set = scope => run(`state.view = "overview"; state.entity = ${scope || fx.exa}; state.month = "${fx.month}"; state.day = dayKey(); state.addr = { all: ${!scope}, id: null, params: {} }`);
+  const show = async (scope) => { set(scope);
     await run("render()"); await run("OV.done"); const main = el("main").innerHTML;
-    return { main, cards: slots(), act: el("ovAct").innerHTML, roll: (main.match(/<div id="ovRollBox">([\s\S]*?)<\/div>\s*<div class="ov-head">/) || [, ""])[1], next: (main.match(/<div class="ov-next" id="nextUp">([\s\S]*?)<\/div>\s*<section class="card ov-act"/) || [, ""])[1] }; };
+    return { main, cards: slots(), column: column(), roll: (main.match(/<div id="ovRollBox">([\s\S]*?)<\/div>\s*<div class="ov-bar">/) || [, ""])[1], next: (main.match(/<div id="nextUp">([\s\S]*?)<\/div>\s*<section aria-labelledby="ov-h-attention"/) || [, ""])[1] }; };
   await show(null); asked.length = 0;
   out.all = await show(null);
   out.asked = asked.slice();
@@ -455,12 +465,53 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
   asked.length = 0; out.exh = await show(fx.exh); out.exh_asked = asked.slice();
   // Try again moves the focus only when its answer was drawn on the page it was asked for
   await show(fx.exa); focused.length = 0;
-  await run(`ovRetry("checklist")`); out.focus_same = focused.slice();
-  delay[`/api/overview/checklist?month=${fx.month}&entity_id=${fx.exa}`] = 250; delay[`/api/overview/activity?month=${fx.month}&entity_id=${fx.exa}`] = 250;
-  const late = run(`ovRetry("checklist")`), lateAct = run(`ovActivity(OV.seq, true)`);
+  scrolled.length = 0; await run(`ovRetry("checklist")`); out.focus_same = focused.slice(); out.scroll_same = scrolled.slice();
+  focused.length = 0; await run(`ovRetry("attention")`); out.focus_attn = focused.slice();
+  const slow = ["checklist", "attention"].map(k => `/api/overview/${k}?month=${fx.month}&entity_id=${fx.exa}`);
+  for (const p of slow) delay[p] = 250;
+  const late = run(`ovRetry("checklist")`), lateAttn = run(`ovRetry("attention")`);
   await pause(); await show(fx.exn); focused.length = 0;
-  await late; await lateAct; out.focus_late = focused.slice();
-  delete delay[`/api/overview/checklist?month=${fx.month}&entity_id=${fx.exa}`]; delete delay[`/api/overview/activity?month=${fx.month}&entity_id=${fx.exa}`];
+  await late; await lateAttn; out.focus_late = focused.slice();
+  for (const p of slow) delete delay[p];
+  // ---- the Accounting cards with nothing to show: grouped once all four have answered, never one loading or failed ----
+  const path = (k, scope) => `/api/overview/${k}?month=${fx.month}` + (scope ? `&entity_id=${scope}` : "");
+  const kept = JSON.parse(JSON.stringify(fx.routes));
+  const reset = () => { fx.routes = JSON.parse(JSON.stringify(kept)); for (const k of Object.keys(delay)) delete delay[k]; };
+  // Bank filled, the other three with nothing, one of them slow
+  fx.routes[path("bank", fx.exh)] = fx.routes[path("bank", fx.exa)];
+  delay[path("suppliers", fx.exh)] = 150;
+  set(fx.exh); await run("render()"); await pause();
+  out.loading = { cards: slots(), column: column() };
+  await run("OV.done"); out.one_filled = { cards: slots(), column: column() };
+  // Bank can't load: it stays in its place; Try again then finds nothing, and it joins the others
+  reset(); delete fx.routes[path("bank", fx.exh)];
+  out.bank_failed = await show(fx.exh);
+  fx.routes[path("bank", fx.exh)] = kept[path("bank", fx.exh)]; focused.length = 0; scrolled.length = 0;
+  await run(`ovRetry("bank")`); out.bank_back = { cards: slots(), column: column(), focused: focused.slice(), scrolled: scrolled.slice() };
+  // ---- HR: hidden unless a card has something to show or failed, decided once all four have answered ----
+  reset(); delete fx.routes[path("leave", fx.exa)]; delay[path("dates", fx.exa)] = 150;
+  set(fx.exa); await run("render()"); await pause(); out.hr_loading = column().hr;
+  await run("OV.done"); out.hr_failed = { shown: column().hr, leave: el("ov-c-leave").innerHTML };
+  reset(); focused.length = 0; await run(`ovRetry("leave")`); out.hr_gone = { shown: column().hr, focused: focused.slice() };
+  const staff = fx.routes[path("headcount", fx.exa)];
+  fx.routes[path("headcount", fx.exa)] = { ...staff, companies: staff.companies.map(c => ({ entity_id: c.entity_id, code: c.code, kind: c.kind, kind_label: c.kind_label, head: "12", note: "in employment today", line: "12" })) };
+  await show(fx.exa); out.hr_full = { shown: column().hr, card: el("ov-c-headcount").innerHTML };
+  reset();
+  // ---- more than 5 companies: 5 rows and Show all, kept open while on the Overview ----
+  const seven = { ...fx.routes[path("funds")], companies: [1, 2, 3, 4, 5, 6, 7].map(i => ({ entity_id: 100 + i, code: "C0" + i, kind: "here", kind_label: "Kept here", set_up: true, stored: true, as_at: "2026-11-20", bills_to_pay: i * 10 })) };
+  fx.routes[path("funds")] = seven;
+  await show(fx.exa); await show(null); out.many_first = el("ov-c-funds").innerHTML;
+  focused.length = 0; run(`ovMore("funds")`); out.many_all = { html: el("ov-c-funds").innerHTML, focused: focused.slice() };
+  await show(null); out.many_again = el("ov-c-funds").innerHTML;
+  run(`render.last = "entity:1"`); await show(null); out.many_back = el("ov-c-funds").innerHTML;
+  reset(); await show(null);
+  // ---- the "?" closes on a click outside it and on Escape ----
+  const fake = open => { const d = { open, summary: { focus() { focused.push("summary"); } }, inside: {}, contains(x) { return x === d.inside; }, querySelector() { return d.summary; } }; return d; };
+  const one = fake(true), two = fake(true);
+  document.querySelectorAll = s => s === "details.ov-about[open]" ? [one, two].filter(d => d.open) : [];
+  ctx.__inside = one.inside; run("ovAboutAway(__inside)"); out.about_away = [one.open, two.open];
+  focused.length = 0; document.activeElement = one.inside; out.about_esc = [run("ovAboutEscape()"), one.open, focused.slice(), run("ovAboutEscape()")];
+  delete document.querySelectorAll; document.activeElement = null;
   // the totals with All companies, on made-up answers: never an unknown figure as 0, never one currency added into another
   run(`state.view = "overview"; state.month = "${fx.month}"; state.addr = { all: true, id: null, params: {} }`);
   const co = (id, code, more) => ({ entity_id: id, code, kind: "sql", kind_label: "Kept in SQL Account", ...more });
@@ -474,6 +525,7 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
     funds_notset: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", { set_up: false, empty: "No checklist for this month yet" })]),
     funds_none: calm("funds", [co(1, "AAA", { set_up: false, empty: "No checklist for this month yet" })]),
     funds_one: calm("funds", [co(1, "AAA", fund(1234.5))]),
+    funds_huge: calm("funds", [co(1, "AAA", fund(617348628))]),
     // filed months: always shown with their day
     att_all_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes, filed: true, filed_at: "2026-10-05T09:00:00" })] })})`),
     att_one_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes })] })})`),
@@ -492,10 +544,25 @@ const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" 
     bank_neg: calm("bank", [co(1, "AAA", bank({ MYR: { balance: -1250, in: 0, out: 1250 } }))]),
     pl_unknown: calm("pl", [co(1, "AAA", pl(150000, 560000)), co(2, "BBB", pl(null, null))]),
     pl_known: calm("pl", [co(1, "AAA", pl(150000, 560000)), co(2, "BBB", pl(-50000, 0))]),
+    pl_nototal: calm("pl", [co(1, "AAA", pl(null, null)), co(2, "BBB", pl(null, null))]),
+    due_left: calm("due", [co(1, "AAA", { overdue: { n: 3, sums: { MYR: 500 }, pay_n: 1, zakat_n: 1 }, soon: { n: 1, sums: {}, pay_n: 1, zakat_n: 0 }, days: 7 })]),
+    due_zakat: calm("due", [co(1, "AAA", { overdue: { n: 1, sums: {}, pay_n: 0, zakat_n: 1 }, soon: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, days: 7 })]),
+    due_soon: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 2, sums: { MYR: 90 }, pay_n: 0, zakat_n: 0 }, days: 7 })]),
+    due_none: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, days: 7 })]),
+    sup_zero: calm("suppliers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, due_sen: 0, due_count: 0, before_tracking_sen: 0, count: 2, days: 14, sql_to: "2026-11-17" }), co(2, "BBB", { empty: "No balances", overdue_sen: 0, before_tracking_sen: 0 })]),
+    sup_due: calm("suppliers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, due_sen: 500000, due_count: 1, before_tracking_sen: 0, count: 1, days: 14 }), co(2, "BBB", { empty: "No balances", overdue_sen: 0, before_tracking_sen: 0 })]),
+    cus_zero: calm("customers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, before_tracking_sen: 0, count: 2, sql_to: "2026-11-17" })]),
+    // the strip's links: by counter, then by company
+    att_busy: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, docs_missing: 5, not_in_sql: 1 }), co(2, "BBB", { ...zeroes, past_due: 6, docs_missing: 2, not_in_sql: null }),
+                                                             co(3, "CCC", { ...zeroes, before_tracking: true, to_explain: 4 })] })})`),
+    att_one_busy: run(`state.addr = { all: false, id: null, params: {} }; state.entity = 1; ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, past_due: 2 })] })})`),
+    att_loading: run(`ovLoading("attention")`),
+    att_failed: run(`ovFailed("attention", "the records are busy")`),
   };
   // the addresses the links write, read back
+  run(`state.addr = { all: true, id: null, params: {} }`);
   out.parse = {};
-  for (const k of Object.keys(out.exa.cards)) for (const m of out.exa.cards[k].html.matchAll(/href="(#[^"]+)"/g)) out.parse[m[1].replace(/&amp;/g, "&")] = JSON.parse(run(`JSON.stringify(parseAddr(${JSON.stringify(m[1].replace(/&amp;/g, "&"))}))`));
+  for (const page of [out.exa, out.all]) for (const k of Object.keys(page.cards)) for (const m of page.cards[k].html.matchAll(/href="(#[^"]+)"/g)) out.parse[m[1].replace(/&amp;/g, "&")] = JSON.parse(run(`JSON.stringify(parseAddr(${JSON.stringify(m[1].replace(/&amp;/g, "&"))}))`));
   out.mark = run(`JSON.stringify([{ id: 1, paid_date: null, flag: { tone: "bad" } }, { id: 2, paid_date: null, flag: { tone: "warn" } }, { id: 3, paid_date: "2026-10-01", flag: null }].filter(markFor("past_due").pay).map(p => p.id))`);
   // the rollover banner dismissed stays away for this month and company choice
   await show(null); await run(`ovRoll("dismiss")`); out.dismissed = (await show(null)).roll;
@@ -520,53 +587,117 @@ if o is None:
     print("\n%d failed: %s" % (len(failures), "; ".join(failures)))
     raise SystemExit(1)
 
-A, X, N = o["all"], o["exa"], o["exn"]
+A, X, N, HERE = o["all"], o["exa"], o["exn"], o["exh"]
 order = re.findall(r'id="ov-c-(\w+)"', A["main"])
-check("the cards stand in four rows: Needs attention; Payments; Accounting; HR",
-      order == ["attention", "checklist", "due", "funds", "unapproved", "bank", "pl", "customers", "suppliers", "leave", "dates", "headcount", "requests"]
-      and re.findall(r'class="rh">([^<]+)<', A["main"]) == [f"Payments · October 2026", "Accounting · October 2026, balances as at today", "HR · today"], order)
-top = {"date": "Thursday 5 November 2026 · Payroll month" in A["main"], "heading": "October 2026 cycle</h1>" in A["main"],
-       "budget": f'href="#/EXA/{M}/payments/budget">' in A["main"], "add": 'id="addPayment"' in A["main"], "next": "data-next-go=" in A["next"],
-       "older": "Next up" in A["next"], "activity": "Recent activity" in A["main"] and "<li>" in A["act"]}
-check("the top part: the date, the month's heading, Open budget, Add a payment, Next up with Go, Recent activity", all(top.values()), top)
+check("the page's order: the Needs attention strip, then Payments (Due and overdue first), Accounting and HR",
+      order == ["attention", "due", "checklist", "funds", "unapproved", "pl", "customers", "bank", "suppliers", "leave", "dates", "headcount", "requests"]
+      and re.findall(r'class="ov-rh" tabindex="-1">([^<]+)<', A["main"]) == ["Payments · October 2026", "Accounting · October 2026, balances as at today", "HR · today"], order)
+check("...all inside one wrapper, Due and overdue and Profit or loss spanning two places",
+      A["main"].startswith('<div class="ov-page">') and 'class="ov-slot ov-wide" id="ov-c-due"' in A["main"] and 'class="ov-slot ov-wide" id="ov-c-pl"' in A["main"]
+      and A["main"].count("ov-wide") == 2, A["main"][:400])
+top = {"heading": "<h1>October 2026 cycle</h1><span>Thursday 5 November 2026</span>" in A["main"],
+       "budget": f'href="#/EXA/{M}/payments/budget">Open budget</a>' in A["main"], "add": 'id="addPayment"' in A["main"], "next": "data-next-go=" in A["next"],
+       "title": 'id="ov-next-h" tabindex="-1">Next up</h2><span class="ov-chip">All companies</span>' in A["next"], "older": ("Older months still open:" in A["next"]) == bool(routes["/api/next"]["older_open_months"]),
+       "words": "Payroll month" not in A["main"] and "The month's checklist and payments" not in A["main"] and "Pick one company" not in A["main"]}
+check("the top part: the month's heading with today's date, Open budget, Add a payment, Next up with Go and whose rows it lists", all(top.values()), top)
+check("Recent activity and 'How a payment is completed' are gone from the page, and the page no longer asks for the activity",
+      "Recent activity" not in A["main"] and "How a payment is completed" not in A["main"] and "ovAct" not in A["main"] and not [x for x in o["asked"] if "activity" in x], o["asked"])
 check("the per-company cards, the tiles and 'Show tasks for' are gone", "Show tasks for" not in A["main"] and 'class="stat"' not in A["main"] and "fully documented" not in A["main"])
 check("Paid without approval on file stays hidden", 'id="ov-c-unapproved" hidden></div>' in A["main"] and not A["cards"]["unapproved"]["html"])
 cards = A["cards"]
 check("a card that can't load says 'Could not load, try again', with Try again...",
       "Could not load, try again" in cards["pl"]["html"] and 'data-ov-retry="pl"' in cards["pl"]["html"] and "The other cards are not affected" in cards["pl"]["html"])
+check("...it stays in its own place, never counted as nothing to show", not cards["pl"]["grouped"] and not A["column"]["nothing"], A["column"])
 check("...and the other cards still show", all("Could not load" not in cards[k]["html"] and cards[k]["html"] for k in cards if k not in ("pl", "unapproved")))
-check("Try again reads that card alone, and draws it", o["retried"]["asked"] == [f"/api/overview/pl?month={M}"] and "Profit RM 1,500" in o["retried"]["pl"], o["retried"])
-check("each card was read on its own route", sum(1 for x in o["asked"] if x.startswith("/api/overview/") and "rollover" not in x and "activity" not in x) == 12, o["asked"])
+check("Try again reads that card alone, and draws it", o["retried"]["asked"] == [f"/api/overview/pl?month={M}"]
+      and '<span class="ov-over plain">Profit</span><b class="ov-big">RM 1,500</b><span class="ov-lbl ov-gap">EXA · Profit RM 5,600 year to date</span>' in o["retried"]["pl"], o["retried"])
+check("each card was read on its own route", sum(1 for x in o["asked"] if x.startswith("/api/overview/") and "rollover" not in x) == 12, o["asked"])
 att = cards["attention"]["html"]
-check("Needs attention, All companies: a block per company with its kind, counters grey at zero, Not in SQL only for SQL companies",
-      att.count('class="ova"') == 3 and "Kept here" in att and f'id="ov-ctr-not_in_sql-{EXA}"' in att and f'id="ov-ctr-not_in_sql-{EXH}"' not in att
-      and '<b class="ctr-n bad">2</b><span>Past due</span>' in att and '<b class="ctr-n">0</b>' in att and f"Filed {db.short_day(here['closed_at'][:10])}: nothing in it counts" in att, att[:900])
+check("Needs attention, All companies: a link per counter that is not 0, 'CODE · Past due 2', Not in SQL only for SQL companies, the filed company's note",
+      f'id="ov-ctr-past_due-{EXA}" aria-label="Past due, 2, EXA. Opens its list">EXA · Past due <b class="bad">2</b></a>' in att
+      and f'id="ov-ctr-not_in_sql-{EXA}"' in att and f'id="ov-ctr-not_in_sql-{EXH}"' not in att and f"ov-ctr-past_due-{EXH}" not in att and ">0</b>" not in att
+      and f"EXH · Filed {db.short_day(here['closed_at'][:10])}: nothing in it counts as to do" in att, att[:1500])
 due_all = cards["due"]["html"]
-check("Due and overdue with All companies: the companies added up, a line per company, 'Today'",
-      '<b class="ovh bad">5 overdue · RM 1,845</b><span class="sub ovn">1 due in the next 7 days · RM 86</span>' in due_all and '<span class="ovco">EXN</span><b class="bad">1 payment overdue</b>' in due_all and '<span class="ovco">EXA</span>' in due_all and '<span class="ovco">EXH</span>' in due_all and 'class="tday">Today' in due_all, due_all)
+check("Due and overdue with All companies: the companies added up, a row per company, 'Today', red",
+      '<span class="ov-over">5 overdue</span><b class="ov-big bad">RM 1,845</b>' in due_all and '<span class="ov-lbl">1 due in the next 7 days</span><b class="ov-mid">RM 86</b>' in due_all
+      and '<span class="ov-code">EXN</span> <span class="ov-val bad">1 payment overdue</span>' in due_all and '<span class="ov-code">EXA</span>' in due_all and '<span class="ov-code">EXH</span>' in due_all
+      and '<span class="ov-chip">Today</span>' in due_all and "ov-alert" in due_all and "Amounts leave out 2 pay payments." in due_all, due_all)
+check("...each row a link to that company's payments not paid", f'<a class="ov-corow" id="ov-r-due-{EXH}" href="#/EXH/{M}/payments/register?tab=unpaid">' in due_all, due_all)
 check("Customers overdue shows the balances from before tracking apart, labelled 'Before tracking'",
-      "RM 2,700" in X["cards"]["customers"]["html"] and "Before tracking RM 4,000" in X["cards"]["customers"]["html"] and "2 balances over 30 days" in X["cards"]["customers"]["html"],
+      "RM 2,700" in X["cards"]["customers"]["html"] and '<span class="ov-tag">Before tracking RM 4,000</span>' in X["cards"]["customers"]["html"] and "2 balances over 30 days" in X["cards"]["customers"]["html"],
       X["cards"]["customers"]["html"])
 fx_html = X["cards"]["funds"]["html"]
 check("Still to pay excluding pay, one company: titled as excluding pay, its figure, the words everything still to pay except pay (never 'bills and statutory payments only': claims and consultant fees count), and where it comes from",
-      ">Still to pay, excluding pay</h3>" in fx_html and 'class="ovh ' in fx_html and "everything still to pay except pay" in fx_html
+      ">Still to pay, excluding pay</h3>" in fx_html and '<b class="ov-num' in fx_html and "everything still to pay except pay" in fx_html
       and "still to pay, excluding pay, on 20 Nov" in fx_html and "bills and statutory payments only" not in fx_html and "claims, consultant fees" in fx_html and "Funds to request" not in fx_html and "Shortfall" not in fx_html
       and not ({f"{SALARY:,.2f}", f"{SALARY:,.0f}"} & {m for m in re.findall(r"[\d,]+(?:\.\d\d)?", fx_html)}), fx_html)
 ptr = re.search(r'The full figure, with pay, is on the <a class="link" id="ov-pointer-funds" href="(#[^"]+)">Budget page</a>\.', fx_html)
 own = re.search(r'id="ov-link-funds" href="(#[^"]+)"', fx_html)
 check("...a plain line says the full figure with pay is on the Budget page, and links there (to the page the card's own link opens)",
       ptr and own and ptr.group(1) == own.group(1) and "budget" in ptr.group(1), (ptr and ptr.group(1), own and own.group(1)))
-check("one company's Overview: no company lines, and Next up lists only that company's rows (and those of no company)",
-      'class="ovk"' not in X["cards"]["due"]["html"] and {k.split(":")[1] for k in re.findall(r'data-next-go="([^"]+)"', X["next"])} <= {str(EXA), "-"}
+check("no figure on the page is one person's pay: no pay amount, with sen or whole, in any card, the strip or Next up",
+      not {w for w in (f"{SALARY:,.2f}", f"{SALARY:,.0f}", f"{NPAY:,.2f}", f"{NPAY:,.0f}") for page in (A, X, N, HERE)
+           for h in [page["next"], o["retried"]["pl"], *[c["html"] for c in page["cards"].values()]] if w in h})
+check("one company's Overview: no company rows, and Next up lists only that company's rows (and those of no company), its chip naming it",
+      "ov-corow" not in X["cards"]["due"]["html"] and {k.split(":")[1] for k in re.findall(r'data-next-go="([^"]+)"', X["next"])} <= {str(EXA), "-"}
       and {k.split(":")[1] for k in re.findall(r'data-next-go="([^"]+)"', N["next"])} == {str(EXN)}
-      and 'class="cp info">EXA</span>' in X["next"], [re.findall(r'data-next-go="([^"]+)"', x["next"]) for x in (X, N)])
+      and '<span class="ov-chip"><b>EXA</b> · Kept in SQL Account</span>' in X["next"], [re.findall(r'data-next-go="([^"]+)"', x["next"]) for x in (X, N)])
 check("a company with nothing yet: its empty sentences", "No checklist for this month yet" in N["cards"]["checklist"]["html"] and "Tracked from November 2026" in N["cards"]["checklist"]["html"]
       and "Nothing fetched from SQL yet" in N["cards"]["pl"]["html"] and "No statement imported for October 2026" in N["cards"]["bank"]["html"]
-      and "Nothing needs attention" in N["cards"]["attention"]["html"] and '<b class="ovh bad">1 overdue</b>' in N["cards"]["due"]["html"] and str(NPAY) not in N["cards"]["due"]["html"], {k: v["html"][-300:] for k, v in N["cards"].items() if k in ("checklist", "due")})
+      and "Nothing needs attention" in N["cards"]["attention"]["html"], {k: v["html"][-300:] for k, v in N["cards"].items() if k in ("checklist", "pl", "bank")})
+nd = N["cards"]["due"]["html"]
+check("Due and overdue with only pay overdue: the count is the large text, never RM 0 or the pay, with what the amounts leave out",
+      '<span class="ov-over">1 overdue</span><b class="ov-big bad">1 payment</b>' in nd and "Amounts leave out 1 pay payment." in nd
+      and "RM 0" not in nd and str(NPAY) not in nd and f"{NPAY:,.0f}" not in nd and "ov-alert" in nd, nd)
 check("the HR cards and Requests waiting: their sentence and no link", all("Add your staff to see this" in X["cards"][k]["html"] and 'href="#' not in X["cards"][k]["html"] for k in ("leave", "dates", "headcount"))
       and "Nothing waiting" in X["cards"]["requests"]["html"] and 'href="#' not in X["cards"]["requests"]["html"])
+check("...and with nothing to show, the HR section is not shown (its cards still read)", not A["column"]["hr"] and not X["column"]["hr"]
+      and all(f"/api/overview/{k}?month={M}" in o["asked"] for k in ("leave", "dates", "headcount", "requests")), (A["column"], X["column"]))
+check("HR: nothing shows while its cards load; a card that failed shows the section", o["hr_loading"] is False and o["hr_failed"]["shown"]
+      and "Could not load, try again" in o["hr_failed"]["leave"], (o["hr_loading"], o["hr_failed"]))
+check("...Try again finding nothing hides it again, the focus on the Accounting heading", not o["hr_gone"]["shown"] and o["hr_gone"]["focused"] == ["ov-row-accounting"], o["hr_gone"])
+check("...and one with something to show for a company shows it", o["hr_full"]["shown"] and '<b class="ov-num">12</b>' in o["hr_full"]["card"], o["hr_full"])
 
-# the links: each card and each counter opens its page or its interim landing
+# ---------- Nothing to show yet ----------
+G = HERE["cards"]
+check("the Accounting cards with nothing to show are listed together: 'Nothing to show yet · 4', the stacked card gone",
+      all(G[k]["grouped"] and not G[k]["place"] for k in ("pl", "customers", "bank", "suppliers")) and HERE["column"]["nothing"] and HERE["column"]["count"] == "· 4"
+      and not HERE["column"]["stack"], HERE["column"])
+check("...in a fixed order: Profit or loss, Customers, Bank, Suppliers", re.findall(r'id="ov-g-(\w+)"', A["main"]) == ["pl", "customers", "bank", "suppliers"]
+      and "Nothing to show yet <span" in A["main"])
+check("...each with its sentence, its '?' and its link", "No books yet" in G["pl"]["html"] and "No balances over 30 days" in G["customers"]["html"]
+      and "No statement imported for October 2026" in G["bank"]["html"] and "Nothing overdue or due in 14 days" in G["suppliers"]["html"]
+      and all(f'id="ov-link-{k}"' in G[k]["html"] and 'aria-label="Where the figures come from: ' in G[k]["html"] and "<h4 " in G[k]["html"] for k in ("pl", "customers", "bank", "suppliers")),
+      {k: G[k]["html"][:300] for k in ("pl", "suppliers")})
+check("...filled cards are not grouped", not X["column"]["nothing"] and X["column"]["stack"] and not any(X["cards"][k]["grouped"] for k in ("pl", "customers", "bank", "suppliers")), X["column"])
+ld, of = o["loading"], o["one_filled"]
+check("while one of the four loads, none is grouped: each is in its place, the slow one a skeleton",
+      not ld["column"]["nothing"] and not any(ld["cards"][k]["grouped"] for k in ("pl", "customers", "bank", "suppliers")) and "Loading Suppliers due" in ld["cards"]["suppliers"]["place"]
+      and "No books yet" in ld["cards"]["pl"]["place"], ld["column"])
+check("...once all four have answered, those with nothing move together, below a filled Bank card",
+      [k for k in ("pl", "customers", "bank", "suppliers") if of["cards"][k]["grouped"]] == ["pl", "customers", "suppliers"] and of["column"]["count"] == "· 3"
+      and of["column"]["stack"] and "RM 53,650" in of["cards"]["bank"]["place"], of["column"])
+bf, bb = o["bank_failed"], o["bank_back"]
+check("a card that failed is never counted as nothing to show: it stays in the stacked card with Try again",
+      not bf["cards"]["bank"]["grouped"] and "Could not load, try again" in bf["cards"]["bank"]["place"] and 'data-ov-retry="bank"' in bf["cards"]["bank"]["place"]
+      and bf["column"]["count"] == "· 3" and bf["column"]["stack"], bf["column"])
+check("...Try again that finds nothing moves it under Nothing to show yet, the focus on its link there",
+      bb["cards"]["bank"]["grouped"] and bb["column"]["count"] == "· 4" and not bb["column"]["stack"] and bb["focused"] == ["ov-link-bank"], bb)
+check("...and brought into view there, as the card left its place; one that stayed scrolls nothing", bb["scrolled"] == ["ov-link-bank"] and o["scroll_same"] == [],
+      (bb["scrolled"], o["scroll_same"]))
+check("the stacked Bank and Suppliers due card has a heading of its own for a screen reader, so its two are not read as part of Customers overdue",
+      re.search(r'id="ov-stack"><h3 class="sr-only">Bank and suppliers</h3><div class="ov-slot" id="ov-c-bank"', A["main"]), A["main"][-1500:])
+
+# ---------- more than 5 companies ----------
+check("more than 5 companies: 5 rows and 'Show all 7 companies'", o["many_first"].count('class="ov-corow"') == 5 and 'data-ov-more="funds">Show all 7 companies</button>' in o["many_first"], o["many_first"][-600:])
+check("...Show all draws every row, the focus on the first new one", o["many_all"]["html"].count('class="ov-corow"') == 7 and "data-ov-more" not in o["many_all"]["html"]
+      and o["many_all"]["focused"] == ["ov-r-funds-106"], o["many_all"]["focused"])
+check("...kept open while on the Overview, and short again after another page", o["many_again"].count('class="ov-corow"') == 7 and o["many_back"].count('class="ov-corow"') == 5,
+      (o["many_again"].count("ov-corow"), o["many_back"].count("ov-corow")))
+check("a card's '?' closes on a click outside it, and on Escape with the focus back on it", o["about_away"] == [True, False] and o["about_esc"] == [True, False, ["summary"], False],
+      (o["about_away"], o["about_esc"]))
+
+# the links: each card, company row and counter opens its page or its interim landing
 P = o["parse"]
 
 
@@ -601,63 +732,117 @@ check("one company's Overview asks the server for that company's list, and says 
       f"/api/next?entity_id={EXH}" in o["exh_asked"] and "/api/next" not in o["exh_asked"]
       and "Pay Test bill from EXH" in o["exh"]["next"] and "All caught up" in o["exh"]["next"] and "data-next-go" not in o["exh"]["next"], o["exh_asked"])
 check("Try again moves the focus to the card once its answer is drawn", o["focus_same"] == ["ov-link-checklist"], o["focus_same"])
-check("...but an answer that came back after the page moved on moves no focus (cards and Recent activity)", o["focus_late"] == [], o["focus_late"])
+check("...on the strip, to its first counter", o["focus_attn"] == [f"ov-ctr-past_due-{EXA}"], o["focus_attn"])
+check("...but an answer that came back after the page moved on moves no focus (a card and the strip)", o["focus_late"] == [], o["focus_late"])
 
 # the totals with All companies
 t = {k: re.sub(r"\s+", " ", v) for k, v in o["t"].items()}
 
 
 def head(h):
-    m = re.search(r'<b class="ovh[^"]*">([^<]*)</b>(?:<span class="sub ovn">([^<]*)</span>)?', h)
-    return (m.group(1), m.group(2) or "") if m else (None, None)
+    m = re.search(r'(?:<span class="ov-over[^"]*">([^<]*)</span>)?<b class="ov-(?:big|num)[^"]*">([^<]*)</b>(?:<span class="ov-(?:lbl|why)[^"]*">([^<]*)</span>)?', h)
+    return (" ".join(x for x in m.group(1, 2) if x), m.group(3) or "") if m else (None, None)
 
 
-check("Still to pay excluding pay with All companies: the companies' bills added up, each company's line kept",
+def row(code, value, tone=""):
+    return f'<span class="ov-code">{code}</span> <span class="ov-val{tone}">{value}</span>'
+
+
+check("Still to pay excluding pay with All companies: the companies' bills added up, each company's row kept",
       head(t["funds_known"]) == ("RM 7,000", "everything still to pay except pay")
-      and '<span class="ovco">AAA</span><b class="">RM 5,000.00</b>' in t["funds_known"] and '<span class="ovco">BBB</span><b class="">RM 2,000.00</b>' in t["funds_known"],
-      head(t["funds_known"]))
-check("...a company whose month is not set up is not added as 0: the figure of the one that is, naming it, and the other's line says so",
-      head(t["funds_notset"]) == ("RM 5,000", "AAA · everything still to pay except pay") and '<span class="ovco">BBB</span><b class="muted">Not set up</b>' in t["funds_notset"], head(t["funds_notset"]))
-check("...one company: the exact figure on its line and head, with the pointer to the Budget page; a month not set up: only its words, no pointer",
+      and row("AAA", "RM 5,000.00") in t["funds_known"] and row("BBB", "RM 2,000.00") in t["funds_known"], head(t["funds_known"]))
+check("...a company whose month is not set up is not added as 0: the figure of the one that is, naming it, and the other's row says so",
+      head(t["funds_notset"]) == ("RM 5,000", "AAA · everything still to pay except pay") and row("BBB", "Not set up", " quiet") in t["funds_notset"], head(t["funds_notset"]))
+check("...one company: the exact figure on its row and head, with the pointer to the Budget page; a month not set up: only its words, no pointer",
       head(t["funds_one"]) == ("RM 1,235", "everything still to pay except pay") and "ov-pointer-funds" in t["funds_one"] and "No checklist for this month yet" in t["funds_none"]
       and "ov-pointer-funds" not in t["funds_none"] and "The full figure" not in t["funds_none"], (head(t["funds_one"]), t["funds_none"][-300:]))
 check("Bank: each currency totalled on its own, never one label over two currencies",
       head(t["bank_mixed"]) == ("RM 80,000", "in RM 100 · out RM 50 · also USD 17,480") and "MYR+USD" not in t["bank_mixed"], head(t["bank_mixed"]))
 check("...companies added up per currency (ringgit with ringgit, dollars with dollars)", head(t["bank_both"]) == ("RM 78,750", "in RM 100 · out RM 60 · also USD 150"), head(t["bank_both"]))
 check("...an overdrawn balance keeps its minus sign", head(t["bank_neg"])[0] == "-RM 1,250", head(t["bank_neg"]))
-check("...the company line shows it the same way (-RM 1,250.00, never RM -1,250.00)",
-      '<span class="ovco">BBB</span><b class="">-RM 1,250.00 · USD 50.00</b>' in t["bank_both"] and "RM -" not in t["bank_both"], t["bank_both"][-700:])
+check("...the company row shows it the same way (-RM 1,250.00, never RM -1,250.00)",
+      row("BBB", "-RM 1,250.00 · USD 50.00") in t["bank_both"] and "RM -" not in t["bank_both"], t["bank_both"][-700:])
 plain = {k: re.sub(r"<[^>]+>", "|", v) for k, v in t.items()}
 check("every company's month filed, every counter 0: Needs attention still shows each company filed, with its day",
-      "Nothing needs attention" in plain["att_all_filed"] and "|AAA||Filed 3 Oct|" in plain["att_all_filed"] and "|BBB||Filed 5 Oct|" in plain["att_all_filed"],
+      "Nothing needs attention" in plain["att_all_filed"] and "|AAA · Filed 3 Oct|" in plain["att_all_filed"] and "|BBB · Filed 5 Oct|" in plain["att_all_filed"],
       plain["att_all_filed"][-400:])
-check("...one filed and one open: the filed one says so, the open one has nothing to do",
-      "|AAA||Filed 3 Oct|" in plain["att_one_filed"] and "|BBB||Nothing to do|" in plain["att_one_filed"], plain["att_one_filed"][-400:])
-check("...and beside a company with something to do, the filed one's block says its day", "Filed 3 Oct: nothing in it counts as to do" in plain["att_filed_busy"])
+check("...one filed and one open: the filed one says its day, and only it is listed",
+      "Nothing needs attention" in plain["att_one_filed"] and "|AAA · Filed 3 Oct|" in plain["att_one_filed"] and "BBB" not in plain["att_one_filed"], plain["att_one_filed"][-400:])
+check("...and beside a company with something to do, the filed one's note says its day", "|AAA · Filed 3 Oct: nothing in it counts as to do|" in plain["att_filed_busy"], plain["att_filed_busy"])
 check("...one company's Overview: the month was filed on its day", "October 2026 was filed on 3 Oct" in plain["att_single_filed"], plain["att_single_filed"][-300:])
-check("Checklist, every company filed: each line says Filed <day>",
-      "|AAA||6 of 6 · Filed 3 Oct|" in plain["cl_all_filed"] and "|BBB||4 of 6 · Filed 5 Oct|" in plain["cl_all_filed"], plain["cl_all_filed"][-500:])
-check("...one filed and one open: only the filed one says so", "|AAA||6 of 6 · Filed 3 Oct|" in plain["cl_one_filed"] and "|BBB||4 of 6|" in plain["cl_one_filed"])
+links = re.findall(r'id="ov-ctr-(\w+?)-(\d)"', t["att_busy"])
+check("the strip's links, only those not 0, ordered by counter and then company, the number in its tone",
+      links == [("past_due", "2"), ("docs_missing", "1"), ("docs_missing", "2"), ("to_explain", "3"), ("not_in_sql", "1")]
+      and 'BBB · Past due <b class="bad">6</b>' in t["att_busy"] and 'AAA · Documents missing <b class="warn">5</b>' in t["att_busy"]
+      and "|CCC · Before tracking: only the lines to explain count|" in plain["att_busy"], (links, plain["att_busy"]))
+check("...one company chosen: no code, in the words or the label", 'aria-label="Past due, 2. Opens its list">Past due <b class="bad">2</b></a>' in t["att_one_busy"] and "AAA" not in t["att_one_busy"], t["att_one_busy"])
+check("...the strip keeps its name while it loads and when it fails, with Try again",
+      all("Needs attention</h2>" in t[k] and 'id="ov-h-attention"' in t[k] for k in ("att_loading", "att_failed", "att_busy"))
+      and 'aria-busy="true"' in t["att_loading"] and "Could not load, try again" in t["att_failed"] and 'data-ov-retry="attention"' in t["att_failed"], (t["att_loading"], t["att_failed"]))
+check("Checklist, every company filed: each row says Filed <day>",
+      row("AAA", "6 of 6 · Filed 3 Oct") in t["cl_all_filed"] and row("BBB", "4 of 6 · Filed 5 Oct") in t["cl_all_filed"], plain["cl_all_filed"][-500:])
+check("...one filed and one open: only the filed one says so", row("AAA", "6 of 6 · Filed 3 Oct") in t["cl_one_filed"] and row("BBB", "4 of 6") in t["cl_one_filed"])
 check("...one company filed with items still open: the note says both", "2 still to do · October 2026 was filed on 3 Oct" in plain["cl_single_filed_open"], plain["cl_single_filed_open"][-400:])
+check("...with a progress bar saying how far it is",
+      'role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="12" aria-valuenow="10" aria-valuetext="10 of 12 items done"' in t["cl_one_filed"], t["cl_one_filed"])
 check("the server gives the day a month was filed on the Needs attention card", card("attention", EXH)["filed_at"] == here["closed_at"])
+xd = X["cards"]["due"]["html"]
 check("Due and overdue, one company: the number overdue with its amount, and the number due soon with its amount",
-      '<b class="ovh bad">4 overdue · RM 1,845</b><span class="sub ovn">1 due in the next 7 days · RM 86</span>' in X["cards"]["due"]["html"], X["cards"]["due"]["html"][-900:])
-check("...with All companies, the amounts added per currency, never one into another", head(t["due_mixed"]) == ("4 overdue · RM 739 and USD 100", "3 due in the next 7 days · RM 1,200"),
-      head(t["due_mixed"]))
+      '<span class="ov-over">4 overdue</span><b class="ov-big bad">RM 1,845</b>' in xd and '<span class="ov-lbl">1 due in the next 7 days</span><b class="ov-mid">RM 86</b>' in xd, xd[-900:])
+check("...with All companies, the amounts added per currency, never one into another",
+      '<span class="ov-over">4 overdue</span><b class="ov-big bad">RM 739</b><b class="ov-big bad">USD 100</b>' in t["due_mixed"]
+      and '<span class="ov-lbl">3 due in the next 7 days</span><b class="ov-mid">RM 1,200</b>' in t["due_mixed"], t["due_mixed"])
+check("...the line under them names what the amounts leave out, only what there is of it",
+      "Amounts leave out 2 pay payments and 1 zakat payment." in t["due_left"] and "Amounts leave out 1 zakat payment." in t["due_zakat"] and "pay payment" not in t["due_zakat"]
+      and "leave out" not in t["due_soon"], (t["due_left"], t["due_zakat"]))
+check("...overdue with zakat alone: the count is the large text, never RM 0", '<b class="ov-big bad">1 payment</b>' in t["due_zakat"] and "RM 0" not in t["due_zakat"], t["due_zakat"])
+check("...nothing overdue: 'Nothing overdue', with no red; nothing at all: 'Nothing due'",
+      "Nothing overdue" in t["due_soon"] and "ov-alert" not in t["due_soon"] and "bad" not in t["due_soon"] and '<b class="ov-mid">RM 90</b>' in t["due_soon"]
+      and '<span class="ov-why">Nothing due</span>' in t["due_none"] and "ov-alert" not in t["due_none"] and "ov-big" not in t["due_none"], (t["due_soon"], t["due_none"]))
+check("Suppliers with nothing overdue or due reads so (a zero balance or none), Customers with nothing over 30 days too",
+      '<span class="ov-why">Nothing overdue or due in 14 days</span>' in t["sup_zero"] and '<span class="ov-why">No balances over 30 days</span>' in t["cus_zero"], (t["sup_zero"], t["cus_zero"]))
+check("...a company's row with nothing overdue but bills due in 14 days says what is due, never None; None only with neither",
+      row("AAA", "RM 5,000.00 due in 14 days") in t["sup_due"] and row("BBB", "None", " quiet") in t["sup_due"]
+      and '<span class="ov-code">AAA</span> <span class="ov-val quiet">None<' in t["sup_zero"], (t["sup_due"], t["sup_zero"]))
+quiet = {k: re.sub(r"<[^>]+>", "", re.sub(r"<details.*?</details>", "", X["cards"][k]["html"], flags=re.S)) for k in ("pl", "customers", "suppliers")}
 check("Profit or loss, Customers overdue and Suppliers due say the date SQL's data runs to on the card: in one company's note",
-      all("SQL data to 17 Nov" in re.sub(r"<[^>]+>", "", X["cards"][k]["html"].split("<details")[0]) for k in ("pl", "customers", "suppliers")),
-      {k: X["cards"][k]["html"][-500:] for k in ("pl",)})
-check("...and on each SQL company's line with All companies (not on a company kept here)",
+      all("SQL data to 17 Nov" in v for v in quiet.values()), quiet)
+check("...and on each SQL company's row with All companies (not on a company kept here)",
       all(ln.get("EXA", "").endswith("· to 17 Nov") and "to " not in ln.get("EXH", "x") and "to " not in ln.get("EXN", "x")
-          for ln in ({m[0]: re.sub(r"<[^>]+>", "", m[1]) for m in re.findall(r'<span class="ovco">(\w+)</span><b[^>]*>(.*?)</b></span>', h)}
+          for ln in ({m[0]: re.sub(r"<[^>]+>", "", m[1]) for m in re.findall(r'<span class="ov-code">(\w+)</span> <span class="ov-val[^"]*">(.*?)</span><span class="sr-only">', h)}
                      for h in (o["retried"]["pl"], A["cards"]["customers"]["html"], A["cards"]["suppliers"]["html"]))), A["cards"]["customers"]["html"][-900:])
-check("Needs attention is named once (its card's heading), not by a hidden heading too",
-      'aria-labelledby="ov-h-attention"' in A["main"] and ">Needs attention</h2>" not in A["main"])
-css_now = (Path(__file__).resolve().parents[1] / "static" / "app.css").read_text(encoding="utf-8")
-ovtt = re.search(r"^\.ovtt \{([^}]*)\}", css_now, re.M).group(1)
-check("a card's title is never cut off: it wraps (no nowrap, no ellipsis)", "nowrap" not in ovtt and "ellipsis" not in ovtt, ovtt)
+check("Needs attention is named once (the strip's heading), not by a hidden heading too",
+      'aria-labelledby="ov-h-attention"' in A["main"] and A["main"].count("Needs attention</h2>") == 1)
+about = A["cards"]["due"]["html"]
+check("each card's '?' is named for its card and holds its whole source text, each company's sentence too",
+      'aria-label="Where the figures come from: Due and overdue"' in about and "from every month still open." in about and "EXA: 4 overdue" in about and "EXN: 1 overdue" in about, about)
+root = Path(__file__).resolve().parents[1]
+sprite = set(re.findall(r'id="i-([A-Za-z0-9]+)"', (root / "static" / "icons.svg").read_text(encoding="utf-8")))
+used = {g for page in (A, X, N) for h in [page["main"], *[c["html"] for c in page["cards"].values()]] for g in re.findall(r"icons\.svg#i-([\w-]+)", h)}
+check("a figure of 100,000,000 or more is drawn a size down, a smaller one is not",
+      '<b class="ov-num ov-long">RM 617,348,628</b>' in t["funds_huge"] and "ov-long" not in t["funds_one"] and "ov-long" not in t["due_mixed"], t["funds_huge"])
+check("every icon the page draws is in the sprite", used <= sprite and {"ovClock", "ovWarn", "ovHelp", "ovList"} <= used, used - sprite)
+css_now = (root / "static" / "app.css").read_text(encoding="utf-8")
+block = css_now[css_now.index("/* ---------- The Overview ("):css_now.index("/* ---------- Setup (slice 9a")]
+bare = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
+selectors = [s.strip() for chunk in re.findall(r"([^{};]+)\{", bare) for s in chunk.split(",") if s.strip() and not s.strip().startswith("@")]
+check("every new Overview style is under the page's wrapper (or the audit trail notice), so no other page changes",
+      selectors and all(s.startswith((".ov-page", "#trailNotice", ".cp", ".sub", ".ov-first")) for s in selectors), [s for s in selectors if not s.startswith((".ov-page", "#trailNotice"))])
+whole = [ln for ln in bare.splitlines() if ln.startswith((".ov-page .ov-big, .ov-page .ov-num, .ov-page .ov-mid {", ".ov-page .ov-val {"))]
+check("a large figure and a company's value break at spaces only, never inside a number",
+      len(whole) == 2 and all("overflow-wrap: normal" in ln for ln in whole), whole)
+check("nothing on the Overview is cut short: its own styles have no ellipsis and no nowrap",
+      not [ln for ln in block.splitlines() if ln.startswith(".ov-page") and ("ellipsis" in ln or "nowrap" in ln)])
+check("the narrow rules come after the base ones: one column, Next up's rows wrapping",
+      block.index("@container ov (max-width: 560px)") > block.index(".ov-page .ov-wide { grid-column: span 2; }")
+      and ".ov-page .ov-wide { grid-column: auto; }" in block and ".ov-page .ov-nrow { flex-wrap: wrap;" in block)
+check("the 'Budget page' link inside its sentence is underlined, not told apart by colour alone",
+      ".ov-page .ov-fine a { text-decoration: underline; }" in block
+      and block.index(".ov-page .ov-fine a {") > block.index(".ov-page a { color: var(--ov-accent); text-decoration: none; }"))
+check("Next up's heading is never squeezed by the company chip: the chip takes the next line", ".ov-page .ov-next .ov-hd h2 { flex: 1 0 auto; }" in block)
 check("Profit or loss: a company whose month can't be worked out is not counted as 0; the total says it leaves it out",
       head(t["pl_unknown"]) == ("Profit RM 1,500", "this month, the companies together · leaves out BBB: the month can&#39;t be worked out"), head(t["pl_unknown"]))
+check("...with none that can, there is no total", head(t["pl_nototal"]) == ("No total", "AAA and BBB: the month can&#39;t be worked out"), head(t["pl_nototal"]))
 check("...and with both known, the companies together", head(t["pl_known"])[0] == "Profit RM 1,000", head(t["pl_known"]))
 
 # Add a payment from the Overview

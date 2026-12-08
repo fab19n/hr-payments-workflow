@@ -41,7 +41,7 @@ async function backupDraw(page, main) {
         <div><button class="ghost" id="doCheck" type="button">Check documents haven't changed</button></div>
         <div id="docOut" aria-live="polite"></div></section>
       <section class="card bkp-log" aria-labelledby="bk-log-title"><div class="ap-sec-head"><h2 id="bk-log-title">Activity log</h2>
-          <span class="note">Everything done in the app, newest first, last 200 lines. The Overview shows only the latest few under Recent activity.</span></div>
+          <span class="note">Everything done in the app, newest first, last 200 lines.</span></div>
         <div class="tbl-wrap"><table><caption class="sr-only">Activity log</caption><thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th></tr></thead><tbody id="bkLog">${bkLogRows(log)}</tbody></table></div></section>
     </div><div class="bkp-side">
       <section class="card bkp-dir" aria-labelledby="bk-dir-title"><div class="row tight">${icon("folder")}<h2 id="bk-dir-title">Backup folder (optional)</h2></div>

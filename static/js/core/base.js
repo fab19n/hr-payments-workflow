@@ -158,7 +158,7 @@ const state = { meta: null, view: "overview", entity: null, month: null, day: nu
   trail: { f: {}, entries: [], more: false, labels: null, show: false },
   setup: { kind: null, id: null, types: null, stopped: false, deleted: false, view: {}, closed: {}, drawer: null, reqScope: null, reqMonth: null, req: null, reqDraft: null, reqOpen: {}, reqSaving: false, reqMsg: [], reqResult: "", reqImpact: null, chk: null, chkOpen: null, rem: null, remOpen: null, paste: null, probe: "" } };
 // Glyphs come from the one sprite, /static/icons.svg (80 two-tone glyphs; the colour is the text colour, the tint is
-// --glyph-tint). A page key maps to its glyph name; a name the sprite has is used as it is.
+// --glyph-tint; and the Overview's outline ones, ov...). A page key maps to its glyph name; a name the sprite has is used as it is.
 const GLYPH = { entity: "company", sql: "database", payees: "recurring", audit: "pack", settings: "vault", setup: "sliders" };
 const icon = (v, cls = "") => `<svg class="glyph${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons.svg#i-${GLYPH[v] || v}"/></svg>`;
 

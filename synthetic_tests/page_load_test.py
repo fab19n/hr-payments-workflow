@@ -306,7 +306,7 @@ const STATE = `JSON.stringify([state.view, state.entity, state.month, state.data
   state.payees && state.payees.map(p => p.id), state.eiData && [state.eiData.issued?.length, state.eiData.copy], [state.books.entity, state.books.tab, state.books.from, state.books.to, state.books.tb?.accounts?.length ?? null, (state.books.choices || []).length],
   [state.recon.entity, state.recon.account, state.recon.year, state.recon.data?.account?.id ?? null, state.recon.panel?.account?.id ?? null, state.recon.rv?.sid ?? null, state.recon.print?.month ?? null],
   state.setup.chk && state.setup.chk.code, state.setup.rem && state.setup.rem.rules?.length, state.setup.req && state.setup.req.scope, state.setup.settings && state.setup.settings.fields?.length, state.setup.move && state.setup.move.empty,
-  state.setup.types && Object.keys(state.setup.types.kinds).length, Object.keys(state.counts).sort().map(k => [k, state.counts[k]]), state.trail.entries.length, state.trail.upto ?? null, OV.act && OV.act.items?.length,
+  state.setup.types && Object.keys(state.setup.types.kinds).length, Object.keys(state.counts).sort().map(k => [k, state.counts[k]]), state.trail.entries.length, state.trail.upto ?? null,
   Object.entries(OV.data).map(([k, v]) => [k, v.busy ? "busy" : v.err ? "err" : "ok"]).sort(), state.next && [...state.next.keys()].sort(), BUD.key, [...(BUD.visible || [])], state.mark ? "mark" : null, state.payeeSaved, state.openPayment, state.setup.id])`;
 const snapshot = () => ({ main: shown(), drawer: roots.drawer.full(), closed: roots.drawer.hidden, toasts: toasts().length, writes: written, state: run(STATE), loading: main().classList.contains("loading") });
 // what is run as a click is: its failure becomes a message, as the page's click handler makes it

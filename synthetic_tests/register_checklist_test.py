@@ -320,7 +320,7 @@ nx = fixture["routes"][f"/api/next?entity_id={EXA}"]["items"]
 n, over = len(nx), sum(r["state"] == "overdue" for r in nx)
 todo = (f"{n} to-do{'' if n == 1 else 's'} for EXA on the Overview" + (f", {over} overdue" if over else "")) if n else "Nothing to do for EXA on the Overview"
 check("the link to the company's to-dos on the Overview stands where the Next up card was", f'href="#/EXA/{M}/overview" id="todoLink"' in o["reg"]
-      and f"{todo}</a>" in o["reg"] and 'id="nextUp"' not in o["reg"] and 'class="next-row"' not in o["reg"], todo)
+      and f"{todo}</a>" in o["reg"] and 'id="nextUp"' not in o["reg"] and 'class="ov-nrow"' not in o["reg"], todo)
 sal = o["reg"].split(f'id="pay-{salary_pay}"')[1].split("</tr>")[0]
 check("a salary row says what the payroll check found, with a link to HR > Payroll > Workbook check",
       f'href="#/EXA/{M}/hr/payroll/workbook"' in sal and "The payroll check found 2 things to fix" in sal, sal[:400])
