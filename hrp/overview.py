@@ -280,7 +280,7 @@ def card(con, name, month, entity_id=None, today=None):
     return {"card": name, "month": month, "label": db.month_label(month), "today": today.isoformat(), "companies": out}
 
 
-# ---------- the top part: the rollover banner and Recent activity ----------
+# ---------- the rollover banner, and Recent activity (no longer on the page) ----------
 
 def rollover(con, month, entity_id=None):
     """The month after the one on show, and the companies in view that have it set up already (the rollover banner)."""
@@ -318,7 +318,8 @@ def _words(tx):
 def activity(con, entity_id=None):
     """Recent activity from the audit trail, newest first: what was done in words with no figure or name in it (the route
     it came from, else what it changed: Changed 2 payments), who, which company and when. Opening a file and the trail's
-    own checks are left out."""
+    own checks are left out. The Overview page no longer draws this (the redesign of 8 December took the panel out);
+    GET /api/overview/activity still answers with it."""
     out = []
     before = None
     for _ in range(5):  # a few pages of the trail at most, for the newest few changes

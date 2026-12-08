@@ -567,7 +567,8 @@ def overview_rollover():
 
 @app.get("/api/overview/activity")
 def overview_activity():
-    """Recent activity on the Overview: the newest changes from the audit trail, in words with no figure or name."""
+    """The newest changes from the audit trail, in words with no figure or name. The Overview page no longer draws them
+    (the redesign of 8 December took its Recent activity panel out); the route stays."""
     c = con()
     return jsonify({"items": ovcards.activity(c, _overview_scope(c))})
 

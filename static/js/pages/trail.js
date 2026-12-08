@@ -459,9 +459,9 @@ function trailNotice() {
     try {
       const st = await page.read(api("/api/audit/status?quick=1"));
       if (!(st.outside || st.head_behind || st.head_rewritten) || state.view !== "overview" || $("#trailNotice")) return;
-      $("#main").insertAdjacentHTML("afterbegin", `<div class="banner bad noprint" id="trailNotice"><b>The audit trail needs attention</b>
-        <span>${st.outside ? `${st.outside} change(s) were made to the records outside this app.` : "records.db doesn't match the last entry recorded beside it."}</span>
-        <button class="ghost small" data-view="trail">Open the audit trail</button></div>`);
+      $("#main").insertAdjacentHTML("afterbegin", `<div class="ov-note ov-note-bad noprint" id="trailNotice">${icon("ovWarn")}<div class="ov-note-text"><b>The audit trail needs attention</b>
+        <span>${st.outside ? `${st.outside} change(s) were made to the records outside this app.` : "records.db doesn't match the last entry recorded beside it."}</span></div>
+        <div class="ov-note-acts"><button type="button" class="ghost" data-view="trail">Open the audit trail</button></div></div>`);
     } catch { page.check(); /* the notice is a convenience; the page works without it */ }
   });
 }

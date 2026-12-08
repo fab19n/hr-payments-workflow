@@ -50,8 +50,6 @@ function pillGo(kind, entity) {
   return goTo({ ...g, view: "entity", filter: kind });
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const dayLabel = iso => { const [y, m, d] = iso.split("-").map(Number); return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${d} ${MONTHS[m - 1]}`; };
 // The list is for one company (its id) or both. A list that can't be read says so, and the page still shows.
 const loadNext = scope => api(`/api/next${scope ? `?entity_id=${scope}` : ""}`).catch(e => ({ error: e.message }));
 const nextScope = () => state.view === "entity" || state.view === "checklist" ? state.entity : null;
@@ -64,33 +62,32 @@ const dueTag = r => r.due ? `<span class="pill ${DUE_TONE[r.state]}">${DUE_WORD[
 const forCompany = r => r.entity && !new RegExp(`\\b${r.entity}\\b`).test(r.text) ? ` <span class="muted">· ${esc(r.entity)}</span>` : "";
 
 function nextRow(r) {
-  return `<div class="next-row"><div>${esc(r.text)}${forCompany(r)}</div><div class="next-due">${dueTag(r)}</div>
-    <div class="row next-act">${r.rule === 13 ? `<button class="btn small" data-next-backup="1">Open backup</button>` : ""}
-    <button class="ghost small" data-next-go="${esc(r.key)}" aria-label="Go: ${esc(r.text)}">Go</button></div></div>`;
+  return `<li class="ov-nrow"><span class="ov-what">${esc(r.text)}${forCompany(r)}</span><span class="ov-ndue">${dueTag(r)}</span>
+    ${r.rule === 13 ? `<button type="button" class="btn small" data-next-backup="1">Open backup</button>` : ""}
+    <button type="button" class="ghost small" data-next-go="${esc(r.key)}" aria-label="Go: ${esc(r.text)}">Go</button></li>`;
 }
 
-// The Next up card: 7 rows (3 on a company's page) and Show all, the older months still open as one muted line. Those
+// The Overview's Next up card (pages/overview.js): 7 rows and Show all, and at its foot the older months still open. Those
 // months are not read for the list, so with any open it says nothing is due in the recent ones, never All caught up.
-function nextCard(res, scope) {
-  const ov = !scope && state.view === "overview", who = ov && typeof ovWho === "function" ? ovWho() : "";
-  if (res.error) return `<div class="card noprint"><div class="next-head"><h2 id="ov-next-h" tabindex="-1">Next up</h2>${who}</div><div class="note">Couldn't work out what to do next: ${esc(res.error)}</div></div>`;
-  // On the Overview the top bar's switcher is the company filter: the list was read for that company (/api/next?entity_id=), with its
+function nextCard(res) {
+  const card = body => `<article class="ov-card ov-next noprint" aria-labelledby="ov-next-h"><div class="ov-hd"><span class="ov-tile" aria-hidden="true">${icon("ovList")}</span><h2 id="ov-next-h" tabindex="-1">Next up</h2>${ovWho()}</div>${body}</article>`;
+  if (res.error) return card(`<div class="note">Couldn't work out what to do next: ${esc(res.error)}</div>`);
+  // The top bar's switcher is the company filter: the list was read for that company (/api/next?entity_id=), with its
   // own rows, those of no company (the backup), its older months and its next due.
-  const only = ov ? ovScope() : null;
-  if (!scope && !only) state.menuNext = { items: res.items, at: Date.now() };  // the side menu's numbers count every company's rows (core/menu.js)
+  const only = ovScope();
+  if (!only) state.menuNext = { items: res.items, at: Date.now() };  // the side menu's numbers count every company's rows (core/menu.js)
   const items = only ? res.items.filter(r => r.entity_id == null || r.entity_id === only) : res.items;
   const olderOpen = only ? res.older_open_months.filter(o => o.entity_id === only) : res.older_open_months;
   state.next = new Map(items.map(r => [r.key, r]));
-  const limit = scope ? 3 : 7, many = !scope && !only && state.meta.entities.length > 1;
-  const all = state.nextAll[nextAllKey()];  // Show all is kept for each list: the Overview's (per company chosen) and each company's
+  const limit = 7, many = !only && state.meta.entities.length > 1;
+  const all = state.nextAll[nextAllKey()];  // Show all is kept for each list: the Overview's for each company chosen
   const rows = (all ? items : items.slice(0, limit)).map(nextRow).join("");
-  const more = items.length > limit ? `<div><button class="link" data-next-all="1">${all ? "Show fewer" : `Show all ${items.length}`}</button></div>` : "";
-  const older = olderOpen.map(o => `<button class="link" data-older="${o.entity_id} ${o.month}">${esc(o.label)}${many
+  const more = items.length > limit ? `<button type="button" class="ov-nmore" data-next-all="1">${all ? "Show fewer" : `Show all ${items.length}`} <span aria-hidden="true">›</span></button>` : "";
+  const older = olderOpen.map(o => `<button type="button" class="link" data-older="${o.entity_id} ${o.month}">${esc(o.label)}${many
     ? ` (${esc(state.meta.entities.find(e => e.id === o.entity_id)?.code)})` : ""}</button>`).join(", ");
-  return `<div class="card noprint"><div class="next-head"><h2 id="ov-next-h" tabindex="-1">Next up <span class="muted">· ${esc(dayLabel(res.today))}</span></h2>${who}</div>
-    ${items.length ? `<div class="next-list">${rows}</div>${more}`
+  return card(`${items.length ? `<ul class="ov-nlist">${rows}</ul>`
       : `<div class="banner ok"><b>${older ? "Nothing due in the recent months" : "All caught up"}</b>${res.next_due ? `<span>Next due ${shortDate(res.next_due.due)} · ${esc(res.next_due.text)}</span>` : ""}</div>`}
-    ${older ? `<div class="note">Older months still open: ${older}</div>` : ""}</div>`;
+    ${more || older ? `<div class="ov-nfoot">${more}${older ? `<span class="ov-older">Older months still open: ${older}</span>` : ""}</div>` : ""}`);
 }
 
 // The Payments register and the Monthly checklist have no Next up card (slice 2): a link to the company's to-dos on the Overview
@@ -114,7 +111,7 @@ function refreshNext(keepOnError) {
     const scope = nextScope(), only = state.view === "overview" ? ovScope() : null, res = await page.read(loadNext(scope || only));
     if (scope !== nextScope() || (state.view === "overview" ? ovScope() : null) !== only || (keepOnError && res.error)) return;
     const box = $("#nextUp"), todo = $("#todoBox");
-    if (box && !scope) { box.innerHTML = nextCard(res, scope); renderNav(); }
+    if (box && !scope) { box.innerHTML = nextCard(res); renderNav(); }
     else if (todo && scope) todo.innerHTML = todoLinks(res);
   });
 }

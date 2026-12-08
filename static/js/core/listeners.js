@@ -51,9 +51,12 @@ document.addEventListener("keydown", ev => {
 });
 // The register's search: each key narrows the list (the box keeps the focus); Escape empties it first.
 document.addEventListener("input", ev => { if (ev.target.id === "regQ") regSearch(ev.target.value); });
+// A card's "?" on the Overview closes on a click outside it (pages/overview.js).
+document.addEventListener("click", ev => ovAboutAway(ev.target));
 // Escape closes the drawer (asking first if something typed would be lost); in the reason box it closes only that.
 document.addEventListener("keydown", async ev => {
   if (ev.key !== "Escape" || DLG.asking) return;  // a confirm on top takes the Escape itself
+  if ($("#drawer")?.hidden && ovAboutEscape()) return;  // an Overview card's "?" that is open closes first
   if (ev.target.id === "regQ" && ev.target.value) { ev.target.value = ""; return regSearch(""); }
   if (ev.target.closest?.("#setupWhy")) return hideWhy();
   if (rankEscape(ev)) return;  // a matching rule picked up goes back where it was (pages/setup-words.js)
