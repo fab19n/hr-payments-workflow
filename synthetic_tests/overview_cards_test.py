@@ -525,6 +525,7 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
     funds_notset: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", { set_up: false, empty: "No checklist for this month yet" })]),
     funds_none: calm("funds", [co(1, "AAA", { set_up: false, empty: "No checklist for this month yet" })]),
     funds_one: calm("funds", [co(1, "AAA", fund(1234.5))]),
+    funds_huge: calm("funds", [co(1, "AAA", fund(617348628))]),
     // filed months: always shown with their day
     att_all_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes, filed: true, filed_at: "2026-10-05T09:00:00" })] })})`),
     att_one_filed: run(`ovAttention(${JSON.stringify({ companies: [co(1, "AAA", { ...zeroes, filed: true, filed_at: "2026-10-03T09:00:00" }), co(2, "BBB", { ...zeroes })] })})`),
@@ -818,6 +819,8 @@ check("each card's '?' is named for its card and holds its whole source text, ea
 root = Path(__file__).resolve().parents[1]
 sprite = set(re.findall(r'id="i-([A-Za-z0-9]+)"', (root / "static" / "icons.svg").read_text(encoding="utf-8")))
 used = {g for page in (A, X, N) for h in [page["main"], *[c["html"] for c in page["cards"].values()]] for g in re.findall(r"icons\.svg#i-([\w-]+)", h)}
+check("a figure of 100,000,000 or more is drawn a size down, a smaller one is not",
+      '<b class="ov-num ov-long">RM 617,348,628</b>' in t["funds_huge"] and "ov-long" not in t["funds_one"] and "ov-long" not in t["due_mixed"], t["funds_huge"])
 check("every icon the page draws is in the sprite", used <= sprite and {"ovClock", "ovWarn", "ovHelp", "ovList"} <= used, used - sprite)
 css_now = (root / "static" / "app.css").read_text(encoding="utf-8")
 block = css_now[css_now.index("/* ---------- The Overview ("):css_now.index("/* ---------- Setup (slice 9a")]
@@ -825,6 +828,9 @@ bare = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
 selectors = [s.strip() for chunk in re.findall(r"([^{};]+)\{", bare) for s in chunk.split(",") if s.strip() and not s.strip().startswith("@")]
 check("every new Overview style is under the page's wrapper (or the audit trail notice), so no other page changes",
       selectors and all(s.startswith((".ov-page", "#trailNotice", ".cp", ".sub", ".ov-first")) for s in selectors), [s for s in selectors if not s.startswith((".ov-page", "#trailNotice"))])
+whole = [ln for ln in bare.splitlines() if ln.startswith((".ov-page .ov-big, .ov-page .ov-num, .ov-page .ov-mid {", ".ov-page .ov-val {"))]
+check("a large figure and a company's value break at spaces only, never inside a number",
+      len(whole) == 2 and all("overflow-wrap: normal" in ln for ln in whole), whole)
 check("nothing on the Overview is cut short: its own styles have no ellipsis and no nowrap",
       not [ln for ln in block.splitlines() if ln.startswith(".ov-page") and ("ellipsis" in ln or "nowrap" in ln)])
 check("the narrow rules come after the base ones: one column, Next up's rows wrapping",

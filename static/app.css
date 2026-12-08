@@ -1719,10 +1719,12 @@ button.pill.pill-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ov-page .ov-figs > div, .ov-page .ov-calm { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; }
 .ov-page .ov-over { font-weight: 600; color: var(--ov-bad); }
 .ov-page .ov-over.plain { color: var(--ov-ink2); }
-.ov-page .ov-big, .ov-page .ov-num, .ov-page .ov-mid { max-width: 100%; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov-page .ov-big, .ov-page .ov-num, .ov-page .ov-mid { max-width: 100%; font-variant-numeric: tabular-nums; overflow-wrap: normal; }   /* breaks at spaces only: never inside a number */
 .ov-page .ov-big { font-size: 40px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; }
 .ov-page .ov-num { font-size: 32px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
 .ov-page .ov-num.ov-sm { font-size: 22px; }
+.ov-page .ov-big.ov-long { font-size: 30px; }
+.ov-page .ov-num.ov-long { font-size: 24px; }
 .ov-page .ov-mid { font-size: 22px; line-height: 1.25; font-weight: 600; }
 .ov-page .ov-big.bad, .ov-page .ov-num.bad { color: var(--ov-bad); }
 .ov-page .ov-big.muted, .ov-page .ov-num.muted { color: var(--ov-muted); }
@@ -1736,12 +1738,12 @@ button.pill.pill-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
 
 /* A row per company */
 .ov-page .ov-cos { display: flex; flex-direction: column; }
-.ov-page .ov-corow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 11px 0; border-top: 1px solid var(--ov-row); color: var(--ov-ink); }
+.ov-page .ov-corow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 12px; padding: 11px 0; border-top: 1px solid var(--ov-row); color: var(--ov-ink); }
 .ov-page a.ov-corow:hover { text-decoration: none; }
 .ov-page a.ov-corow:hover .ov-code { text-decoration: underline; color: var(--ov-accent); }
 .ov-page .ov-alert .ov-corow { border-top-color: var(--ov-alertrow); }
-.ov-page .ov-code { flex: none; max-width: 50%; font-weight: 600; color: var(--ov-ink2); overflow-wrap: anywhere; }
-.ov-page .ov-val { min-width: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov-page .ov-code { max-width: 100%; font-weight: 600; color: var(--ov-ink2); overflow-wrap: anywhere; }
+.ov-page .ov-val { min-width: 0; margin-left: auto; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: normal; }   /* beside the code, or under it when it doesn't fit */
 .ov-page .ov-val.quiet { font-weight: 500; color: var(--ov-muted); }
 .ov-page .ov-val.bad { color: var(--ov-bad); }
 .ov-page .ov-to { display: block; font-size: 12px; font-weight: 400; color: var(--ov-muted); }

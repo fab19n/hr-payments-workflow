@@ -230,10 +230,12 @@ function ovRows(id, per, sqlTo, small) {
   return `<div class="ov-cos${small ? " ov-small" : ""}">${rows}${all ? "" : `<button type="button" class="ov-allco" id="ov-more-${id}" data-ov-more="${id}">Show all ${per.length} companies</button>`}</div>`;
 }
 
+// A large figure of 100,000,000 or more is drawn a size down, so it stays whole: a number is never broken across lines.
+const ovLong = s => /[0-9][0-9,]{9,}/.test(String(s)) ? " ov-long" : "";
 // Due and overdue's figures: what is overdue large, what is due in the next days under it, and what the amounts leave out.
 // Overdue payments with no amount to show (all pay or zakat) give their count as the large text, never RM 0.
 function ovDueFigs(H) {
-  const over = ovAmounts(H.over), big = a => `<b class="ov-big bad">${esc(a)}</b>`;
+  const over = ovAmounts(H.over), big = a => `<b class="ov-big bad${ovLong(a)}">${esc(a)}</b>`;
   const left = [H.payN && plural(H.payN, "pay payment"), H.zakatN && plural(H.zakatN, "zakat payment")].filter(Boolean);
   return `<div>${H.n ? `<span class="ov-over">${H.n} overdue</span>${(over.length ? over : [plural(H.n, "payment")]).map(big).join("")}` : `<b class="ov-mid">Nothing overdue</b>`}</div>
     <div><span class="ov-lbl">${H.n2 ? `${H.n2} due in the next ${H.days} days` : `nothing due in the next ${H.days} days`}</span>${H.n2 ? ovAmounts(H.due).map(a => `<b class="ov-mid">${esc(a)}</b>`).join("") : ""}</div>
@@ -291,12 +293,12 @@ function ovCalm(id, d, grouped) {
   if (none) figs = `<span class="ov-why">${esc(emptyText)}</span>${note("ov-lbl")}${warn}`;
   else if (item) figs = `<b class="ov-num ov-sm${tone}">${esc(H.head)}</b>${note("ov-why")}${tag}${warn}`;
   else if (id === "due") figs = ovDueFigs(H);
-  else if (id === "pl") figs = `<div>${H.label ? `<span class="ov-over${H.headTone === "bad" ? "" : " plain"}">${H.label}</span>` : ""}<b class="ov-big${tone}">${esc(H.amt)}</b>${note("ov-lbl ov-gap")}${warn}</div>`;
+  else if (id === "pl") figs = `<div>${H.label ? `<span class="ov-over${H.headTone === "bad" ? "" : " plain"}">${H.label}</span>` : ""}<b class="ov-big${tone}${ovLong(H.amt)}">${esc(H.amt)}</b>${note("ov-lbl ov-gap")}${warn}</div>`;
   else {
     const [done, total] = H.bar || [];
     const bar = H.bar ? `<div class="ov-prog" role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-valuetext="${done} of ${total} items done"><div style="width:${total ? (done / total * 100).toFixed(1) : 0}%"></div></div>` : "";
     const pointer = C.pointer && href ? `<span class="ov-fine">The full figure, with pay, is on the <a class="link" id="ov-pointer-${id}" href="${esc(href)}">Budget page</a>.</span>` : "";
-    figs = `<div><b class="ov-num${tone}">${esc(H.head)}</b>${note("ov-lbl")}${bar}${tag}${pointer}${warn}</div>`;
+    figs = `<div><b class="ov-num${tone}${ovLong(H.head)}">${esc(H.head)}</b>${note("ov-lbl")}${bar}${tag}${pointer}${warn}</div>`;
   }
   const foot = href ? `<a class="ov-foot" id="ov-link-${id}" href="${esc(href)}">${esc(C.open)}<span class="sr-only">${esc(C.where || "")}</span> <span aria-hidden="true">›</span></a>` : "";
   const block = item ? figs : `<div class="${none ? "ov-calm" : "ov-figs"}">${figs}</div>`;
