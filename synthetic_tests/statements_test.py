@@ -276,7 +276,8 @@ check("a missing opening at the From date is not called a trial balance that doe
       and "can't be fully checked: an opening balance at 01/01/2026 is missing" in P["check"]["text"], P["check"]["text"])
 con.arm("user", "test: a GL ledger's opening of retained earnings")
 lb2 = ledger.new_batch(con, EXL, origin="sql", report="gl_ledger", sql_import_id=imp, file_name="gl2.xlsx", period_from="2026-03-01", period_to="2026-03-31")
-ledger.put_openings(con, EXL, lb2, "2026-03-01", "sql_ledger", [{"code": "150-0000", "dr_sen": 0, "cr_sen": 0}], False)
+# Printed from inside the year, SQL's Balance B/F for retained earnings holds the year so far (the sales): brought in, nil.
+ledger.put_openings(con, EXL, lb2, "2026-03-01", "sql_ledger", [{"code": "150-0000", "dr_sen": 0, "cr_sen": S(2000)}], False)
 con.commit()
 con.disarm()
 BS = fs.balance_sheet(con, EXL, "2026-03-31")

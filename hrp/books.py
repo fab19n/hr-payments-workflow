@@ -20,6 +20,11 @@ period that ends on the last day of a financial year closes before that year end
 period). With no retained earnings account in the chart, the amount moved is shown on a line of its own, so the trial
 balance still balances.
 
+SQL's GL ledger printed from a day inside a financial year is the exception: its Balance B/F for retained earnings
+already holds the year's profit and loss up to that day, which it still prints on the income and expense accounts too.
+That is taken off when the figure is read (the stored figure stays as printed), so it counts once. SQL's trial balance
+and a ledger from the year start need nothing taken off.
+
 All amounts are whole sen (debit above 0), so every comparison is exact.
 """
 from datetime import date, timedelta
@@ -189,10 +194,21 @@ class _Books:
         if tb and (best is None or tb > best["as_of"]) and code not in self.tb_sets[tb]:
             return {"as_of": tb, "net": 0, "how": "not_on_tb"}
         if best:
-            return {"as_of": best["as_of"], "net": best["net"], "how": best["source"]}
+            net = self.re_opening(best) if code == self.re_code else best["net"]
+            return {"as_of": best["as_of"], "net": net, "how": best["source"]}
         if not self.uses_sql:
             return {"as_of": None, "net": 0, "how": "fresh"}
         return None
+
+    def re_opening(self, o):
+        """What retained earnings held on the day of its opening o, without that year's profit and loss. A GL ledger
+        from inside the year prints them together, so the profit and loss accounts' figures that day are taken off:
+        the same figures carried() adds back at the year end. A ledger printed without those accounts leaves them to
+        be worked out from an earlier opening and the lines."""
+        day = o["as_of"]
+        if o["source"] != "sql_ledger" or day == self.year_start(day):
+            return o["net"]
+        return o["net"] - sum(self.unmoved(c, day) or 0 for c in self.pl_codes())
 
     def sub_from(self, ctl):
         """The day a customer's or supplier's own balance is counted from: its control account's first opening (or the

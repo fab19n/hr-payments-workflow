@@ -25,7 +25,7 @@ from xml.sax.saxutils import escape
 tmp = Path(tempfile.mkdtemp(prefix="hrp-books-test-"))
 os.environ["HRP_DATA_DIR"] = str(tmp)
 
-from hrp import audit, books, config, db, ledger  # noqa: E402
+from hrp import audit, books, config, db, finstatements, ledger  # noqa: E402
 from hrp.app import app  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
@@ -802,5 +802,123 @@ with db.connect() as con:
 rows = {x["code"]: x for x in T["accounts"]}
 check("a customer's code with no record rolls into its family's control account in every report, not only the SQL check",
       "305-W0001" not in rows and rows["305-0000"]["closing_sen"] == 0 and T["balanced"], {k: v["closing_sen"] for k, v in rows.items()})
+
+# SQL's GL ledger printed from a day inside the year already holds the year's profit to that day in retained earnings'
+# Balance B/F, while still printing it on the income and expense accounts. It is counted once.
+def mcompany(code, fy=1, uses_sql=1):
+    write(f"company {code}", ("INSERT INTO entities (code, name, uses_sql, fy_start) VALUES (?, ?, ?, ?)", (code, f"Example Mid {code} Ltd", uses_sql, fy)))
+    eid = q("SELECT id FROM entities WHERE code = ?", (code,))[0]["id"]
+    write(f"chart {code}", *[("INSERT INTO gl_accounts (entity_id, code, name, type, sql_type) VALUES (?, ?, ?, ?, ?)", (eid, *a)) for a in (
+        ("100-0000", "SHARE CAPITAL", "equity", None), ("150-0000", "RETAINED EARNING", "equity", "RE"),
+        ("310-1000", "BANK-EXAMPLE 0001", "asset", None), ("530-1000", "OTHER INCOME", "income", None),
+        ("900-E002", "ELECTRICITY", "expense", None))])
+    return eid
+
+
+def printed(bank, re_, income, expense):
+    return [("100-0000", -8000), ("150-0000", re_), ("310-1000", bank), ("530-1000", income), ("900-E002", expense)]
+
+
+# A year from its start: 600 income and 100 expense in the first quarter, 300 income in the second, 200 in the third,
+# and 50 in the year after. Retained earnings brought in: 2,000. As SQL prints its ledger from each day:
+AT_START = printed(10000, -2000, 0, 0)
+AT_Q2 = printed(10500, -2500, -600, 100)  # retained earnings hold the 500 of the year so far, and so do 530 and 900
+AT_Q3 = printed(10800, -2800, -900, 100)
+
+
+def mbooks(eid, ledgers, months=("2026-02", "2026-03", "2026-05", "2026-08", "2027-05")):
+    global con
+    con = db.connect()
+    con.arm("user", "test: mid-year ledgers")
+    jb = rbatch(eid, "journal", "2026-01-01", "2027-12-31")
+    a, b, c, d, e = (f"{m}-10" for m in months)
+    rdoc(eid, jb, "OR-1", a, [("310-1000", 600, 0), ("530-1000", 0, 600)])
+    rdoc(eid, jb, "PV-1", b, [("900-E002", 100, 0), ("310-1000", 0, 100)])
+    rdoc(eid, jb, "OR-2", c, [("310-1000", 300, 0), ("530-1000", 0, 300)])
+    rdoc(eid, jb, "OR-3", d, [("310-1000", 200, 0), ("530-1000", 0, 200)])
+    rdoc(eid, jb, "OR-4", e, [("310-1000", 50, 0), ("530-1000", 0, 50)])
+    for day, figs in ledgers:
+        ropens(eid, rbatch(eid, "gl_ledger", day, "2026-12-31"), day, "sql_ledger", figs, False)
+    con.commit()
+    con.disarm()
+
+
+def re_at(eid, day):
+    return books.opening_at(con, eid, "150-0000", day)["balance"]
+
+
+def sound(eid, d_from, d_to):
+    T = books.trial_balance(con, eid, d_from, d_to)
+    BS = finstatements.balance_sheet(con, eid, d_to)
+    return T["balanced"] and follows(T) and BS["balanced"] is True, str((T["notes"], BS["check"]["text"]))
+
+
+for code, what, ledgers in (("MA", "a ledger from the year start and one from inside the year", [("2026-01-01", AT_START), ("2026-04-01", AT_Q2)]),
+                            ("MB", "only a ledger from inside the year", [("2026-04-01", AT_Q2)]),
+                            ("MD", "two ledgers from inside the year", [("2026-04-01", AT_Q2), ("2026-07-01", AT_Q3)])):
+    e = mcompany(code)
+    mbooks(e, ledgers)
+    got = [re_at(e, day) for day in ("2026-04-01", "2026-07-01", "2026-12-01", "2027-01-01", "2027-06-01")]
+    check(f"{what}: retained earnings hold the year's profit once, this year and the next",
+          got == [-S(2000)] * 3 + [-S(3000)] * 2, str(got))
+    for span in (("2026-04-01", "2026-06-30"), ("2026-07-01", "2026-12-31"), ("2026-12-01", "2027-01-31"), ("2027-01-01", "2027-06-30")):
+        ok, why = sound(e, *span)
+        check(f"{what}: the trial balance and balance sheet balance for {span[0]} to {span[1]}", ok, why)
+
+MA = q("SELECT id FROM entities WHERE code = 'MA'")[0]["id"]
+
+
+def mid_tb(con_, eid, f, t):
+    """SQL's trial balance from 1 April to 30 June: retained earnings open without the year so far, which SQL moves in
+    within the period."""
+    z = [0, 0]
+    rows = [("100-0000", [0, S(8000)], z, [0, S(8000)]), ("150-0000", [0, S(2000)], [0, S(500)], [0, S(2500)]),
+            ("310-1000", [S(10500), 0], [S(300), 0], [S(10800), 0]), ("530-1000", [0, S(600)], [S(600), S(300)], [0, S(300)]),
+            ("900-E002", [S(100), 0], [0, S(100)], z)]
+    return {"file_name": "mid.xlsx", "read_at": "2026-07-01T09:00:00"}, {"period": ["2026-04-01", "2026-06-30"], "accounts": [
+        {"code": c, "name": c, "open": o, "ptd": p, "mtd": z, "ytd": y} for c, o, p, y in rows]}
+
+
+books._stored_tb = mid_tb
+try:
+    ch = books.check_against_sql(con, MA, "2026-04-01", "2026-06-30")
+finally:
+    books._stored_tb = real_stored_tb
+check("and the books agree with SQL's trial balance from that day", ch["outcome"] == "ok", ch["text"])
+
+e = mcompany("MC")
+mbooks(e, [("2026-04-01", AT_Q2)])
+con = db.connect()
+con.arm("user", "test: a trial balance for the same day")
+ropens(e, rbatch(e, "trial_balance", "2026-04-01", "2026-06-30"), "2026-04-01", "sql_tb", printed(10500, -2000, -600, 100), True)
+con.commit()
+con.disarm()
+o = books.opening_at(con, e, "150-0000", "2026-04-01")
+ok, why = sound(e, "2026-04-01", "2026-06-30")
+check("a trial balance for the same day is taken as printed, its retained earnings not touched",
+      (o["balance"], o["how"], re_at(e, "2027-01-01")) == (-S(2000), "sql_tb", -S(3000)) and ok, str(o) + why)
+
+e = mcompany("MR")
+mbooks(e, [("2026-01-01", AT_START), ("2026-04-01", [("150-0000", -2500)])])
+ok, why = sound(e, "2026-04-01", "2026-06-30")
+check("a ledger printed for retained earnings alone takes the year so far from the lines", re_at(e, "2026-04-01") == -S(2000) and ok, why)
+
+e = mcompany("MF", fy=4)
+mbooks(e, [("2026-04-01", AT_START), ("2026-07-01", AT_Q2)], ("2026-05", "2026-06", "2026-08", "2026-11", "2027-05"))
+got = [re_at(e, day) for day in ("2026-04-01", "2026-07-01", "2027-03-31", "2027-04-01")]
+check("a financial year from April: the same, counted from 1 April", got == [-S(2000)] * 3 + [-S(3000)], str(got))
+for span in (("2026-07-01", "2026-12-31"), ("2027-04-01", "2027-06-30")):
+    ok, why = sound(e, *span)
+    check(f"and it balances for {span[0]} to {span[1]}", ok, why)
+
+e = mcompany("MH", uses_sql=0)
+con = db.connect()
+con.arm("user", "test: openings entered here inside the year")
+ropens(e, None, "2026-04-01", "here", printed(10500, -2000, -600, 100), False)
+con.commit()
+con.disarm()
+ok, why = sound(e, "2026-04-01", "2026-06-30")
+check("books kept here are taken as entered", re_at(e, "2026-04-01") == -S(2000) and re_at(e, "2027-01-01") == -S(2500) and ok, why)
+con.close()
 
 print("All books checks passed.")
