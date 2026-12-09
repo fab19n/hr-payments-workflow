@@ -325,7 +325,7 @@ check("the HR cards read 'Add your staff to see this', Requests waiting 'Nothing
 
 # ---------- the routes: one per card, all companies or one, a failing card alone ----------
 CARDS = list(ov.CARDS)
-check("13 cards, each on its own route", len(CARDS) == 13 and all(call("get", f"/api/overview/{k}?month={M}").status_code == 200 for k in CARDS))
+check("14 cards (the two charts read as one), each on its own route", len(CARDS) == 14 and all(call("get", f"/api/overview/{k}?month={M}").status_code == 200 for k in CARDS))
 allc = j("get", f"/api/overview/checklist?month={M}")
 check("...with All companies every company in use, with its kind", [x["code"] for x in allc["companies"]] == ["EXA", "EXH", "EXN"]
       and [x["kind_label"] for x in allc["companies"]] == ["Kept in SQL Account", "Kept here", "Kept in SQL Account"], allc)
@@ -441,7 +441,7 @@ const ctx = vm.createContext({ document, fetch, FormData: class {}, console, set
 const run = code => vm.runInContext(code, ctx);
 const pause = () => new Promise(r => setTimeout(r, 30));
 const out = {};
-const ACCT = ["pl", "customers", "bank", "suppliers"];
+const ACCT = ["pl", "customers", "bank", "suppliers", "charts"];  // what can be listed under Nothing to show yet
 // a card's markup, wherever it is drawn: in its own place, or (an Accounting card) under Nothing to show yet
 const under = k => ACCT.includes(k) && !el("ov-g-" + k).hidden ? el("ov-g-" + k).innerHTML : "";
 const slots = () => Object.fromEntries(fx.cards.map(k => [k, { html: el("ov-c-" + k).innerHTML + under(k), hidden: !!el("ov-c-" + k).hidden && !under(k),
@@ -590,7 +590,7 @@ if o is None:
 A, X, N, HERE = o["all"], o["exa"], o["exn"], o["exh"]
 order = re.findall(r'id="ov-c-(\w+)"', A["main"])
 check("the page's order: the Needs attention strip, then Payments (Due and overdue first), Accounting and HR",
-      order == ["attention", "due", "checklist", "funds", "unapproved", "pl", "customers", "bank", "suppliers", "leave", "dates", "headcount", "requests"]
+      order == ["attention", "due", "checklist", "funds", "unapproved", "pl", "customers", "bank", "suppliers", "charts", "leave", "dates", "headcount", "requests"]
       and re.findall(r'class="ov-rh" tabindex="-1">([^<]+)<', A["main"]) == ["Payments · October 2026", "Accounting · October 2026, balances as at today", "HR · today"], order)
 check("...all inside one wrapper, Due and overdue and Profit or loss spanning two places",
       A["main"].startswith('<div class="ov-page">') and 'class="ov-slot ov-wide" id="ov-c-due"' in A["main"] and 'class="ov-slot ov-wide" id="ov-c-pl"' in A["main"]
@@ -611,7 +611,7 @@ check("...it stays in its own place, never counted as nothing to show", not card
 check("...and the other cards still show", all("Could not load" not in cards[k]["html"] and cards[k]["html"] for k in cards if k not in ("pl", "unapproved")))
 check("Try again reads that card alone, and draws it", o["retried"]["asked"] == [f"/api/overview/pl?month={M}"]
       and '<span class="ov-over plain">Profit</span><b class="ov-big">RM 1,500</b><span class="ov-lbl ov-gap">EXA · Profit RM 5,600 year to date</span>' in o["retried"]["pl"], o["retried"])
-check("each card was read on its own route", sum(1 for x in o["asked"] if x.startswith("/api/overview/") and "rollover" not in x) == 12, o["asked"])
+check("each card was read on its own route", sum(1 for x in o["asked"] if x.startswith("/api/overview/") and "rollover" not in x) == 13, o["asked"])
 att = cards["attention"]["html"]
 check("Needs attention, All companies: a link per counter that is not 0, 'CODE · Past due 2', Not in SQL only for SQL companies, the filed company's note",
       f'id="ov-ctr-past_due-{EXA}" aria-label="Past due, 2, EXA. Opens its list">EXA · Past due <b class="bad">2</b></a>' in att
@@ -660,10 +660,10 @@ check("...and one with something to show for a company shows it", o["hr_full"]["
 
 # ---------- Nothing to show yet ----------
 G = HERE["cards"]
-check("the Accounting cards with nothing to show are listed together: 'Nothing to show yet · 4', the stacked card gone",
-      all(G[k]["grouped"] and not G[k]["place"] for k in ("pl", "customers", "bank", "suppliers")) and HERE["column"]["nothing"] and HERE["column"]["count"] == "· 4"
+check("the Accounting cards with nothing to show are listed together, the charts after them: 'Nothing to show yet · 5', the stacked card gone",
+      all(G[k]["grouped"] and not G[k]["place"] for k in ("pl", "customers", "bank", "suppliers")) and HERE["column"]["nothing"] and HERE["column"]["count"] == "· 5" and G["charts"]["grouped"]
       and not HERE["column"]["stack"], HERE["column"])
-check("...in a fixed order: Profit or loss, Customers, Bank, Suppliers", re.findall(r'id="ov-g-(\w+)"', A["main"]) == ["pl", "customers", "bank", "suppliers"]
+check("...in a fixed order: Profit or loss, Customers, Bank, Suppliers", re.findall(r'id="ov-g-(\w+)"', A["main"]) == ["pl", "customers", "bank", "suppliers", "charts"]
       and "Nothing to show yet <span" in A["main"])
 check("...each with its sentence, its '?' and its link", "No books yet" in G["pl"]["html"] and "No balances over 30 days" in G["customers"]["html"]
       and "No statement imported for October 2026" in G["bank"]["html"] and "Nothing overdue or due in 14 days" in G["suppliers"]["html"]
@@ -675,14 +675,14 @@ check("while one of the four loads, none is grouped: each is in its place, the s
       not ld["column"]["nothing"] and not any(ld["cards"][k]["grouped"] for k in ("pl", "customers", "bank", "suppliers")) and "Loading Suppliers due" in ld["cards"]["suppliers"]["place"]
       and "No books yet" in ld["cards"]["pl"]["place"], ld["column"])
 check("...once all four have answered, those with nothing move together, below a filled Bank card",
-      [k for k in ("pl", "customers", "bank", "suppliers") if of["cards"][k]["grouped"]] == ["pl", "customers", "suppliers"] and of["column"]["count"] == "· 3"
+      [k for k in ("pl", "customers", "bank", "suppliers") if of["cards"][k]["grouped"]] == ["pl", "customers", "suppliers"] and of["column"]["count"] == "· 4"
       and of["column"]["stack"] and "RM 53,650" in of["cards"]["bank"]["place"], of["column"])
 bf, bb = o["bank_failed"], o["bank_back"]
 check("a card that failed is never counted as nothing to show: it stays in the stacked card with Try again",
       not bf["cards"]["bank"]["grouped"] and "Could not load, try again" in bf["cards"]["bank"]["place"] and 'data-ov-retry="bank"' in bf["cards"]["bank"]["place"]
-      and bf["column"]["count"] == "· 3" and bf["column"]["stack"], bf["column"])
+      and bf["column"]["count"] == "· 4" and bf["column"]["stack"], bf["column"])
 check("...Try again that finds nothing moves it under Nothing to show yet, the focus on its link there",
-      bb["cards"]["bank"]["grouped"] and bb["column"]["count"] == "· 4" and not bb["column"]["stack"] and bb["focused"] == ["ov-link-bank"], bb)
+      bb["cards"]["bank"]["grouped"] and bb["column"]["count"] == "· 5" and not bb["column"]["stack"] and bb["focused"] == ["ov-link-bank"], bb)
 check("...and brought into view there, as the card left its place; one that stayed scrolls nothing", bb["scrolled"] == ["ov-link-bank"] and o["scroll_same"] == [],
       (bb["scrolled"], o["scroll_same"]))
 check("the stacked Bank and Suppliers due card has a heading of its own for a screen reader, so its two are not read as part of Customers overdue",

@@ -9,12 +9,12 @@ person's claim, or an age (the "Never on the Overview" list); a bank account is 
 
 The cards: Needs attention, Checklist, Due and overdue, Still to pay excluding pay (route funds), Paid without approval on file (hidden until
 slice 11 builds approvals), Bank, Profit or loss, Customers overdue, Suppliers due, On leave, Dates coming up, Headcount
-(the HR cards: "Add your staff to see this" until slices 12 and 13) and Requests waiting ("Nothing waiting" until
-slice 11). Cards follow the month on show unless they say "today" (Due and overdue, the customers and suppliers, HR)."""
+(the HR cards: "Add your staff to see this" until slices 12 and 13), Requests waiting ("Nothing waiting" until
+slice 11) and the Accounting section's two charts (route charts). Cards follow the month on show unless they say "today" (Due and overdue, the customers and suppliers, HR)."""
 import calendar
 from datetime import date, timedelta
 
-from . import auditread, books, budget, db, finstatements, pages, receivables, rulebook
+from . import auditread, bookcharts, books, budget, db, finstatements, pages, receivables, rulebook
 
 STALE_DAYS = 3  # SQL's data or a statement that stops more than this many days before today is shown as out of date
 DUE_AHEAD = 7  # Due and overdue: what falls due within this many days of today
@@ -248,6 +248,19 @@ def suppliers(con, e, month, today):
     return out
 
 
+def charts(con, e, month, today):
+    """The cash position and income and expenses by month (bookcharts), for the financial year that holds the month on
+    show, up to the latest data. A company with no books, or nothing kept in that year, says so instead. The figures are
+    the books' totals, and a bank account is named by its label alone."""
+    empty, _ = _books_state(con, e, today)
+    if empty:
+        return {"empty": empty}
+    d = bookcharts.charts(con, e["id"], month, today)
+    if not d["upto"]:
+        return {"empty": f"Nothing kept for the financial year from {db.month_label(d['from'][:7])}"}
+    return d
+
+
 # ---------- HR (slices 11 to 14 fill these) ----------
 
 def _no_staff(con, e, month, today):
@@ -259,7 +272,7 @@ def requests(con, e, month, today):
 
 
 CARDS = {"attention": attention, "checklist": checklist, "due": due, "funds": funds, "unapproved": unapproved,
-         "bank": bank, "pl": pl, "customers": customers, "suppliers": suppliers,
+         "bank": bank, "pl": pl, "customers": customers, "suppliers": suppliers, "charts": charts,
          "leave": _no_staff, "dates": _no_staff, "headcount": _no_staff, "requests": requests}
 
 

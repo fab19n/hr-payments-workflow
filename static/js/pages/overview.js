@@ -3,7 +3,7 @@
    The owner's redesign of 8 December (an approved preview; before it design/canvas/Main.dc.html), build plan section 4.4 for
    what the cards count. Top to bottom, inside .ov-page: the audit trail notice (pages/trail.js puts it above), the rollover
    banner, the month's heading with today's date, Open budget and Add a payment, Next up with Go (core/next.js), the Needs
-   attention strip, then the cards: Payments; Accounting; HR. The company switcher in the top bar is the one company filter:
+   attention strip, then the cards: Payments; Accounting (its two charts under its cards, pages/ovcharts.js); HR. The company switcher in the top bar is the one company filter:
    All companies, or one company (the cards and Next up then show that company only).
    Each card is read on its own route (/api/overview/<card>), drawn as soon as it comes, and one that fails says
    "Could not load, try again" on its own card without hiding the others. A card shows one headline and one note; with All
@@ -18,11 +18,13 @@ const OV_ROWS = [
 ];
 const OV_ACCT = OV_ROWS[1].ids;  // also the order inside Nothing to show yet
 const OV_HR = OV_ROWS[2].ids;
+const OV_GROUP = [...OV_ACCT, "charts"];  // what can be listed under Nothing to show yet: the cards and, apart from them, the charts
 const OV_STACK = ["bank", "suppliers"];  // the two items stacked in the Accounting row's fourth column
 const OV_MANY = 5;  // more companies than this: that many rows and Show all
 // ready: the four Accounting cards have all answered once; grouped: those now under Nothing to show yet; hrShown: whether
-// the HR section is on show; more: the cards whose every company row was asked for.
-const OV = { seq: 0, data: {}, done: null, rollGone: {}, scope: null, ready: false, grouped: {}, hrShown: false, more: {} };
+// the HR section is on show; more: the cards whose every company row was asked for; chOpen and chAcct: the charts'
+// figures tables left open and the bank account chosen where there is no total, by company.
+const OV = { seq: 0, data: {}, done: null, rollGone: {}, scope: null, ready: false, grouped: {}, hrShown: false, more: {}, chOpen: {}, chAcct: {} };
 // The company the switcher chose, or null for All companies.
 const ovScope = () => state.view === "overview" && !state.addr.all ? state.entity : null;
 const ovQuery = () => `month=${state.month}${ovScope() ? `&entity_id=${ovScope()}` : ""}`;
@@ -153,6 +155,12 @@ const OV_CARDS = {
     },
     sum: L => { const n = L.reduce((s, x) => s + x.n, 0), d = L.reduce((s, x) => s + (x.d14 || 0), 0), bt = L.reduce((s, x) => s + (x.bt || 0), 0);
       return { head: `${money0(n)} overdue`, headTone: n ? "bad" : "muted", note: d ? `${money0(d)} due in the next 14 days` : "none due in the next 14 days", extra: bt ? `Before tracking ${money0(bt)}` : "" }; } },
+  // The Accounting section's two charts, read as one card; drawn by pages/ovcharts.js, this is what they say with nothing to draw.
+  charts: { title: "Cash and income charts", glyph: "ovChart", empty: "No books yet", open: "Open Books", where: ", Accounting, Books",
+    href: c => ovHref("books", c.entity_id, { tab: "pl" }),
+    src: () => "The bank's book balance at each month end and each month's income and expenses, for the financial year that holds the month on show.",
+    get: c => c.empty ? { empty: c.empty, short: c.empty === "No books yet" ? "No books yet" : c.empty === "Nothing fetched from SQL yet" ? "Nothing fetched" : "Nothing this year" }
+      : { line: `Charts to ${shortDate(c.upto)}` } },
   // HR: the staff records come with slices 12 and 13, requests with slice 11. No link while empty.
   leave: { title: "On leave", glyph: "leave", empty: "Add your staff to see this", src: () => "From Leave, for today and this week. The type of leave is never shown.", get: ovStaff("No staff yet") },
   dates: { title: "Dates coming up", glyph: "reminder", empty: "Add your staff to see this", src: () => "Probation, contract, passport and permit dates in the next 60 days, counted with no names, and this month's birthdays and work anniversaries.", get: ovStaff("No staff yet") },
@@ -199,7 +207,7 @@ function ovAttention(d) {
 }
 
 // ---------- a card's parts ----------
-const ovAbout = (id, source) => source ? `<details class="ov-about"><summary aria-label="${esc(`Where the figures come from: ${OV_CARDS[id].title}`)}" title="Where the figures come from">${icon("ovHelp")}</summary><div class="ov-pop" tabindex="0">${esc(source)}</div></details>` : "";
+const ovAbout = (id, source, title = OV_CARDS[id].title) => source ? `<details class="ov-about"><summary aria-label="${esc(`Where the figures come from: ${title}`)}" title="Where the figures come from">${icon("ovHelp")}</summary><div class="ov-pop" tabindex="0">${esc(source)}</div></details>` : "";
 // A card of its own, or (item) one part of the stacked card or of Nothing to show yet.
 function ovShell(id, body, { item, source, tile, cls } = {}) {
   const C = OV_CARDS[id], title = esc(C.title);
@@ -324,7 +332,7 @@ function ovHtml(id, grouped) {
   const x = OV.data[id], item = grouped || OV_STACK.includes(id);
   if (!x || x.busy) return ovLoading(id, item);
   if (!x.err) {
-    try { return id === "attention" ? ovAttention(x.d) : ovCalm(id, x.d, grouped); }
+    try { return id === "attention" ? ovAttention(x.d) : id === "charts" && !ovNothing(id, x.d) ? ovCharts(x.d) : ovCalm(id, x.d, grouped); }
     catch (e) { OV.data[id] = { err: e.message }; }
   }
   return ovFailed(id, OV.data[id].err, item);
@@ -332,16 +340,17 @@ function ovHtml(id, grouped) {
 function ovPlace(id) {
   const slot = $(`#ov-c-${id}`);
   if (!slot) return;
-  const is = ovState(id), grouped = OV.ready && is === "nothing" && OV_ACCT.includes(id), under = OV_ACCT.includes(id) ? $(`#ov-g-${id}`) : null;
+  const is = ovState(id), grouped = OV.ready && is === "nothing" && OV_GROUP.includes(id), under = OV_GROUP.includes(id) ? $(`#ov-g-${id}`) : null;
   const html = is === "hidden" ? "" : ovHtml(id, grouped);
   OV.grouped[id] = grouped;
   slot.innerHTML = grouped ? "" : html;
   slot.hidden = grouped || is === "hidden";
   if (under) { under.innerHTML = grouped ? html : ""; under.hidden = !grouped; }
+  if (id === "charts") chShowLatest(slot);
 }
 // The Accounting row's fourth column: the stacked card while Bank or Suppliers is in it, and Nothing to show yet.
 function ovColumn() {
-  const n = OV_ACCT.filter(id => OV.grouped[id]).length;
+  const n = OV_GROUP.filter(id => OV.grouped[id]).length;
   const box = $("#ov-nothing"), count = $("#ov-nothing-n"), stack = $("#ov-stack");
   if (box) box.hidden = !n;
   if (count) count.textContent = `· ${n}`;
@@ -356,12 +365,13 @@ function ovHr() {
   section.hidden = !OV.hrShown;
 }
 // Draws one card, from what was read, its failure, or while it loads. The Accounting cards are grouped only once all four
-// have answered; the ones with nothing to show then move together.
+// have answered; the ones with nothing to show then move together. The charts are never waited for: with nothing to draw
+// they join them once the four have answered.
 function ovPaint(id) {
-  if (OV_ACCT.includes(id)) {
+  if (OV_GROUP.includes(id)) {
     if (!OV.ready && OV_ACCT.every(k => ovState(k) !== "busy")) {
       OV.ready = true;
-      for (const k of OV_ACCT) if (k !== id && ovState(k) === "nothing") ovPlace(k);
+      for (const k of OV_GROUP) if (k !== id && ovState(k) === "nothing") ovPlace(k);
     }
     ovPlace(id); ovColumn();
     return;
@@ -468,10 +478,10 @@ async function overviewDraw(page, main) {
   // The stacked card has a heading for a screen reader only, so its two h4s are not read as part of Customers overdue.
   const column = `<div class="ov-col"><div class="ov-card ov-stack" id="ov-stack"><h3 class="sr-only">Bank and suppliers</h3>${OV_STACK.map(slot).join("")}</div>
     <article class="ov-card ov-dashed" id="ov-nothing" aria-labelledby="ov-nothing-h" hidden><h3 id="ov-nothing-h" class="ov-dh">Nothing to show yet <span id="ov-nothing-n"></span></h3>
-    ${OV_ACCT.map(id => `<div class="ov-slot" id="ov-g-${id}" hidden></div>`).join("")}</article></div>`;
+    ${OV_GROUP.map(id => `<div class="ov-slot" id="ov-g-${id}" hidden></div>`).join("")}</article></div>`;
   const sections = OV_ROWS.map(r => `<section class="ov-sec"${r.key === "hr" ? ` id="ov-hr" hidden` : ""} aria-labelledby="ov-row-${r.key}">
       <div class="ov-sec-head"><h2 id="ov-row-${r.key}" class="ov-rh" tabindex="-1">${esc(r.head(state.month))}</h2>${r.note ? `<span class="ov-fine">${esc(r.note)}</span>` : ""}</div>
-      <div class="ov-grid">${r.key === "accounting" ? r.ids.filter(id => !OV_STACK.includes(id)).map(slot).join("") + column : r.ids.map(slot).join("")}</div></section>`).join("");
+      <div class="ov-grid">${r.key === "accounting" ? r.ids.filter(id => !OV_STACK.includes(id)).map(slot).join("") + column : r.ids.map(slot).join("")}</div>${r.key === "accounting" ? slot("charts") : ""}</section>`).join("");
   main.innerHTML = `<div class="ov-page">
     <div id="ovRollBox">${ovRollover(ro, next)}</div>
     <div class="ov-bar"><div class="ov-bar-words"><h1>${esc(monthName(state.month))} cycle</h1><span>${esc(longDay(dayKey()))}</span></div>
@@ -479,6 +489,7 @@ async function overviewDraw(page, main) {
     <div id="nextUp">${nextCard(next)}</div>
     <section aria-labelledby="ov-h-attention"><div class="ov-slot" id="ov-c-attention">${ovLoading("attention")}</div></section>
     ${sections}</div>`;
-  const ids = ["attention", ...OV_ROWS.flatMap(r => r.ids)].filter(id => !OV_CARDS[id].hidden);
+  // the charts are asked for last: they take longer to work out, and nothing else waits for them
+  const ids = ["attention", ...OV_ROWS.flatMap(r => r.ids), "charts"].filter(id => !OV_CARDS[id].hidden);
   OV.done = Promise.all(ids.map(id => ovLoad(id, seq)));
 }
