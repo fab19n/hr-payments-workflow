@@ -22,7 +22,7 @@ function enChart(eid, then) {
   }
   return null;
 }
-const enSen = v => { const t = String(v ?? "").trim().replace(/,/g, ""); if (!t) return 0; const n = Number(t); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
+const enSen = v => { const t = String(v ?? "").trim().replace(/^RM\s*/i, "").replace(/,/g, ""); if (!t) return 0; const n = Number(t); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
 const enCode = s => String(s || "").split(" · ")[0].trim().toUpperCase();
 const enName = (eid, code) => { const ch = enCharts[eid]; return ch && ch !== "loading" ? ch.accounts.find(x => x.code === code)?.name || null : null; };
 const enShow = (eid, code, name) => { const n = name || enName(eid, code); return code ? (n ? `${code} · ${n}` : code) : ""; };
@@ -109,17 +109,17 @@ function enInner(C) {
       <label class="field"><span>Line description</span><input id="${k}-en-desc" data-en-k="${k}" data-en-f="description" value="${esc(D.description)}"
         placeholder="${esc(C.payDesc || "The payment's description")}"></label></div>`;
   } else if (D.mode === "split") {
-    body = `<table class="en-grid"><thead><tr><th scope="col">Account</th><th scope="col">Description</th><th scope="col" class="num">Debit</th>
+    body = `<div class="tbl-wrap en-wrap"><table class="en-grid en-edit"><thead><tr><th scope="col">Account</th><th scope="col">Description</th><th scope="col" class="num">Debit</th>
         <th scope="col" class="num">Credit</th><th scope="col"><span class="sr-only">Take away</span></th></tr></thead><tbody>
       ${D.lines.map((l, i) => `<tr>
-        <td><input id="${k}-en-a-${i}" list="${list}" autocomplete="off" data-en-k="${k}" data-en-i="${i}" data-en-f="account" value="${esc(l.account)}"
+        <td><input id="${k}-en-a-${i}" class="cell" list="${list}" autocomplete="off" data-en-k="${k}" data-en-i="${i}" data-en-f="account" value="${esc(l.account)}"
           aria-label="Line ${i + 1} account" placeholder="Code or name">${l.note ? `<span class="en-filled">Filled</span>` : ""}</td>
-        <td><input id="${k}-en-d-${i}" data-en-k="${k}" data-en-i="${i}" data-en-f="description" value="${esc(l.description)}" aria-label="Line ${i + 1} description"
+        <td><input id="${k}-en-d-${i}" class="cell" data-en-k="${k}" data-en-i="${i}" data-en-f="description" value="${esc(l.description)}" aria-label="Line ${i + 1} description"
           placeholder="${esc(C.payDesc)}"></td>
-        <td class="num"><input id="${k}-en-dr-${i}" class="num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="debit" value="${esc(l.debit)}" aria-label="Line ${i + 1} debit"></td>
-        <td class="num"><input id="${k}-en-cr-${i}" class="num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="credit" value="${esc(l.credit)}" aria-label="Line ${i + 1} credit"></td>
+        <td class="num"><input id="${k}-en-dr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="debit" value="${esc(l.debit)}" aria-label="Line ${i + 1} debit"></td>
+        <td class="num"><input id="${k}-en-cr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="credit" value="${esc(l.credit)}" aria-label="Line ${i + 1} credit"></td>
         <td><button type="button" class="ghost small pd-icon" data-en-k="${k}" data-en-del="${i}" aria-label="Take line ${i + 1} away">${icon("close")}</button></td></tr>`).join("")}
-      </tbody></table>
+      </tbody></table></div>
       <button type="button" class="ghost small" id="${k}-en-add" data-en-k="${k}" data-en-add="1">${icon("plus")}Add a line</button>`;
   } else {
     body = `<p class="note">No account lines. A payment can be saved without them; choose Booked to one account or Split when you know.</p>`;
@@ -132,13 +132,20 @@ function enInner(C) {
 function enSum(C) {
   const { D, cur } = C, notes = [];
   let rows = [], dr = 0, cr = 0, bad = false;
+  let kept = null;   // the saved bank line, still on another bank's code, when the bank account chosen has no code (or there is none)
   if (D.mode === "booked") {
     const [bd, bc, kd, kc] = enTwo(C.amount, C.dir), code = C.bank?.code;
+    const saved = C.k === "pd" && C.view?.mode === "booked" && !enDirty() ? (C.view.lines || []).find(l => l.role === "bank") : null;
+    if (saved && (!C.bank || code === null)) kept = saved;
     rows = [[D.account ? enShow(C.eid, enCode(D.account)) : "The account chosen", D.description.trim() || C.payDesc, bd, bc],
-      [code ? enShow(C.eid, code) : `${C.bank?.label || "The bank account"}${code === null ? " (no account code)" : ""}`, C.payDesc, kd, kc]];
+      [kept ? enShow(C.eid, kept.code, kept.name) : code ? enShow(C.eid, code) : `${C.bank?.label || "The bank account"}${code === null ? " (no account code)" : ""}`,
+        C.payDesc, kd, kc]];
     dr = bd + kd; cr = bc + kc;
     if (!D.account.trim()) notes.push(["warn", "Choose the account it is booked to.", ""]);
-    if (!C.bank) notes.push(["warn", "No bank account is chosen, so the bank's line can't be made. Choose the bank account, or use Split.", ""]);
+    if (kept) notes.push(["warn", `The bank's line is still on ${enShow(C.eid, kept.code, kept.name)}, but ${C.bank
+      ? `the payment is now paid from ${C.bank.label}, which has no account code.` : "the payment has no bank account. Choose its bank account, or use Split."}`,
+      C.bank ? "setup" : ""]);
+    else if (!C.bank) notes.push(["warn", "No bank account is chosen, so the bank's line can't be made. Choose the bank account, or use Split.", ""]);
     else if (C.bank.code === null) notes.push(["warn", `The bank account ${C.bank.label} has no account code, so the bank's line can't be made.`, "setup"]);
     if (C.amount == null) notes.push(["info", "The amount isn't known yet: the two lines follow it once it is.", ""]);
   } else if (D.mode === "split") {
@@ -153,7 +160,11 @@ function enSum(C) {
   }
   const filled = D.mode === "booked" ? D.note : D.mode === "split" ? D.lines.find(l => l.note)?.note : null;
   if (filled) notes.unshift(["info", filled + ". Change it if it isn't right.", ""]);
-  if (C.view && !enDirty() && C.k === "pd") for (const n of C.view.notes || []) if (n.kind === "bank_differs") notes.push(["info", n.text, ""]);
+  // a line on another bank account's code (the bank's line left behind, a split copied from a payment paid from another bank)
+  const said = C.k === "pd" ? (C.view && !enDirty() ? C.view.notes || [] : []) : (C.D === state.np?.entry && !state.np?.enTyped ? state.np?.enNotes || [] : []);
+  for (const n of said) if (n.kind === "bank_other" || (n.kind === "bank_differs" && !kept)) notes.push(["warn", n.text, ""]);
+  if (C.k === "np" && D.mode === "split" && state.np?.enHidden && !state.np?.enTyped)
+    notes.push(["info", "The amounts aren't shown here, as they come from an earlier pay or zakat payment. They're copied when you save.", ""]);
   const preview = rows.length ? `<table class="en-grid en-preview"><thead><tr><th scope="col">Account</th><th scope="col">Description</th><th scope="col" class="num">Debit</th><th scope="col" class="num">Credit</th></tr></thead>
       <tbody>${rows.map(r => `<tr><td>${esc(r[0])}</td><td class="muted">${esc(r[1])}</td><td class="num">${r[2] ? esc(enMoney(r[2], cur)) : ""}</td><td class="num">${r[3] ? esc(enMoney(r[3], cur)) : ""}</td></tr>`).join("")}</tbody></table>` : "";
   const tot = D.mode === "none" ? "" : `<dl class="en-tot"><div><dt>Debit</dt><dd>${esc(enMoney(dr, cur))}</dd></div><div><dt>Credit</dt><dd>${esc(enMoney(cr, cur))}</dd></div>
@@ -231,6 +242,7 @@ function npEntrySuggest() {
   api(`/api/entry/suggest?${q}`).then(r => {
     if (state.np !== N || N.enAsk !== ask || N.enTyped) return;
     N.entry = enDraft(r && r.mode !== "none" ? { ...r, lines: (r.lines || []).map(l => ({ ...l, source: r.source, source_note: r.source_note })) } : null, e.id);
+    N.enNotes = r?.notes || []; N.enHidden = !!r?.amounts_hidden;
     enPaint("np");
   }).catch(() => { /* nothing filled: the editor stays as it is */ });
 }
@@ -264,6 +276,6 @@ if (document.addEventListener) {
     const t = ev.target;
     if (t.id === "pf-acct") enRefresh("pd");
     if (t.id === "ap-acct" || t.id === "ap-cat") { enRefresh("np"); npEntrySoon(); }
-    if (t.id === "ap-co") { if (state.np) { state.np.entry = null; state.np.enTyped = false; } npEntryBox(); }
+    if (t.id === "ap-co") { if (state.np) { state.np.entry = null; state.np.enTyped = false; state.np.enNotes = []; state.np.enHidden = false; } npEntryBox(); }
   });
 }

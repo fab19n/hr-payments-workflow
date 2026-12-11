@@ -178,6 +178,10 @@ patch(pay, entry=SPLIT(("6300-01", 1300), ("2100-01", 1150), ("2100-02", 50), ("
 check("a line changed is changed in place (the trail shows what changed)", [r["id"] for r in lines(pay)] == same_ids)
 patch(pay, entry={"mode": "none"})
 check("Not yet takes the lines away", lines(pay) == [])
+r = call("patch", f"/api/payments/{pay}", json={"entry": SPLIT(("6300-01", "1,250.00"), ("3100-001", None, "RM 1,250.00"))})
+check("amounts typed with thousands commas (and RM) are read as the page reads them", r.status_code == 200
+      and short(pay) == [("6300-01", 1250.0, 0.0, "line"), ("3100-001", 0.0, 1250.0, "line")], (r.status_code, r.get_json()))
+patch(pay, entry={"mode": "none"})
 run("UPDATE gl_accounts SET active = 0 WHERE entity_id = ? AND code = '6400-01'", (EXA,))
 r = call("patch", f"/api/payments/{pay}", json={"entry": BOOKED("6400-01")})
 check("a stopped account can't be chosen", r.status_code == 400 and "stopped" in r.get_json()["error"])
@@ -211,8 +215,16 @@ check("a bank account with no account code can't give the bank's line: refused, 
 spare = add("From the spare account", f"{M}-07", 50, entry={"mode": "none"}, account=SPARE)["id"]
 check("...and the payment dialog says so", any(n["kind"] == "no_code" and "Spare has no account code" in n["text"] for n in view(spare)["notes"]))
 patch(rent, account_id=SPARE)
-check("a bank account with no code taken: the bank's line stays, and is said", short(rent)[1][0] == "3100-001"
-      and view(rent)["notes"][-1]["kind"] == "no_code")
+notes = view(rent)["notes"]
+check("a bank account with no code taken: the bank's line stays, and is said as it is (still on the old bank's code)",
+      short(rent)[1][0] == "3100-001" and any(n["kind"] == "no_code" for n in notes)
+      and {"kind": "bank_differs", "text": "The bank's line is still on 3100-001 Bank Main, but the payment is paid from Spare, "
+                                           "which has no account code."} in notes, notes)
+patch(rent, account_id=None)
+notes = view(rent)["notes"]
+check("...and no bank account taken: the same", short(rent)[1][0] == "3100-001"
+      and {"kind": "bank_differs", "text": "The bank's line is still on 3100-001 Bank Main, but the payment has no bank account."} in notes, notes)
+patch(rent, account_id=SPARE)
 run("UPDATE accounts SET gl_code = '3100-002' WHERE id = ?", (SPARE,))
 patch(rent, account_id=MAIN)
 patch(rent, account_id=SPARE)
@@ -251,6 +263,19 @@ check("Add payment's lines chosen by hand are kept as chosen, as typed", short(t
       and all(r["fill_source"] == "typed" for r in lines(typed)))
 none_chosen = add("Internet bill", f"{F}-23", 140, entry={"mode": "none"})["id"]
 check("...and Not yet chosen there fills nothing", lines(none_chosen) == [])
+# a split copied from a payment paid from another bank keeps that bank's code: said, never changed
+run("UPDATE accounts SET gl_code = '3100-002' WHERE id = ?", (SPARE,))
+add("Made-up levy", f"{F}-03", 300, entry=SPLIT(("6300-01", 300), ("3100-001", None, 300)))
+levy = add("Made-up levy", f"{F}-24", 300, account=SPARE)["id"]
+other_bank = ("Line 2 is on 3100-001 Bank Main, the account code of Main, but the payment is paid from Spare (3100-002).")
+check("a split filled from a payment paid from another bank: copied as it was, and said",
+      short(levy) == [("6300-01", 300.0, 0.0, "line"), ("3100-001", 0.0, 300.0, "line")]
+      and {"kind": "bank_other", "text": other_bank} in view(levy)["notes"], view(levy)["notes"])
+sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Made-up%20levy&account_id={SPARE}&due_date={F}-25&amount=300")
+check("...and Add payment says it before it is saved", {"kind": "bank_other", "text": other_bank} in sg.get("notes", []), sg)
+check("...but not for a payment paid from that same bank", not j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out"
+      f"&description=Made-up%20levy&account_id={MAIN}&due_date={F}-25&amount=300").get("notes"))
+run("UPDATE accounts SET gl_code = NULL WHERE id = ?", (SPARE,))
 
 # (1) the same recurring payment's lines, before (2)
 j("post", "/api/payees", json={"entity_id": EXA, "name": "Office Cleaning", "category": "other", "desc_template": "Office cleaning",
@@ -522,14 +547,40 @@ readers = [f for f in ("books.py", "booksexcel.py", "finstatements.py", "bookcha
 check("...none of what they read names the account lines", not readers, readers)
 check("SQL's books (ledger_docs, ledger_lines) hold nothing made here", not q("SELECT 1 FROM ledger_docs WHERE origin = 'here'"))
 
+# =============================== Add payment's fill never shows pay or zakat figures, nor is logged ===============================
+# Add payment opens from the Overview too, which never shows a pay or zakat amount: the accounts and where they came from show, the
+# amounts don't (they are copied when the payment is saved).
+PZ = "2028-01"
+add("Salary Made Up Person", f"{PZ}-25", 4500, category="salary",
+    entry=SPLIT(("6300-01", 4500), ("2100-01", None, 495), ("3100-001", None, 4005)))
+sg = j("get", f"/api/entry/suggest?entity={EXA}&category=salary&direction=out&description=Salary%20Made%20Up%20Person&account_id={MAIN}"
+       f"&due_date=2028-02-25&amount=")
+check("Add payment's fill from an earlier salary: its accounts and where they came from, never its figures",
+      sg["mode"] == "split" and [x["code"] for x in sg["lines"]] == ["6300-01", "2100-01", "3100-001"]
+      and all(x["debit"] is None and x["credit"] is None for x in sg["lines"]) and sg.get("amounts_hidden") is True
+      and not any(w in json.dumps(sg) for w in ("4500", "495", "4005")), sg)
+add("Zakat made up for staff", f"{PZ}-20", 112.5, entry=SPLIT(("2100-02", 112.5), ("3100-001", None, 112.5)))
+sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Zakat%20made%20up%20for%20staff&account_id={MAIN}"
+       f"&due_date=2028-02-20&amount=")
+check("...nor an earlier zakat payment's", sg["mode"] == "split" and all(x["debit"] is None and x["credit"] is None for x in sg["lines"])
+      and "112.5" not in json.dumps(sg), sg)
+sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Internet%20bill&account_id={MAIN}&due_date=2028-02-20&amount=")
+check("...other payments' figures still show", sg.get("amounts_hidden") is False and sg["lines"][0]["debit"] is not None, sg)
+from hrp.app import quiet_search  # noqa: E402
+line = '127.0.0.1 - - [11/Dec/2026 10:00:00] "GET /api/entry/suggest?entity=1&category=salary&description=Salary+Made+Up+Person&amount=4005 HTTP/1.1" 200 -'
+check("the console's request line for Add payment's fill leaves out what was typed (a name, a pay figure)",
+      quiet_search(line) == '127.0.0.1 - - [11/Dec/2026 10:00:00] "GET /api/entry/suggest HTTP/1.1" 200 -', quiet_search(line))
+
 # =============================== the page ===============================
 month = j("get", f"/api/month?entity={EXA}&month={M}")
 rent_row = next(p for p in month["payments"] if p["id"] == rent)
 patch(rent, entry=BOOKED("6100-01"))
+moved = add("Moved to the spare account", f"{M}-08", 500, entry=BOOKED("6100-01"))["id"]
+patch(moved, account_id=SPARE)  # Spare has no account code: the bank's line stays on Main's
 month = j("get", f"/api/month?entity={EXA}&month={M}")
 fx = tmp / "fixture.json"
 sugg = f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Internet+bill&account_id={MAIN}&due_date=&amount="
-fx.write_text(json.dumps({"exa": EXA, "month": M, "pay": rent, "sugg": sugg, "routes": {
+fx.write_text(json.dumps({"exa": EXA, "month": M, "pay": rent, "moved": moved, "sugg": sugg, "routes": {
     "/api/meta": j("get", "/api/meta"), f"/api/month?entity={EXA}&month={M}": month, f"/api/next?entity_id={EXA}": j("get", f"/api/next?entity_id={EXA}"),
     f"/api/entry/chart?entity={EXA}": j("get", f"/api/entry/chart?entity={EXA}"),
     sugg: j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Internet%20bill&account_id={MAIN}&due_date={R}-28")}}),
@@ -574,6 +625,17 @@ const out = {};
   await run("paySave()");
   out.patched = posts.filter(p => p[0] === `/api/payments/${fx.pay}`).map(p => p[1]);
   await run("closeDrawer(true)");
+  run(`openPayment(${fx.moved})`); await pause();
+  out.moved = el("pd-en").innerHTML;
+  await run("closeDrawer(true)");
+  run(`openPayment(${fx.pay})`); await pause();
+  // as after a Save of a split: the draft is the split saved. Then an Undo puts the two booked lines back and redraws the same dialog.
+  run(`state.pay.entry = enDraft({ mode: "split", lines: [{ code: "6100-01", name: "Rent", debit: 600, credit: 0, role: "line" },
+    { code: "6200-01", name: "Cleaning", debit: 600, credit: 0, role: "line" }, { code: "3100-001", name: "Bank Main", debit: 0, credit: 1200, role: "line" }] }, ${fx.exa});
+    state.pay.entry0 = JSON.stringify(enPayload(state.pay.entry))`);
+  run(`openPayment(${fx.pay})`); await pause();
+  out.undone = el("drawer").innerHTML.split('id="pd-en"')[1] || ""; out.undoneDirty = run("enDirty()");
+  await run("closeDrawer(true)");
   await run("addPaymentDrawer()"); await pause();
   el("ap-desc").value = "Internet bill"; el("ap-cat").value = run("npDefault('out')");
   run("npEntrySuggest()"); await pause();
@@ -598,6 +660,15 @@ if o:
           and "3100-001 · Bank Main" in o["en"] and "<dt>Difference</dt><dd>RM 0.00</dd>" in o["en"], o["en"][:1500])
     check("...nothing unsaved until a line changes; Split opens the grid with the two lines", o["dirty0"] is False and o["dirty1"] is True
           and 'id="pd-en-a-1"' in o["split"] and 'data-en-add="1"' in o["split"], o["split"][:600])
+    check("...the split's grid uses the app's field boxes, in a frame that scrolls sideways on a phone",
+          'class="tbl-wrap en-wrap"' in o["split"] and 'id="pd-en-a-0" class="cell"' in o["split"] and 'id="pd-en-dr-0" class="cell num"' in o["split"],
+          o["split"][:600])
+    check("...after an Undo of a save of lines, with the dialog open, it shows the lines saved now, not the ones undone",
+          'aria-pressed="true">Booked to one account' in o["undone"] and 'id="pd-en-a-0"' not in o["undone"] and o["undoneDirty"] is False,
+          o["undone"][:800])
+    check("a payment moved to a bank account with no code: the preview shows the code its bank line is still on, and says so",
+          "<td>3100-001 · Bank Main</td>" in o["moved"] and "still on 3100-001 · Bank Main, but the payment is now paid from Spare" in o["moved"]
+          and "can&#39;t be made" not in o["moved"], o["moved"][:1500])
     check("...the running totals say a split that doesn't balance", "The lines don&#39;t balance" in o["sum"], o["sum"][:600])
     check("...Save sends the lines with the details", o["patched"] and o["patched"][-1].get("entry", {}).get("mode") == "split"
           and len(o["patched"][-1]["entry"]["lines"]) == 3, o["patched"])

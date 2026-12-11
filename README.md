@@ -404,12 +404,17 @@ follow the payment's amount and bank account whatever changes them), **Split** (
 debit, credit, with running Debit, Credit and Difference) or **Not yet** (a payment may be saved with no lines). Lines that
 don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
 payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
-account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment created by any
+account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment moved to a bank
+account with no code (or to none) keeps its bank's line on the old code, and the dialog says which code it is still on. A
+line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
+Amounts may be typed with thousands commas (1,250.00). A payment created by any
 route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
 entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
 recurring payment; else those of an earlier payment of the same type with the same description or payee; else the account
 lines of the latest SQL voucher linked to such a payment; else none. Nothing else is guessed, and each filled line says
-where it came from. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made. A
+where it came from. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
+Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
+too), which are copied when the payment is saved; what is typed there is never written into the console's log. A
 filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
 offers an Undo. An account a line uses can't be deleted or have its code changed in Setup's chart. The lines are kept in
 their own records, never in SQL's books here: nothing reads them in Books, the Overview, Next up, the bell or search.

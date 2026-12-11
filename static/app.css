@@ -1293,6 +1293,16 @@ td.rc-inflow { color: var(--ok); }
 .en-grid input { width: 100%; min-width: 0; box-sizing: border-box; }
 .en-grid input.num { text-align: right; font-variant-numeric: tabular-nums; }
 .en-grid td.num { font-variant-numeric: tabular-nums; }
+/* the split's grid: the app's field boxes (.cell), in a frame that scrolls sideways on a phone rather than cut the account's name */
+.en-wrap { margin: 8px 0 4px; }
+.en-wrap .en-grid { margin: 0; }
+.en-edit input.cell { font-size: 14px; min-height: 32px; }
+.en-edit td:first-child { min-width: 12rem; }
+.en-edit td.num { width: 7.5rem; }
+@media (max-width: 700px) {
+  .en-edit { min-width: 600px; }
+  .en-edit input.cell { font-size: 16px; min-height: 40px; }   /* under 16px, iPhone Safari zooms the page on each tap */
+}
 .en-filled { display: inline-block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .en-tot { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; font-size: 13px; }
 .en-tot div { display: flex; gap: 6px; }

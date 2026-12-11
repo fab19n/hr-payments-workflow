@@ -15,7 +15,10 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
   that don't add up to the amount are said, never refused. An amount change leaves a split alone; a two-line entry
   follows the amount (acctline_amount, a trigger, so every route that changes an amount, a person's or SQL's or the
   bank's, moves it in the same save) and its bank line follows the payment's bank account when that one has a code
-  (acctline_bank).
+  (acctline_bank). Moved to a bank account with no code, or to none, its bank line stays where it was, and the dialog
+  says so (bank_notes), as it says a split's line on another bank account's code (one filled from a payment paid from
+  another bank): said, never changed.
+- Amounts are read as the page reads them: "1,250.00" and "RM 1,250.00" are 1250.00.
 - No lines at all is allowed: a payment may be saved with no account.
 - Lines fill themselves when a payment is created, by whatever route (Add payment, month set-up, a recurring
   payment's Add to month, a bank line, an SQL entry, Create payments), in this order: (1) the lines last saved on an
@@ -171,6 +174,11 @@ def bank_of(c, p):
 # ---------- building lines from what a person chose ----------
 
 def _figure(v, where):
+    if isinstance(v, str):  # as typed: "1,250.00" or "RM 1,250.00" as the page reads it (enSen)
+        v = v.strip()
+        if v[:2].upper() == "RM":
+            v = v[2:].strip()
+        v = v.replace(",", "")
     if v in (None, ""):
         return 0
     try:
@@ -348,9 +356,11 @@ def _label(c, x):
     return f"{x['description']}, {db.month_label(x['month'])}" + (f", our no. {no}" if no else "")
 
 
-def find(c, p):
-    """Where p's lines would come from: (source, note, rows) or None. Rows as build gives them, amounts for p."""
+def find(c, p, came=None):
+    """Where p's lines would come from: (source, note, rows) or None. Rows as build gives them, amounts for p. came (a dict),
+    when given, gets the id of the earlier payment they come from ("payment_id")."""
     from . import ledger, rulebook
+    came = {} if came is None else came
     rec, same, a = _like(c, p)
     base = f"SELECT x.* FROM payments x WHERE x.entity_id = :e AND x.id IS NOT :id AND {_earlier(p)} AND "
     has = "EXISTS (SELECT 1 FROM payment_lines l WHERE l.payment_id = x.id)"
@@ -364,6 +374,7 @@ def find(c, p):
                     else f"Filled from an earlier {rulebook.get(c).label(x['category'])} with the same "
                          + ("description" if (x["description"] or "").strip().lower() == a["desc"] else "payee") + ": ")
             rows = _copy(c, p, lines_of(c, x["id"]))
+            came["payment_id"] = x["id"]
             return (src, what + _label(c, x), rows) if rows else None
     if not ledger.ready(c):
         return None
@@ -389,6 +400,7 @@ def find(c, p):
                  "credit": rm(x["cr_sen"]), "role": "line"} for x in sql_lines if x["dr_sen"] or x["cr_sen"]]
     if not rows:
         return None
+    came["payment_id"] = hit["id"]
     return ("sql", f"Filled from SQL {hit['doc_no']}, linked to {_label(c, hit)}", rows)
 
 
@@ -457,12 +469,47 @@ def fill_new(c):
         c.execute("RELEASE acctline_fill")
 
 
-def suggest(c, eid, category, direction, description, account_id=None, currency="MYR", due_date=None, amount=None):
-    """What Add payment would fill for a payment like this (find), for the page to show before it is saved."""
+def suggest(c, eid, category, direction, description, account_id=None, currency="MYR", due_date=None, amount=None, came=None):
+    """What Add payment would fill for a payment like this (find), for the page to show before it is saved. came: as find's."""
     p = {"id": None, "entity_id": eid, "category": category, "direction": direction, "description": description or "",
          "account_id": account_id, "currency": currency, "due_date": due_date, "amount": amount, "payee_id": None}
-    got = find(c, p) if (description or "").strip() else None
+    got = find(c, p, came) if (description or "").strip() else None
     return got
+
+
+def bank_notes(c, p, rows, ch=None, bank=False):
+    """What to say when lines are on a bank account's code that isn't the payment's bank account's: a two-line entry whose
+    bank line stayed on the old bank's code (the payment moved to a bank account with no code, or to none), or a split
+    (filled from an earlier payment or SQL, or typed) with a line on another bank account's code. rows in order, with
+    account_code and role. [{kind: 'bank_differs' | 'bank_other', text}]."""
+    if not rows:
+        return []
+    ch = chart(c, p["entity_id"]) if ch is None else ch
+    bank = bank_of(c, p) if bank is False else bank
+    named = lambda code: f"{code} {ch[code]['name']}" if ch.get(code) else code  # noqa: E731
+    paid = ("the payment has no bank account" if not bank else
+            f"the payment is paid from {bank['label']}, which has no account code" if not bank["code"] else
+            f"the payment is paid from {bank['label']} ({bank['code']})")
+    if mode_of(rows) == "booked":
+        code = norm(next(r for r in rows if r["role"] == "bank")["account_code"])
+        if not bank or not bank["code"]:
+            return [{"kind": "bank_differs", "text": f"The bank's line is still on {named(code)}, but {paid}."}]
+        if code != bank["code"]:
+            return [{"kind": "bank_differs", "text": f"The bank's line is on {code}, but {bank['label']}'s account code is {bank['code']}."}]
+        return []
+    if not bank:
+        return []
+    others = {}
+    for r in c.execute("SELECT id, label, gl_code FROM accounts WHERE entity_id = ? AND TRIM(COALESCE(gl_code, '')) <> '' ORDER BY id",
+                       (p["entity_id"],)):
+        if r["id"] != bank["account_id"]:
+            others.setdefault(norm(r["gl_code"]), r["label"])
+    out = []
+    for i, r in enumerate(rows, 1):
+        code = norm(r["account_code"])
+        if code in others and code != bank["code"]:
+            out.append({"kind": "bank_other", "text": f"Line {i} is on {named(code)}, the account code of {others[code]}, but {paid}."})
+    return out
 
 
 # ---------- what the page shows ----------
@@ -494,10 +541,7 @@ def view(c, p, ch=None):
     elif not bank["code"]:
         notes.append({"kind": "no_code", "text": f"The bank account {bank['label']} has no account code, so Booked to can't make the bank's line. "
                       "Set it in Setup › Bank accounts, or use Split."})
-    elif mode == "booked":
-        bl = next(r for r in rows if r["role"] == "bank")
-        if norm(bl["account_code"]) != bank["code"]:
-            notes.append({"kind": "bank_differs", "text": f"The bank's line is on {bl['account_code']}, but {bank['label']}'s account code is {bank['code']}."})
+    notes += bank_notes(c, p, rows, ch, bank)
     return {"mode": mode, "account": next((r["account_code"] for r in rows if r["role"] == "booked"), None),
             "account_description": next((r["description"] for r in rows if r["role"] == "booked"), None),
             "lines": out_lines, "totals": {"debit": rm(dr), "credit": rm(cr), "difference": rm(dr - cr)}, "bank": bank, "notes": notes}

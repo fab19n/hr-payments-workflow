@@ -316,9 +316,15 @@ function pdForm(p, ro) {
     </div>${pdEntry(p)}</form>`;
 }
 // Its account lines (pages/acctlines.js), for a company Kept in SQL Account: the draft starts as saved and is kept across a redraw.
+// When the saved lines changed under it (an Undo of a save of lines, with the dialog still open), a draft with nothing unsaved is
+// made again from them; one with changes keeps them, and is compared with the lines saved now.
 function pdEntry(p) {
   const S = state.pay, e = state.data.entity;
   if (!e.uses_sql || !p.entry) return "";
+  if (S.entry) {
+    const saved = JSON.stringify(enPayload(enDraft(p.entry, e.id)));
+    if (saved !== S.entry0) { if (enDirty()) S.entry0 = saved; else S.entry = null; }
+  }
   if (!S.entry) { S.entry = enDraft(p.entry, e.id); S.entry0 = JSON.stringify(enPayload(S.entry)); }
   return enHtml("pd");
 }

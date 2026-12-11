@@ -58,8 +58,8 @@ def headers(resp):
 
 
 class _QuietSearch(logging.Filter):
-    """The console's request line for /api/search is written without what was searched (slice 10): the words typed never
-    go into a log, an address the app writes, the trail or any store."""
+    """The console's request line for /api/search (slice 10) and /api/entry/suggest is written without what was typed: the
+    words typed never go into a log, an address the app writes, the trail or any store."""
     def filter(self, record):
         record.msg = quiet_search(record.msg)
         if record.args:
@@ -67,12 +67,19 @@ class _QuietSearch(logging.Filter):
         return True
 
 
+QUIET_PATHS = ("/api/search", "/api/entry/suggest")  # what is typed into them (a person's name, a pay figure) is never logged
+
+
 def quiet_search(s):
-    """A request line with /api/search's query taken out (everything from its ? to the HTTP version)."""
-    if not isinstance(s, str) or "/api/search?" not in s:
+    """A request line with the query of /api/search or /api/entry/suggest (Add payment's account lines, asked as the
+    description and amount are typed) taken out: everything from its ? to the HTTP version."""
+    if not isinstance(s, str):
         return s
-    i, j = s.find("/api/search?"), s.rfind(" HTTP/")
-    return s[:i] + "/api/search" + (s[j:] if j > i else "")
+    for path in QUIET_PATHS:
+        if path + "?" in s:
+            i, j = s.find(path + "?"), s.rfind(" HTTP/")
+            return s[:i] + path + (s[j:] if j > i else "")
+    return s
 
 
 logging.getLogger("werkzeug").addFilter(_QuietSearch())
@@ -955,18 +962,30 @@ def entry_suggest():
     way = "in" if a.get("direction") == "in" else "out"
     p = {"entity_id": e["id"], "account_id": acct["id"] if acct else None, "currency": acct["currency"] if acct else "MYR"}
     bank = acctlines.bank_of(c, p) if e["uses_sql"] and acctlines.ready(c) else None
-    got = None
+    got, came = None, {}
+    due = iso_day(a.get("due_date")) or date.today().isoformat()
     if e["uses_sql"] and acctlines.ready(c):
         got = acctlines.suggest(c, e["id"], a.get("category") or "other", way, a.get("description") or "", p["account_id"], p["currency"],
-                                iso_day(a.get("due_date")) or date.today().isoformat(), amount)
+                                due, amount, came)
     if not got:
         return jsonify({"mode": "none", "lines": [], "bank": bank})
     src, note, rows = got
     mode = acctlines.mode_of(rows)
     booked = next((r for r in rows if r["role"] == "booked"), None)
+    # An earlier pay or zakat payment's figures never show here: Add payment opens from the Overview too, which never shows a
+    # pay or zakat amount. The accounts and where they came from are shown; the amounts are copied when the payment is saved.
+    like = {"id": None, "entity_id": e["id"], "category": a.get("category") or "other", "month": due[:7],
+            "description": a.get("description") or "", "payee_id": None}
+    R = rulebook.get(c)
+    hide = stored.is_pay_payment(c, R, like) or stored.is_zakat_payment(c, like)
+    if not hide and came.get("payment_id"):
+        x = c.execute("SELECT * FROM payments WHERE id = ?", (came["payment_id"],)).fetchone()
+        hide = bool(x and (stored.is_pay_payment(c, R, x) or stored.is_zakat_payment(c, x)))
     return jsonify({"mode": mode, "account": booked["account_code"] if booked else None, "description": booked["description"] if booked else None,
-                    "lines": [{"code": r["account_code"], "description": r["description"], "debit": r["debit"], "credit": r["credit"],
-                               "role": r["role"]} for r in rows], "source": src, "source_note": note, "bank": bank})
+                    "lines": [{"code": r["account_code"], "description": r["description"], "debit": None if hide else r["debit"],
+                               "credit": None if hide else r["credit"], "role": r["role"]} for r in rows],
+                    "source": src, "source_note": note, "bank": bank, "amounts_hidden": bool(hide),
+                    "notes": acctlines.bank_notes(c, {**p, "id": None}, rows)})
 
 
 def _undo_key(c):
