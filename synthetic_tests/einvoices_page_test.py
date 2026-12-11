@@ -516,7 +516,7 @@ if o:
     check("September, Self-billed: the voucher a refund takes back says Cancelled by it; the voucher with SQL's e-Invoice alone is listed",
           "Cancelled by OR2609-309" in o["sepSb"] and "PV2609-311" in o["sepSb"], o["sepSb"][:1500])
     check("September, Received: the supplier's invoice from SQL, with SQL's status and Unlink, as the SQL page's card had",
-          "PI2609-310</b>" in o["sepRecv"] and "From SQL: no copy of MyInvois has it yet" in o["sepRecv"]
+          'PI2609-310</span></b>' in o["sepRecv"] and "From SQL: no copy of MyInvois has it yet" in o["sepRecv"]
           and f'data-sql-unlink="{ROWS["PI2609-310"]}" aria-label="Unlink PI2609-310 from its payment">Unlink</button>' in o["sepRecv"]
           and "Validated</span>" in o["sepRecv"], o["sepRecv"][:2000])
     check("September, Issued: the refund with its e-Invoice, from SQL", "OR2609-309" in o["sepIss"] and "REFUND CANCELS PV2609-308" in o["sepIss"])
@@ -528,7 +528,7 @@ if o:
           and o["recvAddr"] == "#/EXV/2026-10/accounting/einvoices?tab=received" and o["recvSay"] == "Received e-Invoices shown.", (o["recvAddr"], o["recvFocus"]))
     check("Received: the board's columns, matched by amount as a likely match, Not found, validated \"3 Oct 2026, 09:30\"",
           all(f'<th scope="col"{x}>{h}</th>' in Rv for x, h in (("", "Issued"), ("", "From"), ("", "Their number"), ("", "In SQL")))
-          and "PV2610-307</b>" in Rv and 'title="A likely match, by amount only: check it">By amount' in Rv and "Not found</span>" in Rv
+          and 'PV2610-307</span></b>' in Rv and 'title="A likely match, by amount only: check it">By amount' in Rv and "Not found</span>" in Rv
           and "Validated 3 Oct 2026, 09:30" in Rv and "Code 400-V0004" in Rv and "All of the month" not in Rv, Rv[:3000])
     check("...the e-Invoices received but not found in SQL's books, whatever month is chosen",
           "e-Invoices received but not found in SQL's books (1)</h3>" in Rv and "from September 2026" in Rv and "Listed whatever month is chosen." in Rv
@@ -549,7 +549,7 @@ if o:
     check("a month with nothing on the tab: the board's empty sentence, and no zip",
           "No self-billed e-Invoice in November 2026. They are made for overseas suppliers and claims paid abroad." in o["novSb"]
           and "Nothing to print for November 2026." in o["novSb"] and "IV2611-304" in o["novPanel"]
-          and "EXV Invoices 2026-11.zip: the 2 invoices, debit and credit notes of November 2026" in o["novPanel"] and o["novPanel"].count(">IV2611-312</td>") == 1, o["novPanel"][:1500])
+          and "EXV Invoices 2026-11.zip: the 2 invoices, debit and credit notes of November 2026" in o["novPanel"] and o["novPanel"].count('<span class="nb">IV2611-312</span></td>') == 1, o["novPanel"][:1500])
     check("an address that names a tab opens it", o["byAddrTab"] == "received" and 'id="ei-tab-received" data-ei-tab="received" aria-selected="true"' in o["byAddr"])
     check("many rows: 25 shown, Showing 25 of 30, Show 5 more; then all, the focus on the first new row",
           "Showing 25 of 30 e-Invoices" in o["many"] and "Show 5 more</button>" in o["many"] and 'id="ei-row-24"' in o["many"] and 'id="ei-row-25"' not in o["many"]

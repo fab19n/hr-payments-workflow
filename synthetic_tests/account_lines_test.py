@@ -660,9 +660,23 @@ if o:
           and "3100-001 · Bank Main" in o["en"] and "<dt>Difference</dt><dd>RM 0.00</dd>" in o["en"], o["en"][:1500])
     check("...nothing unsaved until a line changes; Split opens the grid with the two lines", o["dirty0"] is False and o["dirty1"] is True
           and 'id="pd-en-a-1"' in o["split"] and 'data-en-add="1"' in o["split"], o["split"][:600])
-    check("...the split's grid uses the app's field boxes, in a frame that scrolls sideways on a phone",
-          'class="tbl-wrap en-wrap"' in o["split"] and 'id="pd-en-a-0" class="cell"' in o["split"] and 'id="pd-en-dr-0" class="cell num"' in o["split"],
-          o["split"][:600])
+    check("...the split's grid uses the app's field boxes, each cell marked for the stacked layout, with words seen only there",
+          'class="tbl-wrap en-wrap"' in o["split"] and 'id="pd-en-a-0" class="cell"' in o["split"] and 'id="pd-en-dr-0" class="cell num"' in o["split"]
+          and '<td class="en-c-a"><span class="en-lab" aria-hidden="true">Line 1 · Account</span>' in o["split"]
+          and '<td class="num en-c-dr"><span class="en-lab" aria-hidden="true">Debit</span>' in o["split"]
+          and '<td class="num en-c-cr"><span class="en-lab" aria-hidden="true">Credit</span>' in o["split"]
+          and 'aria-label="Line 1 debit"' in o["split"] and '<th scope="col" class="en-c-x">' in o["split"], o["split"][:900])
+    # the layout itself (the dialog's narrow column, Add payment and a phone): read from the style sheet, as the probe draws no boxes
+    css = (Path(__file__).resolve().parents[1] / "static" / "app.css").read_text(encoding="utf-8")
+    block = css.split("@container en (max-width: 859px) {")[1].split("\n}")[0] if "@container en (max-width: 859px) {" in css else ""
+    check("...laid out for the room its section has, wherever it sits: a table only when an account, a description and two "
+          "amounts fit side by side", ".en { container: en / inline-size; }" in css and ".en-edit { table-layout: fixed; }" in css
+          and ".en-edit th.num { width: 8.5rem; }" in css, css.count("en-edit"))
+    check("...else each line a small block: account on its own row, the description, then Debit and Credit side by side",
+          'grid-template-areas: "a a" "d d" "dr cr"' in block and "grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);" in block and ".en-edit thead { position: absolute;" in block
+          and ".en-lab { display: block;" in block, block[:600])
+    check("...never scrolled sideways, and 16px text in its fields on a phone", "min-width: 600px" not in css.split("/* Account lines on a payment")[1].split(".en-filled")[0]
+          and ".en-edit input.cell { font-size: 16px; min-height: 40px; }" in css)
     check("...after an Undo of a save of lines, with the dialog open, it shows the lines saved now, not the ones undone",
           'aria-pressed="true">Booked to one account' in o["undone"] and 'id="pd-en-a-0"' not in o["undone"] and o["undoneDirty"] is False,
           o["undone"][:800])

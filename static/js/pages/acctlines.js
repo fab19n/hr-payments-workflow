@@ -9,7 +9,9 @@
    The running Debit, Credit and Difference are shown as it is typed; lines that don't balance are said (and refused by the
    server on Save), lines that don't add up to the amount are only said. Lines filled from an earlier payment or SQL voucher
    say where they came from until they are changed. A bank account with no account code is said, with a link to Setup.
-   A filed month shows them read only. The account picker searches the chart by code or name (a datalist). */
+   A filed month shows them read only. The account picker searches the chart by code or name (a datalist).
+   The split's grid is a table when its section has the room, else each line is a small block (app.css, @container en); the
+   block's own words (.en-lab) are only seen there, the fields' names being in their aria-label. */
 
 const enCharts = {};  // company id -> {accounts: [{code, name}], banks: {account id: code or null}} or "loading"
 // The company's chart, read once per dialog opened; then() runs when it arrives.
@@ -109,16 +111,16 @@ function enInner(C) {
       <label class="field"><span>Line description</span><input id="${k}-en-desc" data-en-k="${k}" data-en-f="description" value="${esc(D.description)}"
         placeholder="${esc(C.payDesc || "The payment's description")}"></label></div>`;
   } else if (D.mode === "split") {
-    body = `<div class="tbl-wrap en-wrap"><table class="en-grid en-edit"><thead><tr><th scope="col">Account</th><th scope="col">Description</th><th scope="col" class="num">Debit</th>
-        <th scope="col" class="num">Credit</th><th scope="col"><span class="sr-only">Take away</span></th></tr></thead><tbody>
+    body = `<div class="tbl-wrap en-wrap"><table class="en-grid en-edit"><thead><tr><th scope="col" class="en-c-a">Account</th><th scope="col" class="en-c-d">Description</th><th scope="col" class="num">Debit</th>
+        <th scope="col" class="num">Credit</th><th scope="col" class="en-c-x"><span class="sr-only">Take away</span></th></tr></thead><tbody>
       ${D.lines.map((l, i) => `<tr>
-        <td><input id="${k}-en-a-${i}" class="cell" list="${list}" autocomplete="off" data-en-k="${k}" data-en-i="${i}" data-en-f="account" value="${esc(l.account)}"
+        <td class="en-c-a"><span class="en-lab" aria-hidden="true">Line ${i + 1} · Account</span><input id="${k}-en-a-${i}" class="cell" list="${list}" autocomplete="off" data-en-k="${k}" data-en-i="${i}" data-en-f="account" value="${esc(l.account)}"
           aria-label="Line ${i + 1} account" placeholder="Code or name">${l.note ? `<span class="en-filled">Filled</span>` : ""}</td>
-        <td><input id="${k}-en-d-${i}" class="cell" data-en-k="${k}" data-en-i="${i}" data-en-f="description" value="${esc(l.description)}" aria-label="Line ${i + 1} description"
+        <td class="en-c-d"><span class="en-lab" aria-hidden="true">Description</span><input id="${k}-en-d-${i}" class="cell" data-en-k="${k}" data-en-i="${i}" data-en-f="description" value="${esc(l.description)}" aria-label="Line ${i + 1} description"
           placeholder="${esc(C.payDesc)}"></td>
-        <td class="num"><input id="${k}-en-dr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="debit" value="${esc(l.debit)}" aria-label="Line ${i + 1} debit"></td>
-        <td class="num"><input id="${k}-en-cr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="credit" value="${esc(l.credit)}" aria-label="Line ${i + 1} credit"></td>
-        <td><button type="button" class="ghost small pd-icon" data-en-k="${k}" data-en-del="${i}" aria-label="Take line ${i + 1} away">${icon("close")}</button></td></tr>`).join("")}
+        <td class="num en-c-dr"><span class="en-lab" aria-hidden="true">Debit</span><input id="${k}-en-dr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="debit" value="${esc(l.debit)}" aria-label="Line ${i + 1} debit"></td>
+        <td class="num en-c-cr"><span class="en-lab" aria-hidden="true">Credit</span><input id="${k}-en-cr-${i}" class="cell num" inputmode="decimal" data-en-k="${k}" data-en-i="${i}" data-en-f="credit" value="${esc(l.credit)}" aria-label="Line ${i + 1} credit"></td>
+        <td class="en-c-x"><button type="button" class="ghost small pd-icon" data-en-k="${k}" data-en-del="${i}" aria-label="Take line ${i + 1} away">${icon("close")}</button></td></tr>`).join("")}
       </tbody></table></div>
       <button type="button" class="ghost small" id="${k}-en-add" data-en-k="${k}" data-en-add="1">${icon("plus")}Add a line</button>`;
   } else {

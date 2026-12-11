@@ -85,7 +85,7 @@ function ledgerDocView(v) {
   const state_ = cur.state === "gone" ? ` <span class="pill bad">No longer in SQL</span>` : cur.state === "superseded" ? ` <span class="pill grey">Replaced</span>` : "";
   const book = cur.book_label || sqlBook(cur.book);
   return `<div class="sql-doc">
-    <div class="sql-doc-h"><b class="mono">${esc(v.doc_no)}</b>${book ? `<span class="muted">· ${esc(book)}</span>` : ""}${state_}<span class="note small sql-doc-src">${ledgerSource(cur)}</span></div>
+    <div class="sql-doc-h"><b class="mono">${escNb(v.doc_no)}</b>${book ? `<span class="muted">· ${esc(book)}</span>` : ""}${state_}<span class="note small sql-doc-src">${ledgerSource(cur)}</span></div>
     ${desktopNote("SQL's account lines", "The account lines are a wide table: it scrolls sideways in its own frame.")}
     ${ledgerLinesTable(cur, v.bank_codes || [])}
     <div class="sql-doc-checks">${v.checks.length ? v.checks.map(c => `<div class="note warn">${icon("alert")}<span>${esc(c)}</span></div>`).join("")
@@ -142,15 +142,15 @@ function sqlChecksCard(d) {
     ${orph.no_listing.length ? `<div class="sq-orph"><h3>In SQL's journal but no listing fetched · ${orph.no_listing.length}</h3>
       <p class="note">Fetch SQL's listing these are in on the SQL import page, so each can be matched to a payment.</p>
       <div class="tbl-wrap"><table class="sq-tbl sq-otbl"><thead><tr><th>Doc no.</th><th>Date</th><th>Section</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
-      ${orph.no_listing.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${esc(sqlBook(x.book))}</td><td class="sq-act">${linesBtn(x.doc_no)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+      ${orph.no_listing.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${esc(sqlBook(x.book))}</td><td class="sq-act">${linesBtn(x.doc_no)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
     ${own.length ? `<div class="sq-orph"><h3 class="sq-fold-h"><button type="button" class="sq-fold small" id="sq-fold-own" data-sq-fold="own" aria-expanded="${ownOpen}" aria-controls="sq-own-body"><span class="chev${ownOpen ? " on" : ""}" aria-hidden="true">${icon("chevronRight")}</span>No listing this app reads yet · ${own.length}</button></h3>
       ${ownOpen ? `<div id="sq-own-body"><p class="note">No listing this app reads yet: checked by their account lines and SQL's trial balance. These are in other sections of SQL's journal (cash sales, credit or debit notes, deposits, refunds, contra and the like), so nothing asks for their listing.</p>
       <div class="tbl-wrap"><table class="sq-tbl sq-otbl"><thead><tr><th>Doc no.</th><th>Date</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
-      ${own.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td class="sq-act">${linesBtn(x.doc_no)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}</div>` : ""}
+      ${own.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td class="sq-act">${linesBtn(x.doc_no)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}</div>` : ""}
     ${orph.not_in_journal.length ? `<div class="sq-orph"><h3>Listing entries missing from SQL's Journal of Transaction · ${orph.not_in_journal.length}</h3>
       <p class="note">Dated inside a journal read, but not in it: deleted or renumbered in SQL. If SQL no longer has one, click Deleted in SQL: it is kept here, listed under Ignored, and left out of the checks (Un-ignore puts it back).</p>
       <div class="tbl-wrap"><table class="sq-tbl sq-otbl"><thead><tr><th>Doc no.</th><th>Date</th><th class="num">Amount (RM)</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
-      ${orph.not_in_journal.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}${x.gone ? ` <span class="pill bad">No longer in SQL</span>` : ""}</td><td class="num">${sqAmt(x.amount)}</td><td class="sq-act">${x.can_confirm ? `<button type="button" class="ghost small" data-sql-deleted-ids="${esc(x.ids.join(","))}" aria-label="Deleted in SQL: ${esc(x.doc_no)}">Deleted in SQL</button>` : `<span class="muted">Linked to a payment: unlink it first</span>`}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+      ${orph.not_in_journal.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}${x.gone ? ` <span class="pill bad">No longer in SQL</span>` : ""}</td><td class="num">${sqAmt(x.amount)}</td><td class="sq-act">${x.can_confirm ? `<button type="button" class="ghost small" data-sql-deleted-ids="${esc(x.ids.join(","))}" aria-label="Deleted in SQL: ${esc(x.doc_no)}">Deleted in SQL</button>` : `<span class="muted">Linked to a payment: unlink it first</span>`}</td></tr>`).join("")}</tbody></table></div></div>` : ""}
     ${orph.before_tracking ? `<p class="note sq-pad">${plural(orph.before_tracking, "document")} before the first month tracked ${orph.before_tracking === 1 ? "has" : "have"} no listing or ${orph.before_tracking === 1 ? "is" : "are"} missing from the journal; months before tracking aren't checked.</p>` : ""}
   </section>`;
 }
@@ -165,9 +165,9 @@ function sqlLedgerBox(l) {
     ${l.refused ? `<div class="sq-lbox-r note warn">${esc(l.refused)}</div>` : ""}
     ${l.files.map(f => `<div class="sq-lbox-r"><span class="sq-grow">${esc(f.name)} <span class="muted">· ${esc(f.title)}, ${esc(f.period)}</span></span><span class="muted">${f.kind === "journal" ? `${plural(f.docs, "document")}, ${plural(f.lines, "line")}` : esc(f.note)}</span></div>
       ${f.kind === "journal" && f.note ? `<div class="sq-lbox-r note">${esc(f.note)}</div>` : ""}`).join("")}
-    ${l.gone.length ? `<div class="sq-lbox-r note"><b>No longer in SQL</b> (deleted or renumbered there; kept here, marked): ${l.gone.map(x => `${esc(x.doc_no)} (${shortDate(x.doc_date)}${x.payment ? `, linked to ${esc(x.payment)}` : ""}${x.bank_move ? `, moved ${money(Math.abs(x.bank_move))} on the bank` : ""}${x.signed_off ? ` <span class="pill warn">${esc(monthName(x.month))} signed off</span>` : ""})`).join("; ")}.</div>` : ""}
+    ${l.gone.length ? `<div class="sq-lbox-r note"><b>No longer in SQL</b> (deleted or renumbered there; kept here, marked): ${l.gone.map(x => `${escNb(x.doc_no)} (${shortDate(x.doc_date)}${x.payment ? `, linked to ${esc(x.payment)}` : ""}${x.bank_move ? `, moved ${money(Math.abs(x.bank_move))} on the bank` : ""}${x.signed_off ? ` <span class="pill warn">${esc(monthName(x.month))} signed off</span>` : ""})`).join("; ")}.</div>` : ""}
     ${c.journals.length ? `<div class="sq-lbox-warn">${icon("bank")}<div><b>${plural(c.journals.length, "journal")} will count in the bank reconciliation</b> (lines on ${esc(c.bank_code)}):
-      ${c.journals.map(j => `<div>${esc(j.doc_no)}, ${shortDate(j.doc_date)}: ${money(Math.abs(j.amount))} ${j.amount > 0 ? "into" : "out of"} the bank${j.before != null ? ` (counted as ${money(j.before)} until now)` : ""}${j.listed ? "" : ", once its listing is imported"}${j.signed_off ? ` <span class="pill warn">${esc(monthName(j.month))} signed off</span>` : ""}</div>`).join("")}</div></div>` : ""}
+      ${c.journals.map(j => `<div>${escNb(j.doc_no)}, ${shortDate(j.doc_date)}: ${money(Math.abs(j.amount))} ${j.amount > 0 ? "into" : "out of"} the bank${j.before != null ? ` (counted as ${money(j.before)} until now)` : ""}${j.listed ? "" : ", once its listing is imported"}${j.signed_off ? ` <span class="pill warn">${esc(monthName(j.month))} signed off</span>` : ""}</div>`).join("")}</div></div>` : ""}
     ${c.signed_off.length ? `<div class="sq-lbox-r note warn">The book figures of ${c.signed_off.map(m => esc(monthName(m))).join(", ")} will change. Nothing is un-signed: check those months again after importing.</div>` : ""}
   </div>`;
 }
@@ -350,7 +350,7 @@ function sqFoundHtml(p) {
     ${S.cols ? `<div class="sq-cols-p" id="sq-cols-p">${p.fields.map(f => `<label class="field"><span>${esc(SQL_FIELD_LABELS[f] ?? f)}</span><select data-sql-map="${f}">${colOpts(p.mapping[f])}</select></label>`).join("")}</div>` : ""}</div>` : "";
   const rows = p.records.map(r => {
     const sub = [r.kind !== "payment" ? r.label : "", r.payee].filter(Boolean).join(" · ");
-    return `<tr class="${r.exists ? "sq-old" : ""}"><td class="mono sq-no">${esc(r.doc_no)}</td><td class="nowrap">${shortDate(r.date)}</td>
+    return `<tr class="${r.exists ? "sq-old" : ""}"><td class="mono sq-no">${escNb(r.doc_no)}</td><td class="nowrap">${shortDate(r.date)}</td>
       <td>${esc(r.description)}${sub ? `<div class="note small">${esc(sub)}</div>` : ""}${sqlCodes(r)}${r.direction === "in" ? `<span class="pill ok sq-mi">Money in</span>` : ""}${r.einvoice || r.einvoice_status ? `<div>${einvPill(r)}</div>` : ""}</td>
       <td class="num${r.direction === "in" ? " sq-in" : ""}">${r.direction === "in" ? "+" : ""}${sqAmt(r.amount)}</td><td>${sqTarget(p, r)}</td></tr>`;
   }).join("");
@@ -420,7 +420,7 @@ function sqEntriesHtml(d) {
   const desc = (x, pills = []) => `${esc(x.description)}${x.payee ? `<div class="note small">${esc(x.payee)}</div>` : ""}${sqlCodes(x)}<div class="sq-pills">${[isNew(x) ? `<span class="pill">Just imported</span>` : "", linesPill(d.lines, x), ...pills].join("")}</div>`;
   const amt = x => `<td class="num${x.direction === "in" ? " sq-in" : ""}">${x.direction === "in" ? "+" : ""}${sqAmt(x.amount)}</td>`;
   const th = (cols, last) => `<thead><tr>${sortTh("sql", "doc", "Doc no.")}${sortTh("sql", "date", "Date")}${sortTh("sql", "desc", "Description")}${sortTh("sql", "amount", "Amount (RM)", "num")}${cols}${last}</tr></thead>`;
-  const unRow = u => `<tr><td class="mono sq-no">${esc(u.doc_no)}</td><td class="nowrap">${shortDate(u.doc_date)}</td>
+  const unRow = u => `<tr><td class="mono sq-no">${escNb(u.doc_no)}</td><td class="nowrap">${shortDate(u.doc_date)}</td>
       <td>${desc(u, [u.direction === "in" ? `<span class="pill ok">Money in</span>` : "", u.einvoice ? `<span class="pill ok">e-Invoice ${esc(u.einvoice.slice(0, 8))}…</span>` : ""])}${changedInSql(u)}</td>${amt(u)}
       <td><div class="sq-link"><select class="sq-sel" data-sql-link="${u.id}" aria-label="Payment to link ${esc(u.doc_no)} to">${candOpts(u)}</select><button type="button" class="ghost small" data-sql-link-go="${u.id}" aria-label="Link ${esc(u.doc_no)}"${S.sel[u.id] ? "" : " disabled"}>Link</button></div></td>
       <td><div class="sq-acts"><button type="button" class="ghost small" data-sql-create="${u.id}" aria-label="Create payment for ${esc(u.doc_no)}">Create payment</button><button type="button" class="sq-quiet" data-sql-ignore="${u.id}" aria-label="Ignore ${esc(u.doc_no)}">Ignore</button></div></td></tr>`;
@@ -430,7 +430,7 @@ function sqEntriesHtml(d) {
   const changedCard = (d.changed || []).length ? `<section class="card sq-card sq-changed" id="sb-changed" aria-labelledby="sb-changed-h">
       <div class="sq-head warn"><span class="sq-ic warn">${icon("alert")}</span><div class="sq-grow"><h2 id="sb-changed-h" tabindex="-1">Changed in SQL</h2><span class="note">These vouchers were edited in SQL after they were linked to a payment: the latest fetch gives another amount or date. The link stays on the earlier entry until you move it. Moving it keeps the earlier entry, marked as replaced.</span></div></div>
       ${d.changed.map(x => `<div class="sq-ch" role="group" aria-labelledby="sq-ch-${x.old.id}" data-sql-changed="${x.old.id}">
-        <div id="sq-ch-${x.old.id}"><b class="mono">${esc(x.doc_no)}</b> changed in SQL ${esc(x.words)}.</div>
+        <div id="sq-ch-${x.old.id}"><b class="mono">${escNb(x.doc_no)}</b> changed in SQL ${esc(x.words)}.</div>
         <div class="note">Linked to ${esc(x.payment.description)}${x.payment.month_label ? ` (${esc(x.payment.month_label)})` : ""}, whose amount is ${money(x.payment.amount)}.${x.ledger ? (x.ledger.agrees ? ` SQL's GL Journal of Transaction (version ${x.ledger.version}) already has ${money(x.ledger.total)}.` : ` SQL's GL Journal of Transaction kept here still has ${money(x.ledger.total)}: fetch it again for the same dates so the account lines follow.`) : ""}</div>
         ${x.amount_follows ? `<label class="sq-check"><input type="checkbox" data-sql-follow="1"> Also change the payment's amount from ${money(x.old.amount)} to ${money(x.new.amount)}</label>` : ""}
         <div><button class="ghost small" type="button" data-sql-move="${x.old.id}" data-sql-move-to="${x.new.id}">Move the link to the new amount</button></div></div>`).join("")}</section>` : "";
@@ -447,22 +447,22 @@ function sqEntriesHtml(d) {
   const open = k => state.sqlOpen[k] === true || (state.sqlOpen[k] !== false && !!q && (k === "linked" ? lk : k === "ignored" ? ig : bf).length > 0);
   const linked = sqFold("linked", "link", "ok", "Linked to payments", d.linked.length, open("linked"),
     lk.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th(sortTh("sql", "pay", "Payment"), `<th><span class="sr-only">Action</span></th>`)}<tbody>
-      ${lk.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}
+      ${lk.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}
         <td><b>${esc(x.payment_desc)}</b> <span class="muted">(${monthName(x.payment_month)})</span></td><td class="sq-act"><button type="button" class="ghost small" data-sql-unlink="${x.id}" aria-label="Unlink ${esc(x.doc_no)}">Unlink</button></td></tr>`).join("")}</tbody></table></div>`
       : sqNone(d.linked.length ? "search" : "inbox", "mute", d.linked.length ? "No entry matches." : "None yet."),
     "Linked to the wrong payment? Unlink it: it goes back to the list above, and the payment's amount and paid date go back to what they were. A payment made from the voucher with Create payment, with nothing added since, is removed.");
   // Under Ignored, one confirmed as deleted in SQL says so, with the day it was confirmed.
   const ignored = d.ignored.length ? sqFold("ignored", "archive", "mute", "Ignored", d.ignored.length, state.sqlOpen.ignored !== false,
     ig.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th("", `<th><span class="sr-only">Action</span></th>`)}<tbody>
-      ${ig.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x, [x.deleted_in_sql ? `<span class="pill grey sq-del">${icon("trash")}Deleted in SQL ${esc(shortDate(x.deleted_in_sql))}</span>` : ""])}</td>${amt(x)}
+      ${ig.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x, [x.deleted_in_sql ? `<span class="pill grey sq-del">${icon("trash")}Deleted in SQL ${esc(shortDate(x.deleted_in_sql))}</span>` : ""])}</td>${amt(x)}
         <td class="sq-act"><button type="button" class="ghost small" data-sql-unignore="${x.id}" aria-label="Un-ignore ${esc(x.doc_no)}">Un-ignore</button></td></tr>`).join("")}</tbody></table></div>` : sqNone("search", "mute", "No entry matches.")) : "";
   const beforeCard = before.length ? sqFold("before", "history", "mute", `Before tracking (${before.length})`, null, open("before"),
     bf.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th("", "")}<tbody>
-      ${bf.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}</tr>`).join("")}</tbody></table></div>` : sqNone("search", "mute", "No entry matches."),
+      ${bf.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}</tr>`).join("")}</tbody></table></div>` : sqNone("search", "mute", "No entry matches."),
     `These SQL entries are from months before ${d.first_month ? esc(monthName(d.first_month)) : "the first month tracked"}, the first month tracked here. They are kept with SQL's books (their account lines and the checks against SQL's reports) but are not tracked as payments, so nothing asks you to link them.`) : "";
   const replacedCard = replaced.length ? sqFold("replaced", "history", "mute", "Replaced by a later version from SQL", replaced.length, !!state.sqlOpen.replaced,
     `<div class="tbl-wrap sq-tw"><table class="sq-tbl"><thead><tr><th>Doc no.</th><th>Date</th><th>Description</th><th class="num">Amount then (RM)</th><th class="num">Amount now (RM)</th></tr></thead><tbody>
-      ${replaced.map(x => `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}${x.new_date !== x.doc_date ? `<div class="note small">now ${shortDate(x.new_date)}</div>` : ""}</td><td>${esc(x.description)}</td><td class="num">${sqAmt(x.amount)}</td><td class="num">${sqAmt(x.new_amount)}</td></tr>`).join("")}
+      ${replaced.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}${x.new_date !== x.doc_date ? `<div class="note small">now ${shortDate(x.new_date)}</div>` : ""}</td><td>${esc(x.description)}</td><td class="num">${sqAmt(x.amount)}</td><td class="num">${sqAmt(x.new_amount)}</td></tr>`).join("")}
       </tbody></table></div>`, "Earlier entries of vouchers edited in SQL. They are kept as they were read; the later entry is the one that counts.") : "";
   return changedCard + unlinked + linked + ignored + beforeCard + replacedCard;
 }
@@ -479,7 +479,7 @@ function sqDocsHtml(d) {
   const rows = d.documents.map(x => {
     const sub = [x.kind === "invoice" && x.doc_type !== "IV" ? x.label : "", x.payee].filter(Boolean).join(" · ");
     const linkable = x.kind === "journal" && x.bank_move != null && !x.before_tracking && !x.payment_id;
-    return `<tr><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td>
+    return `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td>
       <td>${esc(x.description)}${sub ? `<div class="note small">${esc(sub)}</div>` : ""}${sqlCodes(x)}<div class="sq-pills">${fresh != null && x.import_id === fresh ? `<span class="pill">Just imported</span>` : ""}${linesPill(d.lines, x)}</div></td>
       <td class="num">${sqAmt(x.amount)}</td>
       <td>${x.task_title ? `<span class="pill ok">${icon("checklist")}${esc(x.task_title.split(":")[0])} (${esc(sqMonth(x.task_month))})</span>` : x.before_tracking ? `<span class="pill grey">${icon("history")}Before tracking</span>` : `<span class="muted">—</span>`}

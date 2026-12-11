@@ -260,10 +260,10 @@ function pdLinked(p, ro) {
   let sql = "";
   if (e.uses_sql) {
     const v = p.sql_entries || [];
-    const rows = v.map(x => `<div class="pd-link-row"><span class="mono">${esc(x.doc_no)}${x.kind === "invoice" ? " (invoice)" : ""} · ${esc(shortDate(x.doc_date))} · ${x.direction && x.direction !== p.direction ? "−" : ""}${esc(money(x.amount, cur))}</span>
+    const rows = v.map(x => `<div class="pd-link-row"><span class="mono"><span class="nb">${escNb(x.doc_no)}</span>${x.kind === "invoice" ? " (invoice)" : ""} · ${esc(shortDate(x.doc_date))} · ${x.direction && x.direction !== p.direction ? "−" : ""}${esc(money(x.amount, cur))}</span>
       ${ro ? "" : `<button type="button" class="ghost small" data-sql-unlink="${x.id}" aria-label="Unlink ${esc(x.doc_no)}">Unlink</button>`}</div>`).join("");
-    const changed = (p.sql_changed || []).map(c => `<div class="pd-changed" role="note">${icon("alert")}<span>${esc(c.doc_no)} changed in SQL ${esc(c.words)}${c.version ? ` (version ${esc(c.version)})` : ""}. Move the link on the SQL import page to follow it.</span></div>`).join("");
-    const differs = p.sql_difference ? `<div class="pd-changed pd-sqldiff" role="note">${icon("alert")}<span>${esc(p.sql_difference)}</span></div>` : "";
+    const changed = (p.sql_changed || []).map(c => `<div class="pd-changed" role="note">${icon("alert")}<span><span class="nb">${escNb(c.doc_no)}</span> changed in SQL ${esc(c.words)}${c.version ? ` (version ${esc(c.version)})` : ""}. Move the link on the SQL import page to follow it.</span></div>`).join("");
+    const differs = p.sql_difference ? `<div class="pd-changed pd-sqldiff" role="note">${icon("alert")}<span>${escNb(p.sql_difference)}</span></div>` : "";
     const einv = p.evidence.einvoice && !p.required.includes("einvoice") ? `<div class="note chip have ev">✓ ${esc(p.evidence.einvoice.text)}</div>` : "";
     sql = `<div class="pd-box"><div class="pd-box-h">${icon("database")}<h4>SQL Account</h4>${v.length ? "" : `<a href="${pageAddr("sql", d)}">Find an SQL entry</a>`}</div>
       ${v.length ? rows + differs + changed + einv + (ro ? "" : `<div class="note">Linked by mistake? Unlink puts the voucher back under SQL entries not linked, and the amount and paid date back to what they were.</div>`)
@@ -305,7 +305,7 @@ function pdForm(p, ro) {
       <label class="field"><span>Amount (${esc(cur === "MYR" ? "RM" : cur)})</span><input id="pf-amount" type="number" step="0.01" inputmode="decimal" class="num" value="${p.amount ?? ""}"${off}></label>
       <label class="field"><span>${into ? "Received on" : "Paid on"}</span><input id="pf-paid" type="date" value="${p.paid_date || ""}"${off}></label>
       <label class="field"><span>Bank reference</span><input id="pf-bank" value="${esc(p.bank_ref || "")}" placeholder="From the bank slip"${off}></label>
-      ${e.uses_sql ? `<div class="field"><span id="pd-vno-l">Our no.</span><output id="pd-vno" class="pd-vno${p.voucher_no ? "" : " muted"}" aria-labelledby="pd-vno-l"${p.voucher_no ? "" : ` title="Payments set up before our numbers began, in an earlier month, have none."`}>${esc(p.voucher_no || "None")}</output></div>` : ""}
+      ${e.uses_sql ? `<div class="field"><span id="pd-vno-l">Our no.</span><output id="pd-vno" class="pd-vno nb${p.voucher_no ? "" : " muted"}" aria-labelledby="pd-vno-l"${p.voucher_no ? "" : ` title="Payments set up before our numbers began, in an earlier month, have none."`}>${esc(p.voucher_no || "None")}</output></div>` : ""}
       <label class="field"><span>${e.uses_sql ? "SQL no." : "Record ref"}</span><input id="pf-sql" value="${esc(p.sql_ref || "")}" placeholder="${e.uses_sql ? (into ? "The OR no. in SQL" : "The PV or JV no. in SQL") : "Your own reference"}"${off}></label>
       <label class="field"><span>e-Invoice UIN</span><input id="pf-einv" value="${esc(p.einvoice_ref || "")}"${off}></label>
       ${acct}
@@ -362,7 +362,7 @@ function pdLive() {
       const A = pdAccounts(), name = id => A.find(a => a.id === id)?.label || "no account";
       const lines = (p.bank_lines || []).length, sql = state.data.entity.uses_sql && (p.sql_entries || []).length ? p.sql_entries.map(x => x.doc_no).join(", ") : "";
       box.innerHTML = `<div class="pd-movenote" role="note">${icon("bank")}<div><b>Moving it from ${esc(name(from))} to ${esc(name(to))}</b>
-        <div>${lines ? `Its line is on the ${esc(name(from))} statement, so saving unlinks it there and looks for it on the ${esc(name(to))} statement instead. ` : ""}Both accounts' reconciliations are checked again when you save.${sql ? ` SQL Account still has ${esc(sql)} on ${esc(name(from))}: correct it there too.` : ""}</div></div></div>`;
+        <div>${lines ? `Its line is on the ${esc(name(from))} statement, so saving unlinks it there and looks for it on the ${esc(name(to))} statement instead. ` : ""}Both accounts' reconciliations are checked again when you save.${sql ? ` SQL Account still has ${escNb(sql)} on ${esc(name(from))}: correct it there too.` : ""}</div></div></div>`;
     }
   }
   const part = pdQ("#pd-part"), diff = pdQ("#pf-diff"), pn = pdQ("#pd-part-note");
@@ -724,7 +724,7 @@ function npVoucher(from) {
   const day = vd.value, ask = N.vnoAsk = (N.vnoAsk || 0) + 1;
   if (!day) { note.textContent = "Give the voucher date, or it is the due date."; return; }
   api(`/api/vouchers/next?entity=${e.id}&direction=${N.dir}&date=${encodeURIComponent(day)}`)
-    .then(r => { if (state.np === N && N.vnoAsk === ask && r?.number) note.textContent = `${r.number}, given when you save.`; })
+    .then(r => { if (state.np === N && N.vnoAsk === ask && r?.number) note.innerHTML = `<span class="nb">${esc(r.number)}</span>, given when you save.`; })
     .catch(() => { if (state.np === N && N.vnoAsk === ask) note.textContent = "Our voucher no. is given when you save."; });
 }
 // The type a new payment starts on, as the drawer before had it: a one-off going out starts as a claim when claims are in

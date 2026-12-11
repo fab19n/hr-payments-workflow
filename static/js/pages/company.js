@@ -116,9 +116,10 @@ function regRow(d, p, canPick, picked) {
     (d.entity.uses_sql && p.paid_date && (p.not_in_sql || !sqlShown) ? ` <span class="chip ${p.not_in_sql ? "need" : "have"}" title="${esc(p.sql_ref || "Not recorded in SQL yet")}">${p.not_in_sql ? "·" : "✓"} SQL</span>` : "");
   const est = p.amount_is_estimate ? ` <span class="pill grey" title="${d.entity.uses_sql ? "Planned figure. The SQL voucher or bank line replaces it." : "Planned figure. The bank line replaces it."}">estimate</span>` : "";
   // The linked SQL vouchers don't add up to the amount: marked here, the reason in the payment (and read out, or on hover).
-  // Our voucher number beside SQL's (a company Kept in SQL Account): the number typed in or the linked vouchers'.
+  // Our voucher number beside SQL's (a company Kept in SQL Account): the number typed in or the linked vouchers'. A number is
+  // never broken over two lines at its hyphen (.nb), and stays with its "Our no." words.
   const sqlNos = [...new Set([...(p.sql_ref ? p.sql_ref.split(/[,;\s]+/).filter(Boolean) : []), ...(p.sql_entries || []).map(x => x.doc_no)])];
-  const nos = d.entity.uses_sql && (p.voucher_no || sqlNos.length) ? `<div class="note vno">${p.voucher_no ? `Our no. <b>${esc(p.voucher_no)}</b>` : ""}${p.voucher_no && sqlNos.length ? " · " : ""}${sqlNos.length ? `SQL no. ${esc(sqlNos.join(", "))}` : ""}</div>` : "";
+  const nos = d.entity.uses_sql && (p.voucher_no || sqlNos.length) ? `<div class="note vno">${p.voucher_no ? `<span class="nb">Our no. <b>${esc(p.voucher_no)}</b></span>` : ""}${p.voucher_no && sqlNos.length ? " · " : ""}${sqlNos.length ? `SQL no. ${sqlNos.map(x => `<span class="nb">${esc(x)}</span>`).join(", ")}` : ""}</div>` : "";
   const differs = p.sql_difference ? `<div class="note warn sql-diff" title="${esc(p.sql_difference)}">SQL differs<span class="sr-only">: ${esc(p.sql_difference)}</span></div>` : "";
   return `<tr class="click${picked ? " picked" : ""}" id="pay-${p.id}" data-payment="${p.id}">
     ${canPick ? `<td class="reg-pick"><input type="checkbox" data-reg-pick="${p.id}" ${picked ? "checked " : ""}aria-label="Select ${esc(p.description)}"></td>` : ""}

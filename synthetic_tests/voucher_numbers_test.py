@@ -443,9 +443,12 @@ const out = {};
   run("regState().shown = 500; regPaint()");
   out.reg = el("regPanel").innerHTML;
   run(`openPayment(${fx.pay})`); out.dialog = el("drawer").innerHTML;
+  // a voucher no. is never broken at its hyphen: in a sentence (a toast, a note), a search result (its title, part of it bolded, and its line under)
+  out.nb = run(`escNb("Paid as PV2612-003 on 2026-12-11, SQL's PV-00123/7 and e-Invoice <x>")`);
+  out.cp = run(`CP.q = "2612-0"; cpRowHtml({ kind: "action", title: "Courier PV2612-003", sub: "RM 10.00 · PV-00123", glyph: "search" }, 5)`);
   await run("closeDrawer(true)");
   await run("addPaymentDrawer()"); await pause();
-  out.np = el("drawer").innerHTML; out.vno = el("np-vno").textContent; out.vdate = el("ap-vdate").value; out.shown = !el("np-vdate-f").hidden;
+  out.np = el("drawer").innerHTML; out.vno = el("np-vno").innerHTML; out.vdate = el("ap-vdate").value; out.shown = !el("np-vdate-f").hidden;
   el("ap-desc").value = "A made-up bill"; el("ap-cat").value = run("npDefault('out')");
   el("ap-vdate").value = fx.month + "-27";
   await run("npSave()"); out.posted = posts.filter(p => p[0] === "/api/payments").map(p => p[1]);
@@ -461,11 +464,20 @@ check("the page script ran", o is not None, res.stderr[-800:])
 if o:
     pay = by_desc["Courier, paid"]
     row = o["reg"].split(f'id="pay-{pay["id"]}"')[1].split("</tr>")[0] if f'id="pay-{pay["id"]}"' in o["reg"] else ""
-    check("the register shows Our no. on the payment's row", f"Our no. <b>PV{Y}-002</b>" in row, row[:400])
-    check("the payment dialog shows Our no. beside SQL no.", "Our no.</span>" in o["dialog"] and f">PV{Y}-002</output>" in o["dialog"]
+    check("the register shows Our no. on the payment's row, never broken over two lines at the number's hyphen",
+          f'<span class="nb">Our no. <b>PV{Y}-002</b></span>' in row, row[:400])
+    check("the payment dialog shows Our no. beside SQL no.", "Our no.</span>" in o["dialog"] and f">PV{Y}-002</output>" in o["dialog"] and 'class="pd-vno nb"' in o["dialog"]
           and ">SQL no.</span>" in o["dialog"], o["dialog"][:300])
     check("Add payment shows the voucher date, filled with the due date or today, and the likely next number",
-          o["shown"] and 'id="ap-vdate"' in o["np"] and o["vdate"] == f"{M}-27" and o["vno"] == f"PV{Y}-1005, given when you save.", (o["vno"], o["vdate"]))
+          o["shown"] and 'id="ap-vdate"' in o["np"] and o["vdate"] == f"{M}-27" and o["vno"] == f'<span class="nb">PV{Y}-1005</span>, given when you save.', (o["vno"], o["vdate"]))
+    check("a voucher no. or date in a sentence is kept whole, words and other text left as they were",
+          o["nb"] == ('Paid as <span class="nb">PV2612-003</span> on <span class="nb">2026-12-11</span>, SQL&#39;s '
+                      '<span class="nb">PV-00123/7</span> and e-Invoice &lt;x&gt;'), o["nb"])
+    check("...in a search result, also with only part of the number bolded",
+          '<span class="cp-title">Courier <span class="nb">PV<b>2612-0</b>03</span></span>' in o["cp"]
+          and '<span class="cp-sub">RM 10.00 · <span class="nb">PV-00123</span></span>' in o["cp"], o["cp"])
+    css = (Path(__file__).resolve().parents[1] / "static" / "app.css").read_text(encoding="utf-8")
+    check("...and the style keeps it on one line", ".nb, .pd-vno { white-space: nowrap; }" in css)
     check("...and sends the voucher date with the payment", o["posted"] and o["posted"][0].get("voucher_date") == f"{M}-27", o["posted"])
 
 # =============================== a copy from before the update, put back ===============================

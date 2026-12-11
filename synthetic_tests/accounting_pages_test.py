@@ -335,7 +335,7 @@ if o:
     check("a tracker payment linked to the voucher: Agrees, and Open the payment", f'data-st-pay="{fixture["pay"]} 2026-05"' in sb and "Agrees" in sb)
     check("each row labelled for the narrow screen", 'data-label="Status"' in sb and 'data-label="Net pay"' in sb and 'data-label="Withheld"' in sb)
     check("an entry on the net pay account that isn't a payroll journal is listed apart, as Other entries on this account, and May isn't Short",
-          "Other entries on this account (1)" in sb and '<span class="mono">JV2605-009</span>' in sb and "the check leaves them out" in sb
+          "Other entries on this account (1)" in sb and '<span class="mono"><span class="nb">JV2605-009</span></span>' in sb and "the check leaves them out" in sb
           and "Net pay for May 2026: RM" not in sb, sb[sb.find("Other entries") - 200:sb.find("Other entries") + 600] if "Other entries" in sb else sb[:300])
     check("a document's lines open under its row on the check too", "The account lines of JV2604-001" in o["sDoc"], o["sDoc"][:200])
     nb = o["sNewBody"]

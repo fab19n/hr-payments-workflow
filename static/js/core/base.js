@@ -3,6 +3,11 @@
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Escaped text with each code in it kept whole: a voucher no. (PV2612-003, SQL's PV-00123) or a date is never broken over two
+// lines at its hyphen or slash (.nb in app.css). Only a run of letters and digits joined by - or / with a digit in it, up to
+// 24 characters, so ordinary words still wrap as before.
+const NB_CODE = /[A-Za-z0-9]+(?:[-\/][A-Za-z0-9]+)+/g, nbCode = m => /\d/.test(m) && m.length <= 24;
+const escNb = s => esc(s).replace(NB_CODE, m => nbCode(m) ? `<span class="nb">${m}</span>` : m);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const money = (n, cur = "MYR") => n == null ? "—" : (cur === "MYR" ? "RM " : cur + " ") + Number(n).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDate = iso => { if (!iso) return "—"; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+d} ${MONTHS[+m - 1]} ${y}`; };

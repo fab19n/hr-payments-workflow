@@ -16,6 +16,7 @@ Run: .venv\\Scripts\\python -m synthetic_tests.payment_faults_test
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -477,7 +478,8 @@ if o:
     check("the register marks the row, with the reason to hover over or hear",
           "SQL differs" in row_of(more) and f'title="{said}"' in row_of(more) and f'<span class="sr-only">: {said}</span>' in row_of(more), row_of(more))
     check("...and no other row of a payment whose vouchers add up", "SQL differs" not in row_of(split), row_of(split))
-    check("the payment dialog says why", "pd-sqldiff" in o["short"] and said in o["short"], o["short"][:300])
+    check("the payment dialog says why (its voucher nos. kept whole, never broken at the hyphen)", "pd-sqldiff" in o["short"]
+          and said in re.sub(r'</?span[^>]*>', "", o["short"]) and '<span class="nb">' in o["short"].split("pd-sqldiff")[1], o["short"][:300])
     check("...and nothing when they add up", "pd-sqldiff" not in o["fine"])
 
 readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")

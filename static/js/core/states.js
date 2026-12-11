@@ -153,7 +153,7 @@ function toastShow(msg, bad, opts) {
   }
   const t = { id: ++TOASTS.n, refocus: /^#[\w-]+$/.test(opts.refocus || "") ? opts.refocus : null, bad: !!bad, leaving: false, hover: false, focus: false, timer: null, safety: null,
     ms: opts.ms != null ? opts.ms : bad ? 0 : opts.undo || opts.action ? 8000 : 4000, el: document.createElement("div") };
-  const el = t.el, title = opts.title ? esc(opts.title) : "", body = esc(opts.title ? (opts.body != null ? opts.body : msg) : msg);
+  const el = t.el, title = opts.title ? esc(opts.title) : "", body = escNb(opts.title ? (opts.body != null ? opts.body : msg) : msg);   // a voucher no. in it is never split (core/base.js)
   const tone = bad ? "bad" : ["ok", "brand", "bad"].includes(opts.tone) ? opts.tone : "ok";
   const glyph = opts.glyph || (bad ? "alert" : "check");
   // A way on under the text: a link when it has an address on this page or this app, else a button.

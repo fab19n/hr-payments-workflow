@@ -395,13 +395,16 @@ description and why. A refused or previewed change uses none. The highest number
 number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
 never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
 sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
-are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none.
+are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none. A voucher number
+(ours or SQL's) is never broken over two lines at its hyphen, wherever it is shown.
 
 **Account lines** (a company Kept in SQL Account; update 51). The payment dialog and **Add payment** have **Account lines**:
 **Booked to one account** (pick the account from the company's chart, by code or name, and an optional description; it gives
 two lines, that account and the bank account's account code, the right way round for money paid out or received, and they
 follow the payment's amount and bank account whatever changes them), **Split** (a grid of lines: account, description,
-debit, credit, with running Debit, Credit and Difference) or **Not yet** (a payment may be saved with no lines). Lines that
+debit, credit, with running Debit, Credit and Difference; a table where there is room for it, else each line is a
+small block of its own, the account on its own row, then the description, then Debit and Credit side by side, so it never
+scrolls sideways) or **Not yet** (a payment may be saved with no lines). Lines that
 don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
 payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
 account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment moved to a bank
