@@ -1304,7 +1304,7 @@ td.rc-inflow { color: var(--ok); }
 .en-wrap .en-grid { margin: 0; }
 .en-edit { table-layout: fixed; }
 .en-edit th.en-c-d { width: 22%; }
-.en-edit th.num { width: 8.5rem; }
+.en-edit th.num { width: 9.75rem; }   /* 999,999,999.99 fits whole */
 .en-edit th.en-c-x { width: 44px; }
 .en-edit input.cell { font-size: 14px; min-height: 32px; min-width: 0; }
 .en-edit input.cell.num { font-family: var(--f-mono); }
@@ -1330,6 +1330,9 @@ td.rc-inflow { color: var(--ok); }
 @container en (max-width: 419px) {   /* a phone: the block's frame gives its fields the most room it can */
   .en-edit tr { padding: 10px 8px; }
   .en-edit td.en-c-x { right: 6px; }
+}
+@container en (max-width: 339px) {   /* too narrow for two amounts side by side at 16px: Debit above Credit */
+  .en-edit tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "a" "d" "dr" "cr"; }
 }
 @media (max-width: 700px) {
   .en-edit input.cell { font-size: 16px; min-height: 40px; }   /* under 16px, iPhone Safari zooms the page on each tap */

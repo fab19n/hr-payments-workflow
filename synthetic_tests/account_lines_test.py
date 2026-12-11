@@ -671,7 +671,7 @@ if o:
     block = css.split("@container en (max-width: 859px) {")[1].split("\n}")[0] if "@container en (max-width: 859px) {" in css else ""
     check("...laid out for the room its section has, wherever it sits: a table only when an account, a description and two "
           "amounts fit side by side", ".en { container: en / inline-size; }" in css and ".en-edit { table-layout: fixed; }" in css
-          and ".en-edit th.num { width: 8.5rem; }" in css, css.count("en-edit"))
+          and ".en-edit th.num { width: 9.75rem; }" in css and 'grid-template-areas: "a" "d" "dr" "cr"' in css, css.count("en-edit"))
     check("...else each line a small block: account on its own row, the description, then Debit and Credit side by side",
           'grid-template-areas: "a a" "d d" "dr cr"' in block and "grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);" in block and ".en-edit thead { position: absolute;" in block
           and ".en-lab { display: block;" in block, block[:600])
