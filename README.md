@@ -384,9 +384,10 @@ in another currency is not compared.
 **A filed month** (a company Kept in SQL Account). Its payments can't be changed or removed until it is reopened: not in
 the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, nor by explaining or undoing a bank line by
 hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
-is (a bank line on a payment whose paid date and amount were typed) goes through. What the app matches by itself still
-reaches a filed month: a bank statement import and **Match again**, an SQL import or **Create payments** linking a
-voucher, and a bank account added in Setup (payments with no account are set to the first one).
+is (a bank line on a payment whose paid date and amount were typed) goes through. What still reaches a filed month: a
+bank statement import and **Match again**, an SQL import linking a voucher (also to a payment you pick in its preview),
+**Create payments** linking a voucher whose number was typed in, and a bank account added in Setup (payments with no
+account are set to the first one).
 
 ## Developer notes
 
