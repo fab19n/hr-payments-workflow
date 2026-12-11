@@ -270,6 +270,55 @@ link("PV-L1", ticked)
 link("PV-L2", ticked)
 check("an amount ticked as the real figure is not replaced", amount(ticked) == 410, amount(ticked))
 
+
+def before_update_49(pid, amount_):
+    """The payment's row as update 49 found it: amount_from_sql and what a link replaced not kept yet."""
+    run("""UPDATE payments SET amount = ?, amount_is_estimate = 0, planned_amount = NULL, planned_is_estimate = NULL,
+           undo_link = NULL, amount_from_sql = NULL WHERE id = ?""", (amount_, pid))
+
+
+def recurring(name, fixed_amount):
+    j("post", "/api/payees", json={"entity_id": EXS, "name": name, "category": "other", "desc_template": name + " {M}",
+                                   "amount": fixed_amount, "amount_varies": 0, "month_offset": 0, "due_day": 25, "account_id": acct["EXS"]})
+    pid = q("SELECT id FROM payees WHERE name = ?", (name,))[0]["id"]
+    if not q("SELECT 1 FROM payments WHERE payee_id = ? AND month = ?", (pid, OPEN)):
+        j("post", f"/api/payees/{pid}/add-to-month", json={"month": OPEN})
+    return q("SELECT id FROM payments WHERE payee_id = ? AND month = ?", (pid, OPEN))[0]["id"]
+
+
+# Until update 49 a second voucher always replaced the amount with the vouchers' total, recurring or not (SOCSO and EIS
+# paid on two vouchers): such an amount is SQL's, so it still follows the vouchers left.
+two_part = recurring("Example Levy Contributions", 900)
+vouchers(("PV-P1", 853.65), ("PV-P2", 115.15))
+link("PV-P1", two_part)
+link("PV-P2", two_part)
+before_update_49(two_part, 968.80)
+unlink("PV-P2")
+check("a recurring payment from before update 49 that is two vouchers' total follows the one left when the other is unlinked",
+      amount(two_part) == 853.65, pay(two_part))
+link("PV-P2", two_part)
+check("...and is their total again when it is linked back", amount(two_part) == 968.80, pay(two_part))
+
+vouchers(("PV-Q1", 600), ("PV-Q2", 300))
+typed_two = add("Typed, two vouchers that don't add up to it", 1000)
+link("PV-Q1", typed_two)
+link("PV-Q2", typed_two)
+run("UPDATE payments SET amount_from_sql = 0 WHERE id = ?", (typed_two,))
+unlink("PV-Q2")
+check("a typed amount (not SQL's) is not replaced when one of two vouchers that don't add up to it is unlinked",
+      amount(typed_two) == 1000, pay(typed_two))
+link("PV-Q2", typed_two)
+check("...nor when it is linked back", amount(typed_two) == 1000, pay(typed_two))
+
+one_part = recurring("Example Pest Control", 250)
+p1 = pay(one_part)
+vouchers({"no": "PV-T1", "amount": 250, "desc": p1["description"], "day": p1["due_date"]}, ("PV-T2", 20))
+link("PV-T1", one_part)
+before_update_49(one_part, 250)
+link("PV-T2", one_part)
+check("a recurring payment from before update 49 equal to its ONE voucher (same description and date) is not SQL's",
+      amount(one_part) == 250, pay(one_part))
+
 # =============================== the vouchers that don't add up ===============================
 vouchers(("PV2612-014", 1000), ("PV2612-015", 20), ("PV2612-016", 180), ("OR-M1", 50, "OR"), ("OR-M2", 700, "OR"), ("PV-M3", 1300))
 short = add("Equipment", 1200)
