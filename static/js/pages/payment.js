@@ -305,7 +305,8 @@ function pdForm(p, ro) {
       <label class="field"><span>Amount (${esc(cur === "MYR" ? "RM" : cur)})</span><input id="pf-amount" type="number" step="0.01" inputmode="decimal" class="num" value="${p.amount ?? ""}"${off}></label>
       <label class="field"><span>${into ? "Received on" : "Paid on"}</span><input id="pf-paid" type="date" value="${p.paid_date || ""}"${off}></label>
       <label class="field"><span>Bank reference</span><input id="pf-bank" value="${esc(p.bank_ref || "")}" placeholder="From the bank slip"${off}></label>
-      <label class="field"><span>${e.uses_sql ? (into ? "SQL OR no." : "SQL PV / JV no.") : "Record ref"}</span><input id="pf-sql" value="${esc(p.sql_ref || "")}" placeholder="${e.uses_sql ? "The voucher no. in SQL" : "Your own reference"}"${off}></label>
+      ${e.uses_sql ? `<div class="field"><span id="pd-vno-l">Our no.</span><output id="pd-vno" class="pd-vno${p.voucher_no ? "" : " muted"}" aria-labelledby="pd-vno-l"${p.voucher_no ? "" : ` title="Payments set up before our numbers began, in an earlier month, have none."`}>${esc(p.voucher_no || "None")}</output></div>` : ""}
+      <label class="field"><span>${e.uses_sql ? "SQL no." : "Record ref"}</span><input id="pf-sql" value="${esc(p.sql_ref || "")}" placeholder="${e.uses_sql ? (into ? "The OR no. in SQL" : "The PV or JV no. in SQL") : "Your own reference"}"${off}></label>
       <label class="field"><span>e-Invoice UIN</span><input id="pf-einv" value="${esc(p.einvoice_ref || "")}"${off}></label>
       ${acct}
       <div id="pd-move" class="pd-wide"></div>
@@ -609,7 +610,7 @@ function pdMenuKey(ev) {
 }
 
 // ---------- Add a payment: the New payment dialog ----------
-const NP_LABEL = { co: "Company", desc: "Description", type: "Type", amt: "Amount", due: "Due date", acct: "Bank account" };
+const NP_LABEL = { co: "Company", desc: "Description", type: "Type", amt: "Amount", due: "Due date", vdate: "Voucher date", acct: "Bank account" };
 // An amount as typed (1,250.00, RM 1250, or blank): the number, null for blank, NaN when it isn't one.
 function npAmount(s) {
   const t = String(s || "").trim().replace(/^(RM|[A-Z]{3})\s*/i, "");
@@ -631,6 +632,7 @@ function npCompany(id) {
   if (sel) { sel.innerHTML = npAcctOptions(e); sel.disabled = !pickAccounts(e).length; }
   const eb = pdQ("#np-eyebrow"); if (eb) eb.textContent = `From the Overview${e ? ` · ${e.code}` : ""} · ${monthName(state.month)}`;
   N.acct0 = String($("#ap-acct")?.value || "");
+  npVoucher();
 }
 async function addPaymentDrawer() {
   if (!(await mayLeave())) return;
@@ -668,6 +670,9 @@ async function addPaymentDrawer() {
         <span class="note" id="np-amt-hint">Leave blank if you don't know it yet.</span></div>
       <div class="field"><label for="ap-due">Due date</label><input id="ap-due" type="date" aria-describedby="np-due-hint">
         <span class="note" id="np-due-hint">Blank means today, ${esc(shortDate(today))}.</span></div>
+      <div class="field" id="np-vdate-f"${e?.uses_sql ? "" : " hidden"}><label for="ap-vdate">Voucher date</label>
+        <input id="ap-vdate" type="date" value="${today}" aria-describedby="np-vno">
+        <span class="note" id="np-vno" aria-live="polite">Our voucher no. is given when you save.</span></div>
       <div class="field"><label for="ap-acct">Bank account</label>
         <select id="ap-acct" aria-describedby="np-acct-hint"${accts.length ? "" : " disabled"}>${npAcctOptions(e)}</select>
         <span class="note" id="np-acct-hint"></span></div>
@@ -684,8 +689,26 @@ async function addPaymentDrawer() {
   // From the Overview a company chosen by hand is unsaved too; its accounts then start on that company's usual one.
   state.np.acct0 = String($("#ap-acct")?.value || "");
   state.drawerDirty = () => !!state.np && (!!$("#ap-desc")?.value.trim() || !!$("#ap-amt")?.value.trim() || !!$("#ap-due")?.value
-    || ($("#ap-cat")?.value || "") !== npDefault(state.np.dir) || String($("#ap-acct")?.value || "") !== state.np.acct0 || (fromOv && state.np.co !== co));
+    || ($("#ap-cat")?.value || "") !== npDefault(state.np.dir) || String($("#ap-acct")?.value || "") !== state.np.acct0 || (fromOv && state.np.co !== co)
+    || !!state.np.vdTyped);
   npFoot();
+  npVoucher();
+}
+// Our voucher number (a company Kept in SQL Account): counted in the month of the voucher date, which follows the due date (blank:
+// today) until it is typed in. Beside it the number the payment would likely get; the server gives it when the payment is saved.
+function npVoucher(from) {
+  const N = state.np, f = pdQ("#np-vdate-f"), vd = pdQ("#ap-vdate"), e = npEnt();
+  if (!N || !f || !vd) return;
+  f.hidden = !e?.uses_sql;
+  if (from === "vdate") N.vdTyped = true;
+  if (!N.vdTyped) vd.value = $("#ap-due")?.value || dayKey();
+  const note = pdQ("#np-vno");
+  if (!e?.uses_sql || !note) return;
+  const day = vd.value, ask = N.vnoAsk = (N.vnoAsk || 0) + 1;
+  if (!day) { note.textContent = "Give the voucher date, or it is the due date."; return; }
+  api(`/api/vouchers/next?entity=${e.id}&direction=${N.dir}&date=${encodeURIComponent(day)}`)
+    .then(r => { if (state.np === N && N.vnoAsk === ask && r?.number) note.textContent = `${r.number}, given when you save.`; })
+    .catch(() => { if (state.np === N && N.vnoAsk === ask) note.textContent = "Our voucher no. is given when you save."; });
 }
 // The type a new payment starts on, as the drawer before had it: a one-off going out starts as a claim when claims are in
 // use (oneOffType), money in as Money received (defaultType).
@@ -700,6 +723,8 @@ function npErrors() {
   if (Number.isNaN(npAmount($("#ap-amt")?.value))) out.amt = "Write the amount as a number, like 1250.00.";
   const due = $("#ap-due")?.validity;
   if (due && (due.badInput || due.valid === false)) out.due = "Write the due date in full, or leave it empty.";
+  const vd = $("#ap-vdate")?.validity;
+  if (npEnt()?.uses_sql && vd && (vd.badInput || vd.valid === false)) out.vdate = "Write the voucher date in full.";
   return out;
 }
 // The footer's note and the hints that follow what is chosen; once Add was tried, the fields that need a fix are marked.
@@ -716,12 +741,12 @@ function npFoot() {
     : !bad.length ? "It is added as not paid yet." : N.tried ? "Fix the fields above, then add it." : `Still needed: ${bad.map(k => k === "amt" ? "A valid amount" : NP_LABEL[k]).join(", ")}.`;
   const sub = pdQ("#np-submit"); if (sub) sub.setAttribute?.("aria-disabled", bad.length ? "true" : "false");
   if (!N.tried) return;
-  const ids = { co: "ap-co", desc: "ap-desc", type: "ap-cat", amt: "ap-amt", due: "ap-due" };
+  const ids = { co: "ap-co", desc: "ap-desc", type: "ap-cat", amt: "ap-amt", due: "ap-due", vdate: "ap-vdate" };
   for (const [k, id] of Object.entries(ids)) {
     const el = pdQ("#" + id), had = el?.getAttribute?.("aria-invalid") === "true";
     if (k === "co" && !npFromOverview()) continue;
     if (errs[k] && !had) markField(id, errs[k]); else if (!errs[k] && had) { markField(id, ""); }
-    if (!errs[k] && el) el.setAttribute?.("aria-describedby", { co: "np-co-hint", desc: "", type: "np-type-hint", amt: "np-amt-hint", due: "np-due-hint" }[k]);
+    if (!errs[k] && el) el.setAttribute?.("aria-describedby", { co: "np-co-hint", desc: "", type: "np-type-hint", amt: "np-amt-hint", due: "np-due-hint", vdate: "np-vno" }[k]);
   }
   const sum = pdQ("#np-summary");
   if (sum) sum.innerHTML = bad.length && !N.refused ? `<div class="refused" role="alert">${icon("alert")}<span><b>${bad.length === 1 ? "1 field needs a fix." : `${bad.length} fields need a fix.`}</b> ${esc(bad.map(k => NP_LABEL[k]).join(", "))}.</span></div>` : "";
@@ -737,6 +762,7 @@ function npDir(dir) {
   const h = pdQ("#np-dir-hint"); if (h) h.textContent = dir === "in" ? "Type lists the payment types for money received." : "Type lists the payment types for money paid out.";
   const r = pdQ("#np-refused"); if (r) r.innerHTML = "";
   npFoot();
+  npVoucher();
 }
 async function npSave() {
   const N = state.np;
@@ -745,11 +771,12 @@ async function npSave() {
   const r0 = pdQ("#np-refused"); if (r0) r0.innerHTML = "";
   const errs = npErrors();
   npFoot();
-  const first = ["co", "desc", "type", "amt", "due"].find(k => errs[k]);
-  if (first) return pdFocus("#" + { co: "ap-co", desc: "ap-desc", type: "ap-cat", amt: "ap-amt", due: "ap-due" }[first]);
+  const first = ["co", "desc", "type", "amt", "due", "vdate"].find(k => errs[k]);
+  if (first) return pdFocus("#" + { co: "ap-co", desc: "ap-desc", type: "ap-cat", amt: "ap-amt", due: "ap-due", vdate: "ap-vdate" }[first]);
   const a = npAcct(), desc = $("#ap-desc").value.trim(), e = npEnt();
   const body = { entity_id: e.id, month: state.month, description: desc, category: $("#ap-cat").value, direction: N.dir,
     amount: npAmount($("#ap-amt").value), due_date: $("#ap-due").value || null, account_id: a ? a.id : null };
+  if (e.uses_sql && $("#ap-vdate")?.value) body.voucher_date = $("#ap-vdate").value;
   N.saving = true; npBusy(true); npFoot();
   const here = dialogHere();
   let r;
@@ -766,7 +793,9 @@ async function npSave() {
   if (here()) await closeDrawer(true);  // its own dialog only: one opened since keeps what is typed in it
   state.mark = { pay: x => x.id === id };
   // The app links it to the one budget line it matches, when that is on no payment (r.budget_line: the line's description).
-  const onLine = r.budget_line == null ? "" : ` and linked to the budget line ${r.budget_line ? `"${r.budget_line}"` : "with no description"}`;
+  // Our voucher no. (a company Kept in SQL Account) is given when it is saved: the message says which.
+  const onLine = (r.voucher_no ? ` as ${r.voucher_no}` : "")
+    + (r.budget_line == null ? "" : ` and linked to the budget line ${r.budget_line ? `"${r.budget_line}"` : "with no description"}`);
   toast((npFromOverview() ? `Payment added to ${e.code}'s ${monthName(state.month)}` : "Payment added") + onLine, false, undoOffer(r));
   const ok = await afterSaved(render);  // its dialog is closed by now: any on show was opened since
   const now = document.activeElement;
@@ -806,6 +835,7 @@ if (document.addEventListener) {
   document.addEventListener("input", ev => {
     if (ev.target.closest?.("#payForm")) pdEdited(ev.target);
     if (ev.target.closest?.("#addForm")) npEdited();
+    if (ev.target.id === "ap-due" || ev.target.id === "ap-vdate") npVoucher(ev.target.id === "ap-vdate" ? "vdate" : "due");
   });
   document.addEventListener("change", ev => {
     const t = ev.target;
@@ -818,6 +848,7 @@ if (document.addEventListener) {
     }
     if (t.closest?.("#payForm")) pdEdited(t);
     if (t.id === "ap-co") npCompany(t.value);
+    if (t.id === "ap-due" || t.id === "ap-vdate") npVoucher(t.id === "ap-vdate" ? "vdate" : "due");
     if (t.closest?.("#addForm")) npEdited();
   });
 }

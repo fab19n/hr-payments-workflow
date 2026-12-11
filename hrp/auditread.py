@@ -34,6 +34,7 @@ TABLE_LABELS = {
     "recon_pairs": ("No money moved pair", "no money moved pairs"),
     "recon_reopens": ("Month reopened", "months reopened"),
     "events": ("Notification", "notifications"),
+    "voucher_numbers": ("Voucher number", "voucher numbers"), "voucher_series": ("Voucher number series", "voucher number series"),
     # events
     "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"), "export": ("Export", "exports"),
     "settings": ("Setting", "settings"), "audit": ("Audit trail", "audit trail notes"), "read": ("Opened file", "opened files"),
@@ -47,7 +48,7 @@ SOURCES = {"user": "You", "auto": "Automatic", "import": "Import", "migration": 
 # Budgets, SQL and the books, and Packs, backups and exports are not on the board: they keep every kind of record kept today
 # findable by kind. A table in none of them is found with All records and by search.
 RECORD_GROUPS = {
-    "payment": ("Payments", ("payments",), ()),
+    "payment": ("Payments", ("payments", "voucher_numbers", "voucher_series"), ()),
     "document": ("Documents", ("documents",), ("document",)),
     "recurring": ("Recurring payments", ("payees",), ("recurring payments export",)),
     "budget": ("Budgets", ("budgets", "budget_lines"), ("budget export",)),
@@ -75,6 +76,11 @@ FIELD_LABELS = {
     "category": "Type", "account_id": "Bank account", "difference_note": "Reason for the difference",
     "amount_is_estimate": "Estimate", "planned_amount": "Planned amount", "planned_is_estimate": "Planned as estimate",
     "amount_from_sql": "Amount taken from SQL",
+    # our voucher numbers (update 50)
+    "voucher_date": "Voucher date", "voucher_no": "Our voucher no.", "period": "Month of the number (YYMM)", "seq": "Count", "given_at": "Given",
+    "cancelled_at": "Cancelled", "cancel_reason": "Why cancelled", "was_description": "Description it had",
+    "was_amount": "Amount it had", "was_currency": "Currency it had", "was_direction": "Money in or out it was",
+    "was_due_date": "Due date it had", "was_paid_date": "Paid date it had", "last_no": "Highest number given",
     "paid_source": "Paid date from", "undo_link": "Link to undo", "payee_id": "Recurring payment", "entity_id": "Company",
     "payment_id": "Payment", "task_id": "Checklist item", "statement_id": "Bank statement", "done_at": "Ticked",
     "note": "Note", "title": "Title", "detail": "Detail", "required_docs": "Documents asked for", "closed_at": "Filed",

@@ -176,6 +176,8 @@ class Connection(sqlite3.Connection):
         if self._head:
             write_head(self._head)
             self._head = None
+        from . import vouchers
+        vouchers.note_file(self)  # the highest voucher number given, kept beside records.db too
         self.mark()
         if self.ctx:  # later writes on this connection keep the same who and why, as a new entry
             self._put_token()
@@ -592,6 +594,8 @@ def startup(con):
     repaired = ensure_triggers(con)
     from . import ledger
     fixed = ledger.ensure_guard(con)  # outside the trail's own triggers, so put back here (and checked by verify)
+    from . import vouchers
+    fixed = fixed + vouchers.ensure(con)  # the voucher numbers' triggers, likewise
     if fixed:
         repaired = repaired + fixed
     if repaired:

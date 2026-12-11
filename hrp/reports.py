@@ -13,7 +13,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
-from . import auditpack, auditread, budget as stored, db, rulebook, rules
+from . import auditpack, auditread, budget as stored, db, rulebook, rules, vouchers
 from .config import EXPORTS_DIR
 from .docstore import path_of, safe
 from pathlib import Path
@@ -146,14 +146,17 @@ def month_workbook(con, entity, month, files=None):
     summary = wb.active
     summary.title = "Summary"
 
-    # Payments
+    # Payments (a company kept in SQL Account: our voucher no. beside SQL's)
     ws = wb.create_sheet("Payments")
+    ours = bool(entity["uses_sql"])
     rows = [(_day(x["p"]["due_date"]), x["p"]["description"], rulebook.get(con).label(x["p"]["category"]),
              IN if x["p"]["direction"] == "in" else OUT, x["p"]["currency"], x["p"]["amount"], x["word"], x["flag"] or "",
-             _day(x["p"]["paid_date"]), x["sql"], x["bank"], "; ".join(x["on_file"]), "; ".join(x["missing"])) for x in pays]
+             _day(x["p"]["paid_date"]), *([vouchers.number_of(con, x["p"]["id"]) or ""] if ours else []), x["sql"], x["bank"],
+             "; ".join(x["on_file"]), "; ".join(x["missing"])) for x in pays]
     first, last = _table(ws, 1, ["Due date", "Description", "Type", "Direction", "Currency", "Amount", "Status", "Note", "Paid date",
-                                 "SQL voucher no.", "Bank line date(s)", "Documents on file", "Documents missing"], rows,
-                         [12, 42, 24, 11, 9, 14, 12, 28, 12, 18, 22, 40, 40], {1: DAY, 6: MONEY, 9: DAY})
+                                 *(["Our no."] if ours else []), "SQL no." if ours else "SQL voucher no.", "Bank line date(s)",
+                                 "Documents on file", "Documents missing"], rows,
+                         [12, 42, 24, 11, 9, 14, 12, 28, 12, *([14] if ours else []), 18, 22, 40, 40], {1: DAY, 6: MONEY, 9: DAY})
     combos = sorted({(r[3], r[4]) for r in rows}, key=lambda k: (k[0] != OUT, k[1]))
     _totals(ws, last + 2, first, last, 2, 6,
             [(f"Total {d.lower()} {cur}", {4: _quoted(d), 5: _quoted(cur)}) for d, cur in combos])
@@ -188,6 +191,23 @@ def month_workbook(con, entity, month, files=None):
     first, last = _table(ws, 1, ["Doc no", "Date", "Type", "Description", "Direction", "Amount", "Status", "Linked payment"], srows,
                          [18, 12, 8, 50, 11, 14, 12, 42], {2: DAY, 6: MONEY})
     _totals(ws, last + 2, first, last, 4, 6, [(f"Total {d.lower()}", {5: _quoted(d)}) for d in (OUT, IN)])
+
+    # Our voucher numbers: every number of the month (of its voucher date), the cancelled ones with what they were and why
+    if ours:
+        ws = wb.create_sheet("Voucher numbers")
+        vrows = []
+        for v in vouchers.month_numbers(con, entity["id"], month):
+            gone = bool(v["cancelled_at"])
+            vrows.append((v["voucher_no"], _day(v["voucher_date"]), "Cancelled" if gone else "Given",
+                          v["was_description"] if gone else v["description"],
+                          IN if (v["was_direction"] if gone else v["direction"]) == "in" else OUT,
+                          v["was_currency"] if gone else v["currency"], v["was_amount"] if gone else v["amount"],
+                          _day(v["was_due_date"] if gone else v["due_date"]), _day(v["was_paid_date"] if gone else v["paid_date"]),
+                          "" if gone or not v["pay_month"] else db.month_label(v["pay_month"]), _day(v["given_at"][:10]),
+                          _day(v["cancelled_at"][:10]) if gone else None, v["cancel_reason"] or ""))
+        _table(ws, 1, ["Our no.", "Voucher date", "Status", "Description", "Direction", "Currency", "Amount", "Due date", "Paid date",
+                       "Payment's month", "Given on", "Cancelled on", "Why cancelled"], vrows,
+               [14, 12, 11, 42, 11, 9, 14, 12, 12, 16, 12, 12, 46], {2: DAY, 7: MONEY, 8: DAY, 9: DAY, 11: DAY, 12: DAY})
 
     if files is not None:
         ws = wb.create_sheet("Files")

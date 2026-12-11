@@ -1278,6 +1278,9 @@ td.rc-inflow { color: var(--ok); }
 .pd-wide { grid-column: 1 / -1; }
 .pd-fields .field > label, .np-body .field > label { color: var(--muted); }
 .pd-noacct { font-size: 13px; color: var(--ink-2); }
+.pd-vno { display: block; padding: 8px 0; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.pd-vno.muted { font-weight: 400; color: var(--muted); }
+.note.vno { font-variant-numeric: tabular-nums; }
 .pd-movenote { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--info-line); border-radius: 10px; background: var(--accent-soft); font-size: 13px; }
 .pd-movenote > .glyph { color: var(--accent); }
 .pd-part { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-wash); }

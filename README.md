@@ -118,7 +118,7 @@ account. The charts are read apart from the cards, which don't wait for them.
 ## Search
 
 **Ctrl K** (Cmd K on a Mac), or the search box at the top of every page, opens search over this PC's records: payments
-(by description, payee, type, PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
+(by description, payee, type, our voucher no., SQL's PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
 RM 1,163.20), bank lines (description, date, amount, account), SQL documents (doc no., description, payee, code, cheque
 no., amount), documents filed on a payment or a checklist item (by file name), checklist items, Recurring payments (by
 name and description) and Setup records. Every word typed must match, in capitals or small letters (accented letters
@@ -381,6 +381,22 @@ vouchers don't add up to the amount, the payment says so ("Entered here RM 1,200
 RM 1,000.00: RM 200.00 less in SQL.") and its row in the register is marked **SQL differs**. It only informs. A payment
 in another currency is not compared.
 
+**Our voucher numbers** (a company Kept in SQL Account). Every payment gets our own number when it is created, by
+whatever creates it (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review
+screen, an SQL entry, **Create payments**): **PV2612-001** for money paid out, **OR2612-001** for money received, counted
+from 1 each month for each kind and company, by the month of its voucher date, three digits and on past 999. The voucher
+date is the paid date it is created with, else its due date; **Add payment** shows it as **Voucher date** (following the due
+date, today when that is blank, until you change it) with the likely next number beside it ("PV2612-004, given when you
+save"). A number never changes once given, whatever happens to the payment's dates, month, amount or SQL voucher, and is
+never given again: removing a payment (Remove, Undo of the add, a payment taken off with its bank line or SQL entry, a
+recurring payment that no longer falls due) cancels its number, which stays on record with the payment's date, amount,
+description and why. A refused or previewed change uses none. The highest number of each series is also kept in
+`voucher-numbers.json` beside `records.db`, so a records file restored from a backup counts on from there and never gives a
+number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
+never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
+sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
+are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none.
+
 **A filed month** (a company Kept in SQL Account). Its payments can't be changed or removed until it is reopened: not in
 the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, nor by explaining or undoing a bank line by
 hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
@@ -449,7 +465,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test and zakat_amounts_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

@@ -118,7 +118,7 @@ def _ref(off, tbl=None):
 # reverses: (c, offer, entry rows) -> extra words or None
 
 def _rev_payment_gone(c, off, rows):
-    _web()._delete_payment(c, int(_ref(off, "payments")["key"]))
+    _web()._delete_payment(c, int(_ref(off, "payments")["key"]), "Removed: Undo of the payment added")
 
 
 def _rev_payment_details(c, off, rows):
@@ -323,13 +323,17 @@ def _k(words, tables, watch, reverse, exact=True, own=False, check=None, setup=F
 
 
 SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
+VOUCHER_TABLES = ("voucher_numbers", "voucher_series")
 KINDS = {
-    "payment.added": _k("payment added", ("payments", "budget_lines"), ("payments", "budget_lines"), _rev_payment_gone, check=_check_bare),
-    "payee.to_month": _k("payment added to the month", ("payments",), ("payments",), _rev_payment_gone, check=_check_bare),
+    # (a payment added is given its voucher number in the same save: voucher_numbers and voucher_series, which the Undo cancels, never
+    # deletes, so they are not watched)
+    "payment.added": _k("payment added", ("payments", "budget_lines") + VOUCHER_TABLES, ("payments", "budget_lines"), _rev_payment_gone,
+                        check=_check_bare),
+    "payee.to_month": _k("payment added to the month", ("payments",) + VOUCHER_TABLES, ("payments",), _rev_payment_gone, check=_check_bare),
     "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details, check=_check_details),
     # The payment the explaining made or linked, and the budget line it put that payment on, are watched too: a payment made
     # from the line and changed since (its description, type, notes) is never removed by the Undo without a word.
-    "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines"),
+    "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines") + VOUCHER_TABLES,
                          ("statement_lines", "statement_line_payments", "payments", "budget_lines"), _rev_line, exact=False),
     "recon.pair": _k("No money moved pair", ("recon_pairs",), ("recon_pairs",), _rev_pair, norm=_norm_pair),
     "setup.added": _k("added", SETUP_TABLES | set(ENTITY_KIDS), SETUP_TABLES | set(ENTITY_KIDS), _rev_setup_added, own=True, setup=True),

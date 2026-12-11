@@ -22,6 +22,7 @@ from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budg
 from . import einvoicebook
 from . import events
 from . import undo
+from . import vouchers
 from . import search as finder
 from . import overview as ovcards
 from .config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORTS_DIR, PACKS_DIR, SETTINGS, PROGRAM_DIR
@@ -287,6 +288,8 @@ def month_view():
         """SELECT p.*, a.label AS account_label, py.bank_details, py.reference AS payee_ref
            FROM payments p LEFT JOIN accounts a ON a.id = p.account_id LEFT JOIN payees py ON py.id = p.payee_id
            WHERE p.entity_id = ? AND p.month = ? ORDER BY p.due_date, p.id""", (eid, month)))
+    for p in pays:  # our own voucher number (vouchers.py), shown as Our no. beside SQL's
+        p["voucher_no"] = vouchers.number_of(c, p["id"])
     for p in pays:
         p["evidence"] = db.evidence(c, pay=p)
         p["status"], p["missing"] = db.payment_status(c, p, e["uses_sql"], p["evidence"])
@@ -749,7 +752,7 @@ def tidy_months():
     if not e["first_month"]:
         return err("Set the first month tracked in this app first.")
     pays, tasks = _untracked(c, e)
-    stored.delete_payments(c, pays)
+    stored.delete_payments(c, pays, f"Tidied up: nothing was recorded on it before the first month tracked ({db.month_label(e['first_month'])})")
     c.executemany("DELETE FROM tasks WHERE id = ?", [(i,) for i in tasks])
     db.log(c, f"Tidied up the months before {db.month_label(e['first_month'])} for {e['code']}: removed {len(pays)} payments "
               f"and {len(tasks)} checklist items nothing was recorded on")
@@ -855,6 +858,13 @@ def create_payment():
         return err("Choose one of the payment types in use.")
     # Money in or out as posted (the page sends its type's, older callers may pair them freely); else the type's.
     way = b.get("direction") if b.get("direction") in ("in", "out") else rulebook.get(c).direction(cat)
+    # The voucher date its number (vouchers.py) is counted in, when one is typed: a company kept in SQL Account only.
+    vdate = b.get("voucher_date") if e["uses_sql"] else None
+    if vdate:
+        try:
+            vdate = date.fromisoformat(str(vdate)).isoformat()
+        except ValueError:
+            return err("Write the voucher date in full, or leave it empty.")
     if b.get("paid_date"):
         # A payment paid in a signed-off month would change its books, which are locked until the month is reopened.
         try:
@@ -864,17 +874,35 @@ def create_payment():
                                f"a payment paid in it can't be added")
         except recon.ReconError as ex:
             return err(str(ex))
+    vd = vouchers.ready(c)  # (records older than update 50 have no voucher date)
     cur = c.execute(
-        """INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
-           paid_source, direction, notes, created_at, amount_from_sql) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+        f"""INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
+           paid_source, direction, notes, created_at, amount_from_sql{", voucher_date" if vd else ""})
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0{", ?" if vd else ""})""",
         (e["id"], month, acct["id"] if acct else None, cat, b["description"],
          b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
-         b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now()))
+         b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
     db.log(c, f"Added payment: {b['description']} ({month})")
     line = stored.link_payment(c, cur.lastrowid)  # the one budget line it matches, if that is on no payment
     undo.offer(c, "payment.added", [{"tbl": "payments", "key": cur.lastrowid, "entity_id": e["id"], "name": b["description"]}], e["id"])
     c.commit()
-    return jsonify({"id": cur.lastrowid, **({"budget_line": line} if line is not None else {}), **_undo_key(c)})
+    no = vouchers.number_of(c, cur.lastrowid)
+    return jsonify({"id": cur.lastrowid, **({"budget_line": line} if line is not None else {}), **({"voucher_no": no} if no else {}),
+                    **_undo_key(c)})
+
+
+@app.get("/api/vouchers/next")
+def voucher_next():
+    """The voucher number Add payment would likely give now ({number}; None for a company kept here): only a guess, as
+    the number is given when the payment is saved. ?entity=&direction=in|out&date=YYYY-MM-DD (else today)."""
+    c = con()
+    e = entity(c, id_from(request.args.get("entity") or ""))
+    try:
+        day = date.fromisoformat(request.args.get("date") or date.today().isoformat()).isoformat()
+    except ValueError:
+        return err("Write the voucher date in full.")
+    way = "in" if request.args.get("direction") == "in" else "out"
+    return jsonify({"number": vouchers.likely_next(c, e["id"], way, day) if e["uses_sql"] else None, "date": day})
 
 
 def _undo_key(c):
@@ -1033,10 +1061,10 @@ def delete_payment(pid):
     return jsonify({"ok": True, **out})
 
 
-def _delete_payment(c, pid):
+def _delete_payment(c, pid, why="Removed: Remove this payment"):
     """Removes payment pid as Remove this payment does (the caller commits): refused (masters.Refused) when it is gone or
     has documents on it, and (recon.ReconError) when a signed-off month's lock holds it. Returns {unlinked, before_tracking,
-    lines}. Used by the route and by the Undo of a payment added (undo.py)."""
+    lines}. Used by the route and by the Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
@@ -1068,7 +1096,7 @@ def _delete_payment(c, pid):
               "ELSE 'unlinked' END WHERE payment_id = ?", (pid,))
     kept = c.execute("UPDATE documents SET payment_id = NULL, note = COALESCE(note || '; ', '') || ? WHERE payment_id = ?",
                      (f"Filed on payment {p['description']} ({p['month']}), removed {db.now()[:10]}", pid)).rowcount
-    stored.delete_payments(c, [pid])
+    stored.delete_payments(c, [pid], why)
     db.log(c, f"Removed payment: {p['description']} ({p['month']})"
               + (f"; SQL {', '.join(vouchers)} now not linked" if vouchers else "")
               + (f"; {lines} bank line{'s' if lines > 1 else ''} back to explain" if lines else "")
@@ -1640,7 +1668,7 @@ def change_line(c, l, b):
             continue
         if len(before) == 1 and _made_from_lines(c, p, l):
             # Left with no line, it would only be a blank payment past due.
-            stored.delete_payments(c, [p["id"]])
+            stored.delete_payments(c, [p["id"]], "Removed: the bank line it was made from was undone")
             db.log(c, f"Removed the payment made from bank lines, as none is linked to it now: {p['description']} ({p['month']})")
             removed = p["description"]
         else:
@@ -3353,7 +3381,7 @@ def _unlink_entry(c, s):
     if s["kind"] == "journal":  # its lines may have been pasted again since: the payment keeps the amount it was made with
         v = {**dict(v), "amount": p["amount"]}
     if _made_from(c, p, v):
-        stored.delete_payments(c, [pid])
+        stored.delete_payments(c, [pid], f"Removed: the SQL entry it was made from ({s['doc_no']}) was unlinked")
         db.log(c, f"Unlinked SQL entry {s['doc_no']} and removed the payment made from it: {p['description']}")
         return p["description"], True
     left = c.execute("SELECT doc_no, einvoice FROM sql_entries WHERE payment_id = ? ORDER BY id", (pid,)).fetchall()
