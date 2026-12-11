@@ -154,6 +154,10 @@ const document = {
   const ctx = vm.createContext({ document, fetch, console, setTimeout, clearTimeout, FormData: class {}, URLSearchParams,
     localStorage: { getItem: () => null, setItem() {} }, window });
   const run = code => vm.runInContext(code, ctx);
+  // The page's clock is set to 5 December 2026 midday (and keeps ticking from there), so currentCycle() is 2026-11 whatever
+  // today is: the month buttons below expect This month to land on 2026-11 and Back to return to 2026-10.
+  vm.runInContext(`(() => { const RD = Date, off = new RD(2026, 11, 5, 12).getTime() - RD.now();
+    globalThis.Date = class extends RD { constructor(...a) { if (a.length) super(...a); else super(RD.now() + off); } static now() { return RD.now() + off; } }; })()`, ctx);
   vm.runInContext(fs.readFileSync(appPath, "utf8"), ctx);
   for (const [id, tag] of [["nav", "nav"], ["monthLabel", "span"], ["pageTitle", "span"], ["main", "main"]]) { const n = new Node(tag); n.id = id; body.appendChild(n); }
   run(`globalThis.__drawn = []; globalThis.__opened = []; globalThis.__realEinvoices = viewEinvoices;
@@ -360,7 +364,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await click(btn({ id: "nextMonth" })); await click(btn({ id: "nextMonth" }));
   ok("the next month button too", loc.hash === "#/AAA/2026-11/payments/budget", loc.hash);
   await click(btn({ id: "thisMonth" }));
-  ok("this month writes the current cycle's month", loc.hash === `#/AAA/${run("currentCycle()")}/payments/budget`, loc.hash);
+  ok("this month writes the current cycle's month (2026-11 on the fixed clock)", run("currentCycle()") === "2026-11" && loc.hash === "#/AAA/2026-11/payments/budget", loc.hash);
   E.back(); await settle();
   ok("Back after a month change returns to the month before", E.got().month === "2026-10" && loc.hash === "#/AAA/2026-10/payments/budget", loc.hash);
   await click(btn({ "data-pick-entity": "2" }));

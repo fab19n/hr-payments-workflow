@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 tmp = Path(tempfile.mkdtemp(prefix="hrp-checklist-test-"))
@@ -17,10 +18,16 @@ from hrp.app import _guess_category, app  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
 
+# The people's dates follow the payroll month being worked on, so the test reads the same whatever today is: Staff One
+# starts on the 20th of that month and Staff Two leaves on the 5th of the month two after it.
+CYC = db.current_cycle()
+START = date.fromisoformat(f"{CYC}-20")
+END = date.fromisoformat(f"{db.shift_month(CYC, 2)}-05")
+
 (tmp / "seed.json").write_text(json.dumps({"entities": [
     {"code": "AISB", "name": "Example Holdings Sdn Bhd", "accounts": [{"label": "Main", "bank": "Example Bank", "number": "000-111"}],
-     "payees": [{"name": "Staff One (One)", "category": "salary", "amount": 3500, "due_day": 28, "start_date": "2026-11-20"},
-                {"name": "Staff Two (Two)", "category": "salary", "amount": 2800, "due_day": 28, "end_date": "2027-01-05"},
+     "payees": [{"name": "Staff One (One)", "category": "salary", "amount": 3500, "due_day": 28, "start_date": START.isoformat()},
+                {"name": "Staff Two (Two)", "category": "salary", "amount": 2800, "due_day": 28, "end_date": END.isoformat()},
                 {"name": "KWSP", "category": "statutory", "amount": 900, "due_day": 15, "month_offset": 1}]},
     {"code": "AI", "name": "Example International Ltd", "uses_sql": False,
      "accounts": [{"label": "Current", "bank": "Example Bank", "number": "000-222"}]},
@@ -72,7 +79,6 @@ def j(method, path, expect=200, **kw):
     return r.get_json()
 
 
-CYC = db.current_cycle()
 M1, M2, M3 = CYC, db.shift_month(CYC, 1), db.shift_month(CYC, 2)
 M4 = db.shift_month(M3, 1)
 for e in (1, 2, 3):
@@ -200,7 +206,7 @@ ec = rules_["ecp22"]
 r = j("post", "/api/setup/reminders", json={"action": "change", "id": ec["id"], "from_month": M1,
                                             "fields": {**ec["now"], "days": 14}})
 due = next(t for m in (M1, M2, M3) for t in tasks(1, m) if t["code"].startswith("joiner-ecp22"))["due_date"]
-check("a change of days moves the reminder's due date", due == "2026-12-04", (due, r))
+check("a change of days moves the reminder's due date", due == (START + timedelta(days=14)).isoformat(), (due, r))
 j("post", "/api/setup/reminders", 400, json={"action": "change", "id": ec["id"], "from_month": M2,
                                              "fields": {**ec["now"], "title": "e-CP22 for {person}"}})
 check("a title may only use {name}", True)
@@ -220,7 +226,7 @@ check("a change can't start in a filed month", "filed" in e, e)
 check("the earliest month offered is after the filed one", j("get", "/api/setup/checklist?entity=1")["first_allowed"] == M2)
 
 cp = next(t for t in tasks(1, M1) if t["code"].startswith("leaver-cp22a"))
-check("a leaver's CP22A sits in the month before the last day's month", cp["due_date"] == "2026-12-06", cp["due_date"])
+check("a leaver's CP22A sits in the month before the last day's month", cp["due_date"] == (END - timedelta(days=30)).isoformat(), cp["due_date"])
 cr = rules_["cp22a"]
 e = j("post", "/api/setup/reminders", 400, json={"action": "change", "id": cr["id"], "from_month": M3,
                                                  "fields": {**cr["now"], "days": -20}})["error"]
