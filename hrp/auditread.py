@@ -74,6 +74,7 @@ FIELD_LABELS = {
     "bank_ref": "Bank reference", "sql_ref": "SQL voucher no.", "einvoice_ref": "e-Invoice UIN", "notes": "Notes",
     "category": "Type", "account_id": "Bank account", "difference_note": "Reason for the difference",
     "amount_is_estimate": "Estimate", "planned_amount": "Planned amount", "planned_is_estimate": "Planned as estimate",
+    "amount_from_sql": "Amount taken from SQL",
     "paid_source": "Paid date from", "undo_link": "Link to undo", "payee_id": "Recurring payment", "entity_id": "Company",
     "payment_id": "Payment", "task_id": "Checklist item", "statement_id": "Bank statement", "done_at": "Ticked",
     "note": "Note", "title": "Title", "detail": "Detail", "required_docs": "Documents asked for", "closed_at": "Filed",

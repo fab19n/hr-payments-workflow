@@ -308,6 +308,7 @@ def month_view():
         for x in journals:
             del x["dockey"]
         p["not_in_sql"] = db.not_in_sql(e, p)
+        p["sql_difference"] = _sql_difference(c, p) if e["uses_sql"] else None
         p["sql_changed"] = []
     # A linked SQL voucher edited in SQL since it was linked (its newer entry waits on the SQL import page for the link to be
     # moved): the payment dialog says so, in the SQL import page's words.
@@ -323,6 +324,41 @@ def month_view():
                     "closed_at": db.closed_at(c, eid, month),
                     # The month's latest payroll workbook check, for the salary rows of the Payments register (no report, no names).
                     "payroll_check": {k: latest[k] for k in ("id", "checked_at", "to_fix", "to_check", "notes")} if latest else None})
+
+
+def _sql_difference(c, p):
+    """Why the SQL vouchers linked to payment p don't add up to its amount, as one sentence for the register and the
+    payment dialog, or None. p: as /api/month gives it, a journal shown for what it moves on the bank. A voucher on
+    several rows counts them all, one changed in SQL and linked twice only its latest, and money coming back is taken
+    off. Nothing is said when it can't be told: no amount yet, a payment in another currency (SQL's figures here are its
+    ringgit ones), or a journal whose move on the bank isn't known. A customer invoice is not a voucher. It only informs.
+    Only the month's own reply carries it: it names amounts, so nothing that hides a person's pay or zakat reads it."""
+    shown = {x["id"]: x for x in p["sql_entries"] if x["kind"] != "invoice"}
+    if p["amount"] is None or (p["currency"] or "MYR") != "MYR" or not shown:
+        return None
+    if any(x["kind"] == "journal" and x.get("bank_move") is None for x in shown.values()):
+        return None
+    rows_of = {}
+    for r in c.execute("SELECT id, import_id, doc_no, doc_type, kind FROM sql_entries WHERE payment_id = ? ORDER BY doc_date, id",
+                       (p["id"],)):
+        if r["id"] in shown:
+            rows_of.setdefault((r["kind"] or "payment", r["doc_type"] or "", r["doc_no"].strip().upper()), []).append(r)
+    total, names = 0, []
+    for rs in rows_of.values():
+        last = max(r["import_id"] for r in rs)
+        for x in (shown[r["id"]] for r in rs if r["import_id"] == last):
+            sen = round(x["amount"] * 100)
+            total += -sen if x["direction"] and x["direction"] != p["direction"] else sen
+        names.append(rs[-1]["doc_no"])
+    entered = round(p["amount"] * 100)
+    if total == entered:
+        return None
+    rm = lambda sen: f"{'-' if sen < 0 else ''}RM {abs(sen) / 100:,.2f}"
+    one = len(names) == 1
+    verb = ("receives" if one else "receive") if p["direction"] == "in" else ("pays" if one else "pay")
+    named = names[0] if one else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (f"Entered here {rm(entered)}, but SQL {named} {verb} {rm(total)}{'' if one else ' together'}: "
+            f"{rm(abs(total - entered))} {'less' if total < entered else 'more'} in SQL.")
 
 
 def _payroll_checks(c, eid, month):
@@ -775,6 +811,35 @@ def refuse_filed(c, eid, month):
                            "added to it. Reopen it on the Monthly checklist first.")
 
 
+def refuse_filed_payment(c, p, what):
+    """A payment of a month marked as filed is read only until the month is reopened, for a company kept in SQL Account:
+    refused (recon.Locked, as refuse_filed refuses a new one) when a person would change or remove it (what: "changed"
+    or "removed"). p: the payment as it was."""
+    e = c.execute("SELECT code, uses_sql FROM entities WHERE id = ?", (p["entity_id"],)).fetchone()
+    if e and e["uses_sql"] and db.closed_at(c, p["entity_id"], p["month"]):
+        raise recon.Locked(f"{db.month_label(p['month'])} is filed for {e['code']}, so {p['description']} can't be {what}. "
+                           "Reopen it on the Monthly checklist first.")
+
+
+def _filed_pays(c):
+    """The payments of the filed months of companies kept in SQL Account as they are now, {id: row}: taken before a
+    person links, unlinks or explains something, for _refuse_filed_changes after it."""
+    return {r["id"]: dict(r) for r in c.execute(
+        """SELECT p.* FROM payments p JOIN months m ON m.entity_id = p.entity_id AND m.month = p.month
+           JOIN entities e ON e.id = p.entity_id WHERE m.closed_at IS NOT NULL AND e.uses_sql""")}
+
+
+def _refuse_filed_changes(c, was):
+    """Refuses (recon.Locked, the caller rolls back) when what a person just did changed or removed a payment in was
+    (_filed_pays, taken before). A link that leaves the payment itself as it was goes through, as a document does."""
+    for pid, p in was.items():
+        now_ = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+        if now_ is None:
+            refuse_filed_payment(c, p, "removed")
+        elif {**dict(now_), "amount_from_sql": p["amount_from_sql"]} != p:  # the app's own note of where the amount is from
+            refuse_filed_payment(c, p, "changed")
+
+
 @app.post("/api/payments")
 def create_payment():
     b = request.get_json()
@@ -801,7 +866,7 @@ def create_payment():
             return err(str(ex))
     cur = c.execute(
         """INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
-           paid_source, direction, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           paid_source, direction, notes, created_at, amount_from_sql) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
         (e["id"], month, acct["id"] if acct else None, cat, b["description"],
          b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
          b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now()))
@@ -854,6 +919,7 @@ def _update_payment(c, pid, b):
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has been removed.", 404)
+    refuse_filed_payment(c, p, "changed")
     sets = {k: (v if v != "" else None) for k, v in b.items() if k in PAY_FIELDS}
     if "category" in sets and sets["category"] != p["category"]:
         if not rulebook.get(c).active_type(sets["category"]):
@@ -867,7 +933,7 @@ def _update_payment(c, pid, b):
         # currency account); the payment keeps its own currency, as before.
     if b.get("amount_confirmed") or ("amount" in sets and _amount_changed(p["amount"], sets["amount"])):
         # A figure typed in is confirmed: SQL and the bank no longer replace it, and undoing a link keeps it.
-        sets.update(amount_is_estimate=0, planned_amount=None, planned_is_estimate=None, undo_link=None)
+        sets.update(amount_is_estimate=0, planned_amount=None, planned_is_estimate=None, undo_link=None, amount_from_sql=0)
     if "paid_date" in sets and sets["paid_date"] != p["paid_date"]:
         sets["paid_source"] = "manual" if sets["paid_date"] else None
     if sets:
@@ -974,6 +1040,7 @@ def _delete_payment(c, pid):
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
+    refuse_filed_payment(c, p, "removed")
     if c.execute("SELECT 1 FROM documents WHERE payment_id = ? AND replaced_by IS NULL AND removed_at IS NULL", (pid,)).fetchone():
         raise masters.Refused("This payment has documents attached, so it can't be removed. If it was added by mistake, remove its "
                               "documents first; the files are kept on this PC.")
@@ -1434,8 +1501,10 @@ def update_line(lid):
     # Waiting to be explained before: its Undo (undo.py, line.explained) puts it back there, as today's Undo of a line does.
     waiting = (l["payment_id"] is None and l["status"] == "unmatched"
                and not (db.has_line_links(c) and c.execute("SELECT 1 FROM statement_line_payments WHERE line_id = ?", (lid,)).fetchone()))
+    filed = _filed_pays(c)
     try:
         removed = change_line(c, l, b)
+        _refuse_filed_changes(c, filed)
     except recon.ReconError as ex:
         c.rollback()
         return err(str(ex))
@@ -1718,7 +1787,13 @@ def recon_apply():
             """SELECT l.*, s.month, s.account_id, a.entity_id FROM statement_lines l JOIN statements s ON s.id = l.statement_id
                JOIN accounts a ON a.id = s.account_id WHERE l.id = ?""", (line["id"],)).fetchone()
         change_line(c, joined, body)
-    return _recon_do(lambda c: recon.apply_rows(c, e, st, b.get("rows"), b.get("checked") is True, change))
+
+    def run(c):
+        filed = _filed_pays(c)
+        out = recon.apply_rows(c, e, st, b.get("rows"), b.get("checked") is True, change)
+        _refuse_filed_changes(c, filed)  # once all is done: a date the tick keeps is no change
+        return out
+    return _recon_do(run)
 
 
 @app.post("/api/recon/sign-off")
@@ -2363,11 +2438,35 @@ def _sql_events(c, e, recs, added, linked, changed_now):
 
 
 # What an SQL voucher's link replaced on a payment, kept (undo_link) so unlinking it can put exactly that back.
-LINK_REPLACES = ("amount", "amount_is_estimate", "planned_amount", "planned_is_estimate")
+LINK_REPLACES = ("amount", "amount_is_estimate", "planned_amount", "planned_is_estimate", "amount_from_sql")
+
+
+def _made_from_sql(c, p, leave_out=None):
+    """For a payment from before amount_from_sql was kept (it is NULL): True when its amount is still SQL's, as Create
+    payment gave it. No recurring payment, the description and date of a voucher linked to it (leaving out the entry
+    whose id is leave_out), and the amount the linked vouchers add up to."""
+    if p["amount_from_sql"] is not None or p["payee_id"] is not None or p["planned_is_estimate"] is not None:
+        return False
+    total = _voucher_total(c, p["id"], p["direction"], leave_out)[1]
+    if total is None or not db.same_amount(p["amount"], total):
+        return False
+    return any(p["description"] == (s["description"] or s["payee"] or s["doc_no"]) and p["due_date"] == s["doc_date"]
+               for s in c.execute("""SELECT description, payee, doc_no, doc_date FROM sql_entries WHERE payment_id = ?
+                                     AND COALESCE(kind, 'payment') = 'payment' AND id IS NOT ?""", (p["id"], leave_out)))
+
+
+def _sql_may_fill(p):
+    """True while SQL's figures may replace payment p's amount: it is blank or an estimate, a link to a voucher or bank
+    line put it there (planned_is_estimate), or SQL did (amount_from_sql). A figure a person typed, or one planned as
+    fixed, is none of these and is never replaced."""
+    return bool(p["amount"] is None or p["amount_is_estimate"] or p["planned_is_estimate"] is not None or p["amount_from_sql"])
 
 
 def _add_sql_ref(c, pid, doc_no, amount=None, einvoice=None, doc_date=None, entry_id=None):
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+    if _made_from_sql(c, p, leave_out=entry_id):
+        c.execute("UPDATE payments SET amount_from_sql = 1 WHERE id = ?", (pid,))
+        p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if doc_date and not p["paid_date"]:
         # A payment or receipt voucher is dated the day the money moved; the bank statement can confirm it later.
         c.execute("UPDATE payments SET paid_date = ?, paid_source = 'sql' WHERE id = ?", (doc_date, pid))
@@ -2375,21 +2474,22 @@ def _add_sql_ref(c, pid, doc_no, amount=None, einvoice=None, doc_date=None, entr
     if doc_no.upper() not in sqlimport.refs_of(p["sql_ref"]):  # the number may already be typed in the SQL ref box
         refs.append(doc_no)
     c.execute("UPDATE payments SET sql_ref = ? WHERE id = ?", (", ".join(refs), pid))
-    # SQL holds the real figure: a blank or estimated amount becomes the total of the vouchers recording it, and so
-    # does any amount paid by several vouchers (SOCSO and SKBBK separately). The figures planned before are kept, so
-    # unlinking can put them back, and so is what this voucher replaced, for unlinking it while it is the last voucher
-    # to change the amount. An amount that is just the other vouchers' total (one linked before planned figures were
-    # kept, unlinked and linked again) isn't a plan, so what was planned stays unknown.
+    # SQL holds the real figure: a blank or estimated amount becomes the total of the vouchers recording it, and so does
+    # an amount a link or SQL put there once several vouchers pay it (SOCSO and SKBBK separately). A figure typed in or
+    # planned as fixed is never replaced (_sql_may_fill); the payment says when the vouchers don't add up to it
+    # (_sql_difference). The figures planned before are kept, so unlinking can put them back, and so is what this voucher
+    # replaced, for unlinking it while it is the last voucher to change the amount. An amount that is SQL's already, or
+    # just the other vouchers' total, isn't a plan, so what was planned stays unknown.
     n, total = _voucher_total(c, pid, p["direction"])
     total = amount if total is None else total
-    if amount is not None and (p["amount"] is None or p["amount_is_estimate"] or n > 1) and total > 0:
+    if amount is not None and _sql_may_fill(p) and (p["amount"] is None or p["amount_is_estimate"] or n > 1) and total > 0:
         undo = json.dumps({"entry": entry_id, **{k: p[k] for k in LINK_REPLACES}})
         others = _voucher_total(c, pid, p["direction"], leave_out=entry_id)[1]
-        plan = int(others is None or not db.same_amount(p["amount"], others))
+        plan = int(not p["amount_from_sql"] and (others is None or not db.same_amount(p["amount"], others)))
         c.execute(
             """UPDATE payments SET planned_amount = CASE WHEN planned_is_estimate IS NULL AND ? THEN amount ELSE planned_amount END,
                planned_is_estimate = CASE WHEN planned_is_estimate IS NULL AND ? THEN amount_is_estimate ELSE planned_is_estimate END,
-               amount = ?, amount_is_estimate = 0, undo_link = ? WHERE id = ?""", (plan, plan, total, undo, pid))
+               amount = ?, amount_is_estimate = 0, amount_from_sql = 1, undo_link = ? WHERE id = ?""", (plan, plan, total, undo, pid))
     if einvoice and not p["einvoice_ref"]:
         c.execute("UPDATE payments SET einvoice_ref = ? WHERE id = ?", (einvoice, pid))
 
@@ -2409,7 +2509,8 @@ def _after_unlink(c, pid, entry=None):
     """A bank line, or an SQL voucher (entry, its id), was taken off the payment. When that voucher was the last one to
     change the amount, the amount goes back to exactly what it replaced. Otherwise it goes back to the vouchers still
     linked, or else to the figure planned before links replaced it (when known) and any bank lines left; the same rule
-    as linking applies: one voucher alone doesn't replace a firm amount. A paid date that came from the bank or SQL
+    as linking applies: one voucher alone doesn't replace a firm amount, and a figure typed in or planned as fixed is
+    never replaced (_sql_may_fill). A paid date that came from the bank or SQL
     stays only while a linked line or voucher still shows it; one typed in stays."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     n, total = _voucher_total(c, pid, p["direction"])
@@ -2419,16 +2520,16 @@ def _after_unlink(c, pid, entry=None):
         c.execute("UPDATE payments SET undo_link = NULL WHERE id = ?", (pid,))
     firm = p["planned_is_estimate"] == 0 and p["planned_amount"] is not None  # replaced only because of a 2nd voucher
     if voucher and undo.get("entry") == entry:
-        c.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in LINK_REPLACES)} WHERE id = ?",
-                  (*(undo[k] for k in LINK_REPLACES), pid))
+        kept = [k for k in LINK_REPLACES if k in undo]  # (a link made before amount_from_sql was kept has no word of it)
+        c.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in kept)} WHERE id = ?", (*(undo[k] for k in kept), pid))
         if not n:
             statements.take_line_total(c, pid)
-    elif voucher and (n > 1 or (n == 1 and not firm)) and total and total > 0:
-        c.execute("UPDATE payments SET amount = ?, amount_is_estimate = 0 WHERE id = ?", (total, pid))
+    elif voucher and _sql_may_fill(p) and (n > 1 or (n == 1 and not firm)) and total and total > 0:
+        c.execute("UPDATE payments SET amount = ?, amount_is_estimate = 0, amount_from_sql = 1 WHERE id = ?", (total, pid))
     elif not n or (voucher and n == 1):
         if p["planned_is_estimate"] is not None:
             c.execute("""UPDATE payments SET amount = planned_amount, amount_is_estimate = planned_is_estimate,
-                         planned_amount = NULL, planned_is_estimate = NULL WHERE id = ?""", (pid,))
+                         planned_amount = NULL, planned_is_estimate = NULL, amount_from_sql = 0 WHERE id = ?""", (pid,))
         statements.take_line_total(c, pid)
     if p["paid_source"] not in ("bank", "sql"):
         return
@@ -2860,7 +2961,8 @@ def _payment_from_entry(c, s, category=None):
     refuse_filed(c, s["entity_id"], month)  # held, and said, by an import of many; refused alone
     pid = c.execute(
         """INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
-           paid_source, sql_ref, einvoice_ref, direction, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sql', ?, ?, ?, ?)""",
+           paid_source, sql_ref, einvoice_ref, direction, created_at, amount_from_sql)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sql', ?, ?, ?, ?, 1)""",
         (s["entity_id"], month, acct["id"] if acct else None, category,
          s["description"] or s["payee"] or s["doc_no"], s["amount"], acct["currency"] if acct else "MYR",
          s["doc_date"], s["doc_date"], s["doc_no"], s["einvoice"], direction, db.now())).lastrowid
@@ -3091,6 +3193,7 @@ def sql_entry_update(sid):
     # A link that gives a payment of an account kept here a paid date or amount in a signed-off month is refused (the
     # lock), with everything this request did undone (_recon_refused).
     snap, made = _pays_now(c, [b.get("payment_id"), s["payment_id"]]), []
+    filed = _filed_pays(c)
     if s["kind"] == "journal" and (b.get("payment_id") or "create_payment" in b):
         try:
             _as_voucher(c, s)
@@ -3131,6 +3234,7 @@ def sql_entry_update(sid):
             return err(f"{s['doc_no']} can't be ignored: {what}.")
         c.execute("UPDATE sql_entries SET status = 'ignored' WHERE id = ?", (sid,))
         db.log(c, f"Ignored SQL entry {s['doc_no']}")
+    _refuse_filed_changes(c, filed)
     _lock_pays(c, snap, made)
     c.commit()
     return jsonify({"ok": True, "bank_lines_matched": matched})
@@ -3156,10 +3260,13 @@ def sql_entry_move_link(sid):
     pid = o["payment_id"]
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     snap = _pays_now(c, [pid])  # checked against the lock before the commit (_recon_refused undoes it all)
+    filed = _filed_pays(c)
     follow = bool(b.get("update_amount"))
     if follow and not db.same_amount(p["amount"], o["amount"]):
         return err(f"The payment's amount ({(p['amount'] or 0):,.2f}) isn't {o['doc_no']}'s old amount ({o['amount']:,.2f}), "
                    "so it can't be changed with the link. Move the link alone, then change the payment's amount yourself if needed.")
+    if _made_from_sql(c, p):
+        c.execute("UPDATE payments SET amount_from_sql = 1 WHERE id = ?", (pid,))
     c.execute("UPDATE sql_entries SET payment_id = ?, status = 'linked' WHERE id = ?", (pid, n["id"]))
     c.execute("UPDATE sql_entries SET payment_id = NULL, status = 'superseded', superseded_by = ?, superseded_at = ? WHERE id = ?",
               (n["id"], db.now(), o["id"]))
@@ -3179,6 +3286,7 @@ def sql_entry_move_link(sid):
         db.log(c, f"Changed the amount of payment '{p['description']}' from {o['amount']:,.2f} to {n['amount']:,.2f}, "
                   f"as {o['doc_no']} was changed in SQL")
     matched = _match_payments(c, s["entity_id"], {pid})
+    _refuse_filed_changes(c, filed)
     _lock_pays(c, snap)
     c.commit()
     return jsonify({"ok": True, "doc_no": n["doc_no"], "payment": p["description"], "amount_changed": amount_changed,
@@ -3191,8 +3299,9 @@ def sql_entry_unlink(sid):
     s = c.execute("SELECT * FROM sql_entries WHERE id = ?", (sid,)).fetchone() or abort(404)
     if not s["payment_id"]:
         return err(f"{s['doc_no']} isn't linked to a payment.")
-    snap = _pays_now(c, [s["payment_id"]])
+    snap, filed = _pays_now(c, [s["payment_id"]]), _filed_pays(c)
     desc, removed = _unlink_entry(c, s)
+    _refuse_filed_changes(c, filed)
     _lock_pays(c, snap)  # its paid date or amount going back must not change a signed-off month's books
     c.commit()
     # Whether it goes back under Before tracking on the SQL page rather than SQL entries not linked (the toast says so).
@@ -3237,6 +3346,7 @@ def _unlink_entry(c, s):
         c.execute("UPDATE sql_entries SET payment_id = NULL WHERE id = ?", (s["id"],))
         db.log(c, f"Unlinked SQL invoice {s['doc_no']} from receipt: {p['description']}")
         return p["description"], False
+    from_sql = _made_from_sql(c, p)  # asked while the voucher is still on it
     c.execute("UPDATE sql_entries SET payment_id = NULL, status = CASE WHEN kind = 'journal' THEN status ELSE 'unlinked' END WHERE id = ?",
               (s["id"],))
     v = _as_voucher(c, s, strict=False)
@@ -3258,6 +3368,8 @@ def _unlink_entry(c, s):
     if s["einvoice"] and einv == s["einvoice"]:
         einv = next((r["einvoice"] for r in left if r["einvoice"]), None)
     c.execute("UPDATE payments SET sql_ref = ?, einvoice_ref = ? WHERE id = ?", (ref, einv, pid))
+    if from_sql:
+        c.execute("UPDATE payments SET amount_from_sql = 1 WHERE id = ?", (pid,))
     _after_unlink(c, pid, entry=s["id"])
     db.log(c, f"Unlinked SQL entry {s['doc_no']} from payment: {p['description']}")
     return p["description"], False

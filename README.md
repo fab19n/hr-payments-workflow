@@ -210,7 +210,7 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    says so. The Budget page is wider than the others; when the window is too narrow for both, Already paid and the help note go under the lines. The table's TOTAL says how many lines are
    not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
    and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. No new payment can be
-   added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why). History notes each
+   added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why; **A filed month**, below, says what else is locked). History notes each
    change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
    **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
    a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
@@ -374,6 +374,20 @@ date (a company Kept in SQL Account), or else **Waiting for Oct statement**. Sta
 the next month show **Past legal deadline**, and those paid after it a note. Money received (a tenant's rent, say) is set
 up on the Recurring page as **Money in**; it is counted apart from the payments and is never in the Budget.
 
+**SQL vouchers and the amount** (a company Kept in SQL Account). A blank or estimated amount is filled from the SQL
+voucher linked to it, and an amount SQL put there follows the total as more vouchers are linked (two statutory vouchers
+for one payment, say). An amount you typed, or one a recurring payment plans as fixed, is never replaced. When the linked
+vouchers don't add up to the amount, the payment says so ("Entered here RM 1,200.00, but SQL PV2612-014 pays
+RM 1,000.00: RM 200.00 less in SQL.") and its row in the register is marked **SQL differs**. It only informs. A payment
+in another currency is not compared.
+
+**A filed month** (a company Kept in SQL Account). Its payments can't be changed or removed until it is reopened: not in
+the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, nor by explaining or undoing a bank line by
+hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
+is (a bank line on a payment whose paid date and amount were typed) goes through. What the app matches by itself still
+reaches a filed month: a bank statement import and **Match again**, an SQL import or **Create payments** linking a
+voucher, and a bank account added in Setup (payments with no account are set to the first one).
+
 ## Developer notes
 
 - Python 3.14 with a private environment in `.venv` (see `requirements.txt`).
@@ -432,7 +446,7 @@ up on the Recurring page as **Money in**; it is counted apart from the payments 
   accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on

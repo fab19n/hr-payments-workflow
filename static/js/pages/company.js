@@ -115,12 +115,14 @@ function regRow(d, p, canPick, picked) {
   const docs = p.required.map(dt => docChip(p, dt)).join(" ") +
     (d.entity.uses_sql && p.paid_date && (p.not_in_sql || !sqlShown) ? ` <span class="chip ${p.not_in_sql ? "need" : "have"}" title="${esc(p.sql_ref || "Not recorded in SQL yet")}">${p.not_in_sql ? "·" : "✓"} SQL</span>` : "");
   const est = p.amount_is_estimate ? ` <span class="pill grey" title="${d.entity.uses_sql ? "Planned figure. The SQL voucher or bank line replaces it." : "Planned figure. The bank line replaces it."}">estimate</span>` : "";
+  // The linked SQL vouchers don't add up to the amount: marked here, the reason in the payment (and read out, or on hover).
+  const differs = p.sql_difference ? `<div class="note warn sql-diff" title="${esc(p.sql_difference)}">SQL differs<span class="sr-only">: ${esc(p.sql_difference)}</span></div>` : "";
   return `<tr class="click${picked ? " picked" : ""}" id="pay-${p.id}" data-payment="${p.id}">
     ${canPick ? `<td class="reg-pick"><input type="checkbox" data-reg-pick="${p.id}" ${picked ? "checked " : ""}aria-label="Select ${esc(p.description)}"></td>` : ""}
     <td><button type="button" class="pname" data-payment="${p.id}" aria-haspopup="dialog">${esc(p.description)}</button>${est}${p.notes ? `<div class="note">${esc(p.notes)}</div>` : ""}${payrollLink(d, p)}</td>
     <td class="muted">${esc(state.meta.categories[p.category] || p.category)}</td>
     <td class="nowrap">${p.paid_date ? shortDate(p.paid_date) : ""}</td>
-    <td class="num">${signed(p.amount, p.currency, p.direction)}${estimateShort(p) ? `<div class="note">Estimated ${money(p.planned_amount, p.currency)}</div>` : ""}</td>
+    <td class="num">${signed(p.amount, p.currency, p.direction)}${estimateShort(p) ? `<div class="note">Estimated ${money(p.planned_amount, p.currency)}</div>` : ""}${differs}</td>
     <td>${docs}</td><td>${statusPill(p)}${late}</td></tr>`;
 }
 function regSortTh(k, label, cls) {

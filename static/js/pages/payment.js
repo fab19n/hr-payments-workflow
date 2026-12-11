@@ -263,9 +263,10 @@ function pdLinked(p, ro) {
     const rows = v.map(x => `<div class="pd-link-row"><span class="mono">${esc(x.doc_no)}${x.kind === "invoice" ? " (invoice)" : ""} · ${esc(shortDate(x.doc_date))} · ${x.direction && x.direction !== p.direction ? "−" : ""}${esc(money(x.amount, cur))}</span>
       ${ro ? "" : `<button type="button" class="ghost small" data-sql-unlink="${x.id}" aria-label="Unlink ${esc(x.doc_no)}">Unlink</button>`}</div>`).join("");
     const changed = (p.sql_changed || []).map(c => `<div class="pd-changed" role="note">${icon("alert")}<span>${esc(c.doc_no)} changed in SQL ${esc(c.words)}${c.version ? ` (version ${esc(c.version)})` : ""}. Move the link on the SQL import page to follow it.</span></div>`).join("");
+    const differs = p.sql_difference ? `<div class="pd-changed pd-sqldiff" role="note">${icon("alert")}<span>${esc(p.sql_difference)}</span></div>` : "";
     const einv = p.evidence.einvoice && !p.required.includes("einvoice") ? `<div class="note chip have ev">✓ ${esc(p.evidence.einvoice.text)}</div>` : "";
     sql = `<div class="pd-box"><div class="pd-box-h">${icon("database")}<h4>SQL Account</h4>${v.length ? "" : `<a href="${pageAddr("sql", d)}">Find an SQL entry</a>`}</div>
-      ${v.length ? rows + changed + einv + (ro ? "" : `<div class="note">Linked by mistake? Unlink puts the voucher back under SQL entries not linked, and the amount and paid date back to what they were.</div>`)
+      ${v.length ? rows + differs + changed + einv + (ro ? "" : `<div class="note">Linked by mistake? Unlink puts the voucher back under SQL entries not linked, and the amount and paid date back to what they were.</div>`)
         : `<div class="note">No SQL voucher is linked to this payment.</div>`}</div>`;
   }
   const total = p.bank_total || 0, gap = p.amount == null || estimateShort(p) ? 0 : p.amount - total;
