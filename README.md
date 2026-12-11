@@ -118,7 +118,7 @@ account. The charts are read apart from the cards, which don't wait for them.
 ## Search
 
 **Ctrl K** (Cmd K on a Mac), or the search box at the top of every page, opens search over this PC's records: payments
-(by description, payee, type, PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
+(by description, payee, type, our voucher no., SQL's PV no., bank or e-Invoice reference, or amount: 1163.2, 1163.20 and 1,163.20 all find
 RM 1,163.20), bank lines (description, date, amount, account), SQL documents (doc no., description, payee, code, cheque
 no., amount), documents filed on a payment or a checklist item (by file name), checklist items, Recurring payments (by
 name and description) and Setup records. Every word typed must match, in capitals or small letters (accented letters
@@ -210,7 +210,7 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    says so. The Budget page is wider than the others; when the window is too narrow for both, Already paid and the help note go under the lines. The table's TOTAL says how many lines are
    not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
    and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. No new payment can be
-   added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why). History notes each
+   added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why; **A filed month**, below, says what else is locked). History notes each
    change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
    **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
    a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
@@ -374,6 +374,62 @@ date (a company Kept in SQL Account), or else **Waiting for Oct statement**. Sta
 the next month show **Past legal deadline**, and those paid after it a note. Money received (a tenant's rent, say) is set
 up on the Recurring page as **Money in**; it is counted apart from the payments and is never in the Budget.
 
+**SQL vouchers and the amount** (a company Kept in SQL Account). A blank or estimated amount is filled from the SQL
+voucher linked to it, and an amount SQL put there follows the total as more vouchers are linked (two statutory vouchers
+for one payment, say). An amount you typed, or one a recurring payment plans as fixed, is never replaced. When the linked
+vouchers don't add up to the amount, the payment says so ("Entered here RM 1,200.00, but SQL PV2612-014 pays
+RM 1,000.00: RM 200.00 less in SQL.") and its row in the register is marked **SQL differs**. It only informs. A payment
+in another currency is not compared.
+
+**Our voucher numbers** (a company Kept in SQL Account). Every payment gets our own number when it is created, by
+whatever creates it (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review
+screen, an SQL entry, **Create payments**): **PV2612-001** for money paid out, **OR2612-001** for money received, counted
+from 1 each month for each kind and company, by the month of its voucher date, three digits and on past 999. The voucher
+date is the paid date it is created with, else its due date; **Add payment** shows it as **Voucher date** (following the due
+date, today when that is blank, until you change it) with the likely next number beside it ("PV2612-004, given when you
+save"). A number never changes once given, whatever happens to the payment's dates, month, amount or SQL voucher, and is
+never given again: removing a payment (Remove, Undo of the add, a payment taken off with its bank line or SQL entry, a
+recurring payment that no longer falls due) cancels its number, which stays on record with the payment's date, amount,
+description and why. A refused or previewed change uses none. The highest number of each series is also kept in
+`voucher-numbers.json` beside `records.db`, so a records file restored from a backup counts on from there and never gives a
+number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
+never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
+sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
+are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none. A voucher number
+(ours or SQL's) is never broken over two lines at its hyphen, wherever it is shown.
+
+**Account lines** (a company Kept in SQL Account; update 51). The payment dialog and **Add payment** have **Account lines**:
+**Booked to one account** (pick the account from the company's chart, by code or name, and an optional description; it gives
+two lines, that account and the bank account's account code, the right way round for money paid out or received, and they
+follow the payment's amount and bank account whatever changes them), **Split** (a grid of lines: account, description,
+debit, credit, with running Debit, Credit and Difference; a table where there is room for it, else each line is a
+small block of its own, the account on its own row, then the description, then Debit and Credit side by side, so it never
+scrolls sideways) or **Not yet** (a payment may be saved with no lines). Lines that
+don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
+payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
+account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment moved to a bank
+account with no code (or to none) keeps its bank's line on the old code, and the dialog says which code it is still on. A
+line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
+Amounts may be typed with thousands commas (1,250.00). A payment created by any
+route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
+entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
+recurring payment; else those of an earlier payment of the same type with the same description or payee; else the account
+lines of the latest SQL voucher linked to such a payment; else none. Nothing else is guessed, and each filled line says
+where it came from. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
+Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
+too), which are copied when the payment is saved; what is typed there is never written into the console's log. A
+filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
+offers an Undo. An account a line uses can't be deleted or have its code changed in Setup's chart. The lines are kept in
+their own records, never in SQL's books here: nothing reads them in Books, the Overview, Next up, the bell or search.
+
+**A filed month** (a company Kept in SQL Account). Its payments can't be changed or removed until it is reopened: not in
+the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, nor by explaining or undoing a bank line by
+hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
+is (a bank line on a payment whose paid date and amount were typed) goes through. What still reaches a filed month: a
+bank statement import and **Match again**, an SQL import linking a voucher (also to a payment you pick in its preview),
+**Create payments** linking a voucher whose number was typed in, and a bank account added in Setup (payments with no
+account are set to the first one).
+
 ## Developer notes
 
 - Python 3.14 with a private environment in `.venv` (see `requirements.txt`).
@@ -429,12 +485,12 @@ up on the Recurring page as **Money in**; it is counted apart from the payments 
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test and zakat_amounts_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

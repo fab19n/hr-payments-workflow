@@ -206,7 +206,7 @@ function ledgerHtml(d) {
     const row = r => {
       if (r.kind === "year_start") return `<tr class="books-reset"><td data-label="Date">${esc(shortDate(r.date))}</td><td></td><td></td><td>${esc(r.description)}</td><td class="num" data-label="Debit">${rmCell(r.dr_sen)}</td><td class="num" data-label="Credit">${rmCell(r.cr_sen)}</td><td class="num" data-label="Balance">${drCr(r.balance_sen)}</td></tr>`;
       const key = `${a.code}|${r.doc_no}`, open = r.origin === "sql" && B.open === key && state.bkDocs?.[r.doc_no];
-      return `<tr><td data-label="Date">${esc(shortDate(r.date))}</td><td>${r.origin === "sql" ? bkDocBtn(r.doc_no, key, !!open) : `<span class="mono">${esc(r.doc_no)}</span>`}</td><td data-label="Book">${esc(BOOK_NAMES[r.book] || r.book || "")}</td>
+      return `<tr><td data-label="Date">${esc(shortDate(r.date))}</td><td>${r.origin === "sql" ? bkDocBtn(r.doc_no, key, !!open) : `<span class="mono">${escNb(r.doc_no)}</span>`}</td><td data-label="Book">${esc(BOOK_NAMES[r.book] || r.book || "")}</td>
           <td>${esc(r.description || "")}</td><td class="num" data-label="Debit">${rmCell(r.dr_sen)}</td><td class="num" data-label="Credit">${rmCell(r.cr_sen)}</td><td class="num" data-label="Balance">${drCr(r.balance_sen)}</td></tr>${open ? bkDocRow(7, state.bkDocs[r.doc_no]) : ""}`;
     };
     return `<article class="card-in bk-acct" aria-labelledby="bl-a-${ai}"><div class="row spread"><h3 id="bl-a-${ai}" tabindex="-1"><span class="mono">${esc(a.code)}</span> ${esc(a.name || "")}${a.name_from === "printed" || !a.name ? ` <span class="pill warn">Not in chart</span>` : ""}</h3>

@@ -93,7 +93,7 @@ function statutoryHtml(d) {
   const fix = e.uses_sql ? "Correct it in SQL Account with a journal moving the amount to the right account, then fetch again." : "Correct it with a journal moving the amount to the right account.";
   const mis = (d.postings || []).length ? `<div class="banner warn" role="group" aria-label="Employer's share on another account"><b>Employer's share on another account</b>${d.postings.map(p => {
       const key = `mp|${p.doc_no}`, on = open === key && state.bkDocs?.[p.doc_no];
-      return `<span>${p.origin === "sql" ? bkDocBtn(p.doc_no, key, !!on) : `<span class="mono">${esc(p.doc_no)}</span>`} ${esc(p.text.slice(p.doc_no.length))}${p.before_tracking ? ` <span class="pill grey">Before tracking</span>` : ""}</span>${on ? `<div role="region" aria-label="The account lines of ${esc(p.doc_no)}">${ledgerDocView(state.bkDocs[p.doc_no])}</div>` : ""}`;
+      return `<span>${p.origin === "sql" ? bkDocBtn(p.doc_no, key, !!on) : `<span class="mono">${escNb(p.doc_no)}</span>`} ${esc(p.text.slice(p.doc_no.length))}${p.before_tracking ? ` <span class="pill grey">Before tracking</span>` : ""}</span>${on ? `<div role="region" aria-label="The account lines of ${esc(p.doc_no)}">${ledgerDocView(state.bkDocs[p.doc_no])}</div>` : ""}`;
     }).join("")}<span>${esc(fix)}</span></div>` : "";
   const legend = `<details class="st-legend"><summary>What the statuses mean</summary><ul>${ST_LEGEND.map(([n, t]) => `<li><b>${esc(n)}</b>: ${esc(t)}</li>`).join("")}</ul></details>`;
   const cards = [];
@@ -116,7 +116,7 @@ const stOff = o => `<div class="card-in st-off" aria-labelledby="bsx-c-${esc(o.k
 function stCard(d, a) {
   const S = state.stat || {}, net = a.kind === "net", hasEmp = !!a.employer_code || !net, span = hasEmp ? 9 : 8, open = S.open;
   const btn = (x, m) => {
-    if (x.origin !== "sql") return `<span class="mono">${esc(x.doc_no)}</span>`;
+    if (x.origin !== "sql") return `<span class="mono">${escNb(x.doc_no)}</span>`;
     const key = `${a.id}|${m.month}|${x.doc_no}`;
     return bkDocBtn(x.doc_no, key, open === key && !!state.bkDocs?.[x.doc_no]);
   };
@@ -171,7 +171,7 @@ function stCard(d, a) {
 // the debits that clear it), listed apart: the check leaves them out.
 function stOther(a) {
   if (!a.other || !a.other.length) return "";
-  const rows = a.other.map(x => `<tr><td data-label="Date">${esc(fmtDate(x.date))}</td><td data-label="Document"><span class="mono">${esc(x.doc_no)}</span></td><td data-label="Description">${esc(x.description || "")}</td>
+  const rows = a.other.map(x => `<tr><td data-label="Date">${esc(fmtDate(x.date))}</td><td data-label="Document"><span class="mono">${escNb(x.doc_no)}</span></td><td data-label="Description">${esc(x.description || "")}</td>
     <td class="num" data-label="Credit">${x.amount_sen > 0 ? rmPlain(x.amount_sen) : ""}</td><td class="num" data-label="Debit">${x.amount_sen < 0 ? rmPlain(-x.amount_sen) : ""}</td></tr>`).join("");
   return `<details class="st-other"><summary>Other entries on this account (${a.other.length})</summary><p class="note">${esc(a.other_text || "")}</p>
     <div class="tbl-wrap"><table class="st-table"><caption class="sr-only">Other entries on ${esc(a.payable_code)}, not net pay</caption><thead><tr><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Description</th><th scope="col" class="num">Credit</th><th scope="col" class="num">Debit</th></tr></thead>

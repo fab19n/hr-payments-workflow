@@ -564,6 +564,23 @@ def sheet_values(ws):
     return out
 
 
+def report_sheets(wb):
+    """The month report's sheets as values, our voucher numbers (update 50) left out: the update numbers only the payments
+    of its own month and later, so records made before it and after it differ there by design (voucher_numbers_test checks
+    them). So the Payments sheet is compared without its Our no. column, with SQL's column under its old name."""
+    out = {}
+    for ws in wb.worksheets:
+        if ws.title == "Voucher numbers":
+            continue
+        rows = sheet_values(ws)
+        if ws.title == "Payments" and rows and "Our no." in rows[0]:
+            i = rows[0].index("Our no.")
+            rows = [r[:i] + r[i + 1:] for r in rows]
+            rows[0] = ["SQL voucher no." if h == "SQL no." else h for h in rows[0]]
+        out[ws.title] = rows
+    return out
+
+
 def month_view(eid, month):
     """The month page of a company (GET /api/month), reduced to the keys it had before."""
     v = j("get", f"/api/month?entity={eid}&month={month}")
@@ -629,7 +646,7 @@ def snapshot():
             ent = con.execute("SELECT * FROM entities WHERE id = ?", (eid,)).fetchone()
             for month in MONTHS:
                 wb = reports.month_workbook(con, ent, month)
-                s["reports"][f"{eid}:{month}"] = {ws.title: sheet_values(ws) for ws in wb.worksheets}
+                s["reports"][f"{eid}:{month}"] = report_sheets(wb)
                 pays, tasks, _ = reports._gather(con, ent, month)
                 s["gather"][f"{eid}:{month}"] = {
                     "payments": [{"id": x["p"]["id"], **pick(x, ("status", "word", "flag", "missing", "on_file", "sql", "bank"))} for x in pays],

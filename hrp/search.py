@@ -5,7 +5,8 @@ query_only: it writes nothing, arms nothing and raises no event. The query is ne
 line for /api/search is written without it (app._QuietSearch).
 
 What is searched, kind by kind, in the order the palette groups them (KINDS):
-  - Payments: description, payee name, payment type, PV no. (sql_ref), bank and e-Invoice references, amount. Never the
+  - Payments: description, payee name, payment type, our voucher no. (vouchers.py), SQL's PV no. (sql_ref), bank and
+    e-Invoice references, amount. Never the
     notes (free text that can hold an IC or bank number).
   - (Requests and Staff come with slices 11 and 12: their kinds go in KINDS here, in that place.)
   - Bank lines: description, date, amount, the account's label. Never the account number.
@@ -46,7 +47,7 @@ row's (nextup._row), so the palette opens it with goTo; a Setup record's go is {
 import re
 from datetime import date
 
-from . import auditread, budget, db, rulebook
+from . import auditread, budget, db, rulebook, vouchers
 
 FOUND_MAX = 200     # found is exact up to this
 SHOW = 12           # rows given per kind
@@ -178,27 +179,41 @@ def _money(n, currency):
 def k_payments(sc, words, q):
     if not sc.ids:
         return [], False
-    hay = _hay("p.description", "pe.name", "pt.label", "p.sql_ref", "p.bank_ref", "p.einvoice_ref")
-    where, args = _match(hay, words, "p.amount")
+    # Our voucher no. (vouchers.py, update 50) is matched by a word that isn't an amount (PV2612-004, 2612-004), never by one
+    # that is (an amount word like 31 or 0 would find every number holding those digits); an exact SQL, bank or e-Invoice code
+    # ranks above an exact number of ours, as SQL's own numbers look the same.
+    ours = vouchers.ready(sc.con)
+    base = ("p.description", "pe.name", "pt.label", "p.sql_ref", "p.bank_ref", "p.einvoice_ref")
+    hay, hay_ours = _hay(*base), _hay(*base, "vn.voucher_no") if ours else _hay(*base)
+    where, args = [], []
+    for w in words:
+        cond, a = _match(hay if AMOUNT_RE.match(w) else hay_ours, [w], "p.amount")
+        where.append(cond)
+        args += a
+    where = " AND ".join(where) or "1"
     mon = "AND p.month = ?" if sc.month else ""
     exact = [_fold(f"TRIM(COALESCE(p.{col}, ''))", q.strip()) for col in ("sql_ref", "bank_ref", "einvoice_ref")]  # an exact code ranks first
+    own = _fold("TRIM(COALESCE(vn.voucher_no, ''))", q.strip()) if ours else None
 
     def keep(p):
         private = _private_payment(sc, p)
         label = p["type_label"] or sc.R.label(p["category"])
-        if private and not _text_has([p["description"], p["payee_name"], label, p["sql_ref"], p["bank_ref"], p["einvoice_ref"]], words):
+        texts = [p["description"], p["payee_name"], label, p["sql_ref"], p["bank_ref"], p["einvoice_ref"]]
+        if private and not all(_text_has(texts if AMOUNT_RE.match(w) else texts + [p["voucher_no"]], [w]) for w in words):
             return None
         sub = label if private or p["amount"] is None else " · ".join(x for x in [_money(p["amount"], p["currency"]), p["sql_ref"]] if x)
         r = _row("payment", p["id"], p["description"], sub, "payment", p["entity_id"], sc, p["month"], private=private,
                  go={"view": "entity", "entity_id": p["entity_id"], "month": p["month"], "payment_id": p["id"]},
                  codes=(p["sql_ref"], p["bank_ref"], p["einvoice_ref"]))
+        r["_ours"] = p["voucher_no"]
         r["_rec"] = p
         return r
-    return _read_kept(sc, f"""SELECT p.*, pe.name AS payee_name, pt.label AS type_label FROM payments p
-            LEFT JOIN payees pe ON pe.id = p.payee_id LEFT JOIN payment_types pt ON pt.key = p.category
+    join = "LEFT JOIN voucher_numbers vn ON vn.payment_id = p.id AND vn.cancelled_at IS NULL" if ours else ""
+    return _read_kept(sc, f"""SELECT p.*, pe.name AS payee_name, pt.label AS type_label, {"vn.voucher_no" if ours else "NULL"} AS voucher_no
+            FROM payments p LEFT JOIN payees pe ON pe.id = p.payee_id LEFT JOIN payment_types pt ON pt.key = p.category {join}
             WHERE p.entity_id IN {_in(sc.ids)} {mon} AND {where}
-            ORDER BY ({" OR ".join(e + " = ?" for e, _ in exact)}) DESC, p.month DESC, p.id DESC""",
-                      ([sc.month] if sc.month else []) + args + [a for _, a in exact], keep)
+            ORDER BY ({" OR ".join(e + " = ?" for e, _ in exact)}) DESC{f", ({own[0]} = ?) DESC" if own else ""}, p.month DESC, p.id DESC""",
+                      ([sc.month] if sc.month else []) + args + [a for _, a in exact] + ([own[1]] if own else []), keep)
 
 
 def chip_payment(sc, r):
@@ -513,6 +528,8 @@ def _tier(r, ql, first):
     t = (r["title"] or "").lower()
     if any(c and str(c).strip().lower() == ql for c in r["_codes"]):
         return 0
+    if r.get("_ours") and r["_ours"].lower() == ql:  # our voucher no., after SQL's own code that looks the same
+        return 0.5
     if t.startswith(ql):
         return 1
     if first and any(w.startswith(first) for w in _WORD_SPLIT.split(t) if w):
@@ -576,7 +593,7 @@ def search(con, q, entity_id=None, month=None, today=None):
         if "chips" in k:
             k["chips"](sc, shown)
         for r in shown:
-            for x in ("_codes", "_last", "_rec"):
+            for x in ("_codes", "_last", "_rec", "_ours"):
                 r.pop(x, None)
         out["groups"].append({"kind": k["kind"], "label": k["label"], "found": min(len(rows), FOUND_MAX), "more": more,
                               "rows": shown})

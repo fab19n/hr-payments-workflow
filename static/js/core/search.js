@@ -123,7 +123,19 @@ function cpTitle(title, q) {
   const t = String(title ?? ""), low = t.toLowerCase(), words = q.trim().toLowerCase();
   let at = words ? low.indexOf(words) : -1, len = words.length;
   if (at < 0 && words) { const w = words.split(/\s+/)[0]; at = low.indexOf(w); len = w.length; }
-  return at < 0 ? esc(t) : `${esc(t.slice(0, at))}<b>${esc(t.slice(at, at + len))}</b>${esc(t.slice(at + len))}`;
+  // a slice of the title, with the part of it found bolded
+  const piece = (a, b) => {
+    const s = Math.max(a, at), e = Math.min(b, at + len);
+    return at < 0 || s >= e ? esc(t.slice(a, b)) : `${esc(t.slice(a, s))}<b>${esc(t.slice(s, e))}</b>${esc(t.slice(e, b))}`;
+  };
+  // a voucher no. or date in it is kept whole (escNb, core/base.js), even with only part of it bolded
+  let out = "", i = 0;
+  for (const m of t.matchAll(NB_CODE)) {
+    if (!nbCode(m[0])) continue;
+    out += piece(i, m.index) + `<span class="nb">${piece(m.index, m.index + m[0].length)}</span>`;
+    i = m.index + m[0].length;
+  }
+  return out + piece(i, t.length);
 }
 const CP_TONE = { bad: "bad", warn: "warn", ok: "ok" };
 // Where a result or a Go to row opens, as a link (a new tab, Copy link address): none for an action, which has no address.
@@ -136,7 +148,7 @@ function cpRowHtml(r, i) {
   const sub = [r.sub, where].filter(Boolean).join(" · ");
   const chip = r.chip ? `<span class="pill ${r.tone === "muted" || !CP_TONE[r.tone] ? "grey" : r.tone}">${esc(r.chip)}</span>` : "";
   return `<${tag} role="option"${href ? ` href="${esc(href)}" tabindex="-1"` : ""} id="cp-opt-${i}" class="cp-opt" aria-selected="${on}" data-cp-i="${i}"><span class="cp-tile ${tone}">${icon(r.glyph || "search")}</span>`
-    + `<span class="cp-words"><span class="cp-line"><span class="cp-title">${cpTitle(r.title, CP.q)}</span>${chip}</span>${sub ? `<span class="cp-sub">${esc(sub)}</span>` : ""}</span>`
+    + `<span class="cp-words"><span class="cp-line"><span class="cp-title">${cpTitle(r.title, CP.q)}</span>${chip}</span>${sub ? `<span class="cp-sub">${escNb(sub)}</span>` : ""}</span>`
     + `<kbd class="cp-kbd cp-enter" aria-hidden="true">Enter</kbd></${tag}>`;  // shown on the selected row only (app.css)
 }
 // The groups to show now, with their rows, and the counts for the many-rows line: {groups, found, more, shown}.

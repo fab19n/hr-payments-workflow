@@ -59,7 +59,7 @@ function clItem(d, t, ro) {
   const files = t.documents.map(x => `<span class="chip file">${icon("document")}<a href="/api/documents/${x.id}/file" target="_blank">${esc(docLabel(x.doc_type))}: ${esc(x.original_name)}</a>${x.from_check ? `<span class="chip-note">· Uploaded on HR › Payroll › Workbook check</span>` : ""}
         ${!up ? "" : x.from_check ? "" : `<button class="link" data-task-upload="${t.id}" data-type="${x.doc_type}" data-replaces="${x.id}" data-name="${esc(x.original_name)}">Replace</button>`}
         ${up ? `<button class="link" data-remove-doc="${x.id}" data-name="${esc(x.original_name)}">Remove</button>` : ""}</span>`).join("") +
-    t.sql_docs.map(x => `<span class="chip have" title="From SQL">SQL ${esc(x.doc_no)} · ${money(x.amount)}${x.taken_back_by ? ` · e-Invoice cancelled by ${esc(x.taken_back_by)}`
+    t.sql_docs.map(x => `<span class="chip have" title="From SQL">SQL ${escNb(x.doc_no)} · ${money(x.amount)}${x.taken_back_by ? ` · e-Invoice cancelled by ${esc(x.taken_back_by)}`
       : x.einvoice_status ? " · e-Invoice " + esc(x.einvoice_status.split(",")[0].toLowerCase()) : ""}</span>`).join("");
   const links = t.required_docs.includes("payroll") || t.documents.some(x => x.from_check) ? `<a class="pg-link small" href="${payroll}">Open the workbook check${icon("arrow")}</a>` : "";
   const hist = t.documents.filter(x => x.earlier && x.earlier.length).map(x => {

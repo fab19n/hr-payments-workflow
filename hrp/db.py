@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS payments (
   amount REAL, currency TEXT NOT NULL DEFAULT 'MYR', amount_is_estimate INTEGER NOT NULL DEFAULT 0,
   due_date TEXT NOT NULL, paid_date TEXT, bank_ref TEXT, sql_ref TEXT, einvoice_ref TEXT,
   direction TEXT NOT NULL DEFAULT 'out', notes TEXT, created_at TEXT NOT NULL,
-  paid_source TEXT, planned_amount REAL, planned_is_estimate INTEGER, difference_note TEXT, undo_link TEXT
+  paid_source TEXT, planned_amount REAL, planned_is_estimate INTEGER, difference_note TEXT, undo_link TEXT,
+  amount_from_sql INTEGER
 );
 CREATE TABLE IF NOT EXISTS documents (
   id INTEGER PRIMARY KEY, payment_id INTEGER REFERENCES payments(id), task_id INTEGER REFERENCES tasks(id),
@@ -415,6 +416,23 @@ MIGRATIONS = [
     #     holds no values (the values put back are read from the trail's own rows) and is kept out of the trail, as the
     #     undo itself is an entry of its own there. Starts empty. Nothing else in the records changes.
     lambda con: _undo_offers(con),
+    # 49. Whether a payment's amount is SQL's (1: Create payment or a linked voucher put it there) or a person's or a plan's
+    #     (0). SQL's vouchers may change the first as more are linked, never the second. One column, empty on the payments
+    #     there are: for those it is worked out when a voucher is next linked or unlinked (app._made_from_sql). Nothing in
+    #     the records changes.
+    lambda con: add_column(con, "payments", "amount_from_sql", "INTEGER"),
+    # 50. Our own voucher numbers (hrp/vouchers.py) for the payments of a company kept in SQL Account: PV2612-001 for money
+    #     paid out, OR2612-001 for money received, counted per company, kind and month of the voucher date, given when a
+    #     payment is created and never given twice. A voucher date a payment may be created with (payments.voucher_date,
+    #     empty), the series and the numbers, then a number for each payment whose voucher date (paid date, else due
+    #     date) is in the current calendar month or later, in order of that date and of when it was added. Earlier
+    #     payments get none. Nothing else in the records changes.
+    lambda con: _vouchers(con),
+    # 51. Account lines on payments (hrp/acctlines.py) for a company kept in SQL Account: each payment's own note of the
+    #     accounts it is booked to, debit and credit, from the company's chart. Kept in their own table, never in SQL's
+    #     books (ledger_docs, ledger_lines), so nothing typed here counts in any report. Starts empty, with the triggers
+    #     that move a two-line entry with its payment's amount and bank account. Nothing else in the records changes.
+    lambda con: _acctlines(con),
 ]
 
 
@@ -611,6 +629,16 @@ def _undo_offers(con):
     undo.install(con)
 
 
+def _vouchers(con):
+    from . import vouchers
+    vouchers.install(con)
+
+
+def _acctlines(con):
+    from . import acctlines
+    acctlines.install(con)
+
+
 def _statutory_kinds(con):
     from . import statutory
     statutory.widen_kinds(con)
@@ -707,6 +735,8 @@ def init():
     con.disarm()
     appsettings.load(con)
     trail = audit.startup(con)
+    from . import vouchers
+    vouchers.count_on(con)  # a records.db restored from a backup counts its voucher numbers on from the records folder's note
     if not con.execute("SELECT 1 FROM entities").fetchone() and SEED_PATH.exists():
         con.arm("seed", "Loaded starting data from seed.json")
         load_seed(con, json.loads(SEED_PATH.read_text(encoding="utf-8")))
@@ -1190,7 +1220,7 @@ def sync_payee(con, old, new, today=None, was_plans=None):
                 kept.append(f"{label}: {p['description']}, due {day_label(p['due_date'])}, probably paid already")
             elif not want:
                 from . import budget
-                budget.delete_payments(con, [p["id"]])
+                budget.delete_payments(con, [p["id"]], f"Removed: its recurring payment changed ({_not_due_why(new, month)})")
                 changes.append(f"{label}: removed {p['description']} ({_not_due_why(new, month)})")
             else:
                 con.execute(f"UPDATE payments SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), p["id"]))

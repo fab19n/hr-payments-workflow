@@ -118,7 +118,7 @@ def _ref(off, tbl=None):
 # reverses: (c, offer, entry rows) -> extra words or None
 
 def _rev_payment_gone(c, off, rows):
-    _web()._delete_payment(c, int(_ref(off, "payments")["key"]))
+    _web()._delete_payment(c, int(_ref(off, "payments")["key"]), "Removed: Undo of the payment added")
 
 
 def _rev_payment_details(c, off, rows):
@@ -129,6 +129,14 @@ def _rev_payment_details(c, off, rows):
     web = _web()
     back = {k: before.get(k) for k in web.PAY_FIELDS if k in before and before.get(k) != after.get(k)}
     web._update_payment(c, int(key), back)
+
+
+def _rev_lines(c, off, rows):
+    """The account lines of a payment put back as they were before the save (acctlines.put_back), through the dialog's own
+    checks (a filed month refuses it)."""
+    pid = int(_ref(off, "payments")["key"])
+    images = {r["row_key"]: _first_before(rows, "payment_lines", r["row_key"]) for r in rows if r["tbl"] == "payment_lines"}
+    _web()._restore_lines(c, pid, images)
 
 
 def _rev_line(c, off, rows):
@@ -280,6 +288,9 @@ def _check_bare(c, off, rows):
     voucher or budget line other than the one the change itself linked, and no other record naming it."""
     pid = int(_ref(off, "payments")["key"])
     own_lines = {int(r["row_key"]) for r in rows if r["tbl"] == "budget_lines"}
+    own_acct = {int(r["row_key"]) for r in rows if r["tbl"] == "payment_lines"}
+    if audit._exists(c, "payment_lines") and {r[0] for r in c.execute("SELECT id FROM payment_lines WHERE payment_id = ?", (pid,))} - own_acct:
+        raise Refused(f"Account lines were saved on this payment since, so it can't be undone here. Remove it from its page. {NOTHING}")
     for sql in ("SELECT 1 FROM documents WHERE payment_id = ?", "SELECT 1 FROM sql_entries WHERE payment_id = ?",
                 "SELECT 1 FROM statement_lines WHERE payment_id = ? OR undone_payment_id = ?",
                 f"SELECT 1 FROM {db.line_links(c)} WHERE payment_id = ?"):
@@ -290,7 +301,7 @@ def _check_bare(c, off, rows):
         raise Refused(PUT_ON)
     # any other record that names a payment (a backstop for references added later)
     for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
-        if t in ("budget_lines", "payments"):
+        if t in ("budget_lines", "payments", "payment_lines"):  # its own lines (above), removed with it
             continue
         for fk in c.execute(f"PRAGMA foreign_key_list({audit._q(t)})").fetchall():
             if fk[2] == "payments" and c.execute(f"SELECT 1 FROM {audit._q(t)} WHERE {audit._q(fk[3])} = ? LIMIT 1", (pid,)).fetchone():
@@ -310,6 +321,13 @@ def _check_details(c, off, rows):
                 raise Refused(PUT_ON)
 
 
+def _check_lines(c, off, rows):
+    """The payment the lines are on is still there."""
+    pid = int(_ref(off, "payments")["key"])
+    if not c.execute("SELECT 1 FROM payments WHERE id = ?", (pid,)).fetchone():
+        raise Refused(f"This payment is no longer in the records. {NOTHING}", 404)
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -323,14 +341,23 @@ def _k(words, tables, watch, reverse, exact=True, own=False, check=None, setup=F
 
 
 SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
+VOUCHER_TABLES = ("voucher_numbers", "voucher_series")
+LINE_TABLES = ("payment_lines",)
 KINDS = {
-    "payment.added": _k("payment added", ("payments", "budget_lines"), ("payments", "budget_lines"), _rev_payment_gone, check=_check_bare),
-    "payee.to_month": _k("payment added to the month", ("payments",), ("payments",), _rev_payment_gone, check=_check_bare),
+    # (a payment added is given its voucher number in the same save: voucher_numbers and voucher_series, which the Undo cancels, never
+    # deletes, so they are not watched. Its account lines, filled or chosen in the same save, are removed with it: watched, so lines
+    # changed since are never removed without a word)
+    "payment.added": _k("payment added", ("payments", "budget_lines") + VOUCHER_TABLES + LINE_TABLES, ("payments", "budget_lines") + LINE_TABLES,
+                        _rev_payment_gone, check=_check_bare),
+    "payee.to_month": _k("payment added to the month", ("payments",) + VOUCHER_TABLES + LINE_TABLES, ("payments",) + LINE_TABLES,
+                         _rev_payment_gone, check=_check_bare),
+    "lines.saved": _k("account lines saved", LINE_TABLES, LINE_TABLES, _rev_lines, check=_check_lines),
     "payment.details": _k("payment details saved", ("payments",), ("payments",), _rev_payment_details, check=_check_details),
     # The payment the explaining made or linked, and the budget line it put that payment on, are watched too: a payment made
     # from the line and changed since (its description, type, notes) is never removed by the Undo without a word.
-    "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines"),
-                         ("statement_lines", "statement_line_payments", "payments", "budget_lines"), _rev_line, exact=False),
+    "line.explained": _k("bank line explained", ("statement_lines", "statement_line_payments", "payments", "budget_lines") + VOUCHER_TABLES
+                         + LINE_TABLES, ("statement_lines", "statement_line_payments", "payments", "budget_lines") + LINE_TABLES, _rev_line,
+                         exact=False),
     "recon.pair": _k("No money moved pair", ("recon_pairs",), ("recon_pairs",), _rev_pair, norm=_norm_pair),
     "setup.added": _k("added", SETUP_TABLES | set(ENTITY_KIDS), SETUP_TABLES | set(ENTITY_KIDS), _rev_setup_added, own=True, setup=True),
     "statutory.added": _k("statutory accounts added", ("statutory_accounts",), ("statutory_accounts",), _rev_setup_added, own=True, setup=True),
@@ -471,7 +498,7 @@ def _filed(c, rows):
 
 
 OTHER_WORDS = {"payments": "The payment it was explained with", "budget_lines": "The budget line linked with it",
-               "statement_line_payments": "The bank line"}
+               "statement_line_payments": "The bank line", "payment_lines": "Its account lines"}
 
 
 def _since(c, K, off, rows, top):
@@ -597,6 +624,8 @@ def words(out, entry):
     if out["kind"] == "line.explained":
         what = (f"The bank line is waiting to be explained again; {out['removed']}, made from it, was removed too"
                 if out.get("removed") else "The bank line is waiting to be explained again")
+    elif out["kind"] == "lines.saved":
+        what = f"The account lines of {out['name'] or 'the payment'} are back as they were"
     elif out["kind"] == "setup.deleted":
         what = f"{out['name'] or 'The record'} is back"
     elif out["kind"] == "statutory.added" and out["n"] > 1:

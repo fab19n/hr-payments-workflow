@@ -1278,6 +1278,75 @@ td.rc-inflow { color: var(--ok); }
 .pd-wide { grid-column: 1 / -1; }
 .pd-fields .field > label, .np-body .field > label { color: var(--muted); }
 .pd-noacct { font-size: 13px; color: var(--ink-2); }
+.pd-vno { display: block; padding: 8px 0; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.pd-vno.muted { font-weight: 400; color: var(--muted); }
+.note.vno { font-variant-numeric: tabular-nums; }
+/* A voucher no. (ours, PV2612-003, or SQL's) or a date is never broken over two lines at its hyphen (escNb, core/base.js) */
+.nb, .pd-vno { white-space: nowrap; }
+/* Account lines on a payment (pages/acctlines.js) */
+.en { margin-top: 14px; }
+.en-mode { margin: 6px 0 10px; }
+.en-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.en-grid { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 4px; }
+.en-grid th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.en-grid th.num { text-align: right; }
+.en-grid td { padding: 4px 6px; border-bottom: 1px solid var(--hairline); vertical-align: middle; color: var(--ink); }
+.en-grid td.muted { color: var(--muted); }
+.en-grid input { width: 100%; min-width: 0; box-sizing: border-box; }
+.en-grid input.num { text-align: right; font-variant-numeric: tabular-nums; }
+.en-grid td.num { font-variant-numeric: tabular-nums; }
+/* The split's grid: the app's field boxes (.cell). The section is its own container (.en), so the grid is laid out for the room
+   it has, wherever it sits (the payment dialog's right column, Add payment, a phone): a table when there is room for an account,
+   a description and two amounts like 123,456.78 side by side, else each line as a small block of its own (account on its own
+   row, then the description, then Debit and Credit side by side). It never scrolls sideways. */
+.en { container: en / inline-size; }
+.en-wrap { position: relative; margin: 8px 0 4px; }
+.en-wrap .en-grid { margin: 0; }
+.en-edit { table-layout: fixed; }
+.en-edit th.en-c-d { width: 22%; }
+.en-edit th.num { width: 9.75rem; }   /* 999,999,999.99 fits whole */
+.en-edit th.en-c-x { width: 44px; }
+.en-edit input.cell { font-size: 14px; min-height: 32px; min-width: 0; }
+.en-edit input.cell.num { font-family: var(--f-mono); }
+.en-edit td.en-c-x { padding-left: 0; padding-right: 0; text-align: center; }
+.en-lab { display: none; }
+@container en (max-width: 859px) {
+  .en-edit, .en-edit tbody { display: block; }
+  .en-edit thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .en-edit tbody { display: grid; gap: 10px; }
+  .en-edit tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "a a" "d d" "dr cr";
+    gap: 8px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .en-edit td { display: block; padding: 0; border: 0; min-width: 0; }
+  .en-edit td.en-c-a { grid-area: a; }
+  /* Take away sits at the block's top right, beside the line's words, so the account's field has the full width */
+  .en-edit td.en-c-a .en-lab { display: flex; align-items: center; min-height: 32px; margin: 0 40px 3px 0; }
+  .en-edit td.en-c-d { grid-area: d; }
+  .en-edit td.en-c-dr { grid-area: dr; }
+  .en-edit td.en-c-cr { grid-area: cr; }
+  .en-edit td.en-c-x { position: absolute; top: 10px; right: 12px; }
+  .en-lab { display: block; margin-bottom: 3px; font-family: var(--f-body); font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; }
+  .en-edit input.cell { min-height: 36px; }
+}
+@container en (max-width: 419px) {   /* a phone: the block's frame gives its fields the most room it can */
+  .en-edit tr { padding: 10px 8px; }
+  .en-edit td.en-c-x { right: 6px; }
+}
+@container en (max-width: 339px) {   /* too narrow for two amounts side by side at 16px: Debit above Credit */
+  .en-edit tr { grid-template-columns: minmax(0, 1fr); grid-template-areas: "a" "d" "dr" "cr"; }
+}
+@media (max-width: 700px) {
+  .en-edit input.cell { font-size: 16px; min-height: 40px; }   /* under 16px, iPhone Safari zooms the page on each tap */
+}
+.en-filled { display: inline-block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.en-tot { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; font-size: 13px; }
+.en-tot div { display: flex; gap: 6px; }
+.en-tot dt { color: var(--muted); }
+.en-tot dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.en-tot .off dd { color: var(--bad); }
+.en-note { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--info-line); border-radius: 8px; background: var(--accent-soft); font-size: 13px; color: var(--ink); }
+.en-note > .glyph { flex: none; color: var(--accent); }
+.en-note.warn { border-color: var(--warn-line); background: var(--warn-wash); }
+.en-note.warn > .glyph { color: var(--warn); }
 .pd-movenote { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--info-line); border-radius: 10px; background: var(--accent-soft); font-size: 13px; }
 .pd-movenote > .glyph { color: var(--accent); }
 .pd-part { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--warn-line); border-radius: 12px; background: var(--warn-wash); }

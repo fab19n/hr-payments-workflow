@@ -176,11 +176,16 @@ class Connection(sqlite3.Connection):
         if self._head:
             write_head(self._head)
             self._head = None
+        from . import vouchers
+        vouchers.note_file(self)  # the highest voucher number given, kept beside records.db too
         self.mark()
         if self.ctx:  # later writes on this connection keep the same who and why, as a new entry
             self._put_token()
 
     def commit(self):
+        if self.in_transaction and self.audited():
+            from . import acctlines
+            acctlines.fill_new(self)  # the payments this save created get their account lines filled, in the same save
         if self.guard is not None and self.in_transaction:
             try:
                 self.guard.check(self)
@@ -224,6 +229,7 @@ class Connection(sqlite3.Connection):
     def rollback(self):
         super().rollback()
         self._head = None
+        self._lines_done = None  # the account lines chosen in this save went with it
         self._touch_cache = None  # what a guard read of this transaction is gone
         self._recon_signoffs = None
         if self.ctx and self.audited():
@@ -592,6 +598,10 @@ def startup(con):
     repaired = ensure_triggers(con)
     from . import ledger
     fixed = ledger.ensure_guard(con)  # outside the trail's own triggers, so put back here (and checked by verify)
+    from . import vouchers
+    fixed = fixed + vouchers.ensure(con)  # the voucher numbers' triggers, likewise
+    from . import acctlines
+    fixed = fixed + acctlines.ensure(con)  # and the account lines' (acctlines.py)
     if fixed:
         repaired = repaired + fixed
     if repaired:

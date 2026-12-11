@@ -409,7 +409,7 @@ function rvMine(l) {
   if (l.state !== "open") {
     const cur = s.account.currency, g = l.group;
     const chips = g ? g.map(p => `<span class="chip">${esc(p.description)} · ${money(Math.abs(p.part), p.currency).replace(/^\S+ /, "")}</span>`).join(" ")
-      : l.vouchers.map(x => `<span class="chip">${esc(x.doc_no)} · ${shortDate(x.doc_date)}</span>`).join(" ");
+      : l.vouchers.map(x => `<span class="chip">${escNb(x.doc_no)} · ${shortDate(x.doc_date)}</span>`).join(" ");
     const sqlNote = rvSqlNote(l, s);
     const short = l.short ? `<div class="banner warn bk-short"><span>Matched, but the amounts differ. ${g.length === 1 ? "The payment comes" : `The ${g.length} payments come`} to ${money(Math.abs(l.short.linked), cur)}, ${l.short.gap * Math.sign(l.amount) > 0
       ? `${money(Math.abs(l.short.gap), cur)} short of the line: undo, then link the rest with them.` : `${money(Math.abs(l.short.gap), cur)} over the line: undo, then link only the payments it paid.`}</span></div>` : "";

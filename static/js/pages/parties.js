@@ -139,7 +139,7 @@ function partyHtml(d) {
   const words = Object.fromEntries(d.buckets.map(b => [b.key, b.key === "brought_forward" ? "Before tracking" : b.words]));
   const doc = (r, k) => {
     if (r.doc_no == null) return "";
-    if (r.origin !== "sql") return `<span class="mono">${esc(r.doc_no)}</span>`;
+    if (r.origin !== "sql") return `<span class="mono">${escNb(r.doc_no)}</span>`;
     const key = `${k}|${r.doc_no}`;
     return bkDocBtn(r.doc_no, key, P.open === key && !!state.bkDocs?.[r.doc_no]);
   };

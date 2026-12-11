@@ -64,7 +64,7 @@ function eiSource(e, d) {
       <span class="chev${S.other ? " on" : ""}" aria-hidden="true">${icon("chevronRight")}</span>${icon("inbox")}${plural(oth.length, "other e-Invoice")} in the copy, neither issued by ${esc(e.code)} nor sent to it</button>
       ${S.other ? `<div class="tbl-wrap sq-tw" id="ei-other" role="region" aria-label="Other e-Invoices in the copy" tabindex="0"><table class="sq-tbl ei-tbl"><caption class="sr-only">Other e-Invoices in the copy</caption>
         <thead><tr><th scope="col">Issued</th><th scope="col">Doc no.</th><th scope="col">Supplier</th><th scope="col">Buyer</th><th scope="col" class="num">Amount</th><th scope="col">Status</th><th scope="col">MyInvois</th></tr></thead><tbody>
-        ${oth.map(r => `<tr><td class="nowrap">${fmtDate(r.date)}</td><td class="mono">${esc(r.doc_no)}${r.type ? `<div class="note small">${esc(r.type)}</div>` : ""}</td>
+        ${oth.map(r => `<tr><td class="nowrap">${fmtDate(r.date)}</td><td class="mono">${escNb(r.doc_no)}${r.type ? `<div class="note small">${esc(r.type)}</div>` : ""}</td>
           <td>${esc(r.supplier)}${r.supplier_tin ? `<div class="note small">${esc(r.supplier_tin)}</div>` : ""}</td><td>${esc(r.buyer)}${r.buyer_tin ? `<div class="note small">${esc(r.buyer_tin)}</div>` : ""}</td>
           <td class="num">${esc(r.currency)} ${eiAmt(r.amount)}</td><td><span class="pill ${r.status === "Valid" ? "ok" : "warn"}">${esc(r.status)}</span></td>
           <td class="mono">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(`Open ${r.doc_no} on MyInvois, opens in a new tab`)}">${esc(r.uuid)} ↗</a>` : esc(r.uuid)}</td></tr>`).join("")}
@@ -150,8 +150,8 @@ function eiDocsTable(rows, tab, caption) {
   return `<div class="tbl-wrap sq-tw" role="region" aria-label="${esc(caption)}" tabindex="0"><table class="sq-tbl ei-tbl"><caption class="sr-only">${esc(caption)}</caption>
     <thead><tr><th scope="col">Doc no.</th><th scope="col">Date</th><th scope="col">Description</th><th scope="col" class="num">${self ? "Amount" : "Amount (RM)"}</th><th scope="col">Status</th><th scope="col">MyInvois</th><th scope="col">Print</th></tr></thead><tbody>
     ${rows.map((x, i) => { const m = x.myinvois, p = x.party;
-      return `<tr id="ei-row-${i}" tabindex="-1"><td class="mono sq-no">${esc(x.doc_no)}</td><td class="nowrap">${shortDate(x.date)}</td>
-        <td>${esc(x.description)}${p.name ? `<div class="note small">${esc(p.label)}: ${esc(p.name)}${p.tin ? ` (${esc(p.tin)})` : ""}</div>` : ""}${x.paid_as ? `<div class="note small">Paid as ${esc(money(x.paid_as.amount))} by ${esc(x.paid_as.by)}</div>` : ""}${(x.also || []).length ? `<div class="note small">Also in SQL: ${esc(x.also.map(a => a.doc_no).join(", "))}</div>` : ""}</td>
+      return `<tr id="ei-row-${i}" tabindex="-1"><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.date)}</td>
+        <td>${esc(x.description)}${p.name ? `<div class="note small">${esc(p.label)}: ${esc(p.name)}${p.tin ? ` (${esc(p.tin)})` : ""}</div>` : ""}${x.paid_as ? `<div class="note small">Paid as ${esc(money(x.paid_as.amount))} by ${esc(x.paid_as.by)}</div>` : ""}${(x.also || []).length ? `<div class="note small">Also in SQL: ${escNb(x.also.map(a => a.doc_no).join(", "))}</div>` : ""}</td>
         <td class="num">${self ? `${esc(x.currency || "MYR")} ${eiAmt(x.amount)}` : eiAmt(x.amount, x.currency)}</td><td>${eiPill(x)}</td>
         <td>${m ? `<span class="mono ei-uuid">${esc(m.uuid)}</span><div class="note small">${esc([m.type, m.status].filter(Boolean).join(" · "))}${m.validated_at ? ` · validated ${esc(eiWhen(m.validated_at))}` : ""}</div>` : `<span class="muted">—</span>`}</td>
         <td id="ei-pc-${i}">${eiPdf(x)}</td></tr>`; }).join("")}</tbody></table></div>`;
@@ -164,7 +164,7 @@ function eiRecvTable(rows, caption) {
       <td class="mono">${esc(r.their || "—")}</td><td class="num">${eiAmt(r.amount, r.currency)}</td>
       <td>${r.sql_only ? eiPill({ ...r, doc_no: r.in_sql, link: null }) : `<span class="pill ${r.status === "Valid" ? "ok" : "warn"}">${icon(r.status === "Valid" ? "verified" : "clock")}${esc(r.status)}</span>`}${r.validated_at ? `<div class="note small">Validated ${esc(eiWhen(r.validated_at))}</div>` : ""}</td>
       <td class="mono">${!r.uuid ? `<span class="muted">—</span>` : r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer" title="Open it on MyInvois" aria-label="${esc(`Open the e-Invoice from ${r.party}${r.their ? " " + r.their : ""} on MyInvois, opens in a new tab`)}">${esc(r.uuid)} ↗</a>` : esc(r.uuid)}</td>
-      <td>${r.in_sql ? `<b class="mono">${esc([r.in_sql, ...(r.also || []).map(a => a.doc_no)].join(", "))}</b>${r.matched_by ? ` <span class="pill grey" title="${esc(EI_MATCH_TIP[r.matched_by] || "")}">${esc(r.matched_by)}</span>` : ""}${r.sql_only ? `<div class="note small">From SQL: no copy of MyInvois has it yet</div>` : ""}${eiUnlink({ ...r, doc_no: r.in_sql })}` : `<span class="pill warn">${icon("alert")}Not found</span>`}</td></tr>`).join("")}
+      <td>${r.in_sql ? `<b class="mono">${escNb([r.in_sql, ...(r.also || []).map(a => a.doc_no)].join(", "))}</b>${r.matched_by ? ` <span class="pill grey" title="${esc(EI_MATCH_TIP[r.matched_by] || "")}">${esc(r.matched_by)}</span>` : ""}${r.sql_only ? `<div class="note small">From SQL: no copy of MyInvois has it yet</div>` : ""}${eiUnlink({ ...r, doc_no: r.in_sql })}` : `<span class="pill warn">${icon("alert")}Not found</span>`}</td></tr>`).join("")}
     </tbody></table></div>`;
 }
 // The valid e-Invoices received that none of SQL's documents has: listed whatever month is chosen.
@@ -173,7 +173,7 @@ function eiUnbooked(d) {
   return `<div class="sq-sub"><div class="sq-grow"><h3>e-Invoices received but not found in SQL's books${u.length ? ` (${u.length})` : ""}</h3>
       <span class="note">Valid e-Invoices issued to the company${d.since ? ` from ${esc(monthName(d.since))}` : ""} that no supplier invoice or payment voucher in SQL has, by the supplier's document number, its TIN and amount, or its amount alone (a whole voucher, or one line of a claim, dated near it). Check each one: it may still have to be entered in SQL. Listed whatever month is chosen.</span></div></div>
     ${u.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl"><caption class="sr-only">e-Invoices received but not found in SQL's books</caption><thead><tr><th scope="col">Doc no.</th><th scope="col">Supplier</th><th scope="col">Supplier TIN</th><th scope="col">Issued</th><th scope="col" class="num">Total</th></tr></thead><tbody>
-      ${u.map(r => `<tr><td class="mono sq-no">${esc(r.doc_no)}</td><td>${esc(r.supplier)}</td><td class="mono">${esc(r.tin)}</td><td class="nowrap">${fmtDate(r.date)}</td><td class="num">${eiAmt(r.amount, r.currency)}</td></tr>`).join("")}</tbody></table></div>`
+      ${u.map(r => `<tr><td class="mono sq-no">${escNb(r.doc_no)}</td><td>${esc(r.supplier)}</td><td class="mono">${esc(r.tin)}</td><td class="nowrap">${fmtDate(r.date)}</td><td class="num">${eiAmt(r.amount, r.currency)}</td></tr>`).join("")}</tbody></table></div>`
       : sqNone("check", "ok", "None: every valid e-Invoice received is in SQL's books.")}`;
 }
 function eiEmptyText(d, tab) {
