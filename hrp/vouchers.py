@@ -93,7 +93,9 @@ def install(con, today=None):
     """Update 50: the voucher date a payment may be created with, the two tables and their triggers (the audit trail's
     triggers made before anything is written, so the numbers given here are recorded as this update's), then a number for
     each payment of a company kept in SQL Account whose voucher date (paid date, else due date) is in the current calendar
-    month or later, in order of that date, then of when it was added. Earlier payments get none."""
+    month or later, in order of that date, then of when it was added. Earlier payments get none. Each series first counts on
+    from the records folder's note (_raise): a copy saved before this update and put back over newer records would otherwise
+    give again the numbers those records gave."""
     from . import audit, db
     db.add_column(con, "payments", "voucher_date", "TEXT")
     for stmt in TABLES.split(";"):
@@ -101,6 +103,7 @@ def install(con, today=None):
             con.execute(stmt)
     ensure(con)
     audit.refresh(con)
+    _raise(con)  # a records.db from before this update, restored over newer records: count on from the records folder's note
     since = (today or date.today()).replace(day=1).isoformat()
     for p in con.execute("""SELECT p.id, p.entity_id, p.direction, COALESCE(p.paid_date, p.due_date, p.month || '-01') AS vd
                             FROM payments p JOIN entities e ON e.id = p.entity_id
@@ -236,12 +239,9 @@ def note_file(con):
         pass
 
 
-def count_on(con):
-    """At start-up: a series FILE has higher than the records (a records.db restored from a backup) counts on from FILE's.
-    Armed and saved here when anything is raised; returns the series raised."""
-    if not ready(con):
-        return []
-    raised = []
+def _behind(con):
+    """The series FILE has higher than the records (or the records don't have): [(company id, kind, period, FILE's highest)]."""
+    out = []
     for k, top in sorted(_read().items()):
         try:
             eid, kind, period = k.split("|")
@@ -252,14 +252,30 @@ def count_on(con):
             continue
         r = con.execute("SELECT last_no FROM voucher_series WHERE entity_id = ? AND kind = ? AND period = ?", (eid, kind, period)).fetchone()
         if r is None or r[0] < top:
-            raised.append((eid, kind, period, top))
+            out.append((eid, kind, period, top))
+    return out
+
+
+def _raise(con, raised=None):
+    """Raises each series the records are behind in to FILE's highest number, in the caller's save. Returns them."""
+    raised = _behind(con) if raised is None else raised
+    for eid, kind, period, top in raised:
+        con.execute("INSERT OR IGNORE INTO voucher_series (entity_id, kind, period, last_no) VALUES (?, ?, ?, 0)", (eid, kind, period))
+        con.execute("UPDATE voucher_series SET last_no = ? WHERE entity_id = ? AND kind = ? AND period = ? AND last_no < ?",
+                    (top, eid, kind, period, top))
+    return raised
+
+
+def count_on(con):
+    """At start-up: a series FILE has higher than the records (a records.db restored from a backup) counts on from FILE's.
+    Armed and saved here when anything is raised; returns the series raised."""
+    if not ready(con):
+        return []
+    raised = _behind(con)
     if raised:
         from . import db
         con.arm("system", "Voucher numbers counted on from the records folder's note (records.db is behind it: a backup restored?)")
-        for eid, kind, period, top in raised:
-            con.execute("INSERT OR IGNORE INTO voucher_series (entity_id, kind, period, last_no) VALUES (?, ?, ?, 0)", (eid, kind, period))
-            con.execute("UPDATE voucher_series SET last_no = ? WHERE entity_id = ? AND kind = ? AND period = ? AND last_no < ?",
-                        (top, eid, kind, period, top))
+        _raise(con, raised)
         db.log(con, f"Voucher numbers: {len(raised)} series count on from the records folder's note, so no number is given twice")
         con.commit()
         con.disarm()

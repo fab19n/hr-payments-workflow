@@ -375,6 +375,7 @@ vouchers.forget_file()
 check("a missing note stops nothing: the records still count on", add("Without the note", f"{M}-28")["voucher_no"] == f"PV{Y}-1004"
       and json.loads((tmp / "voucher-numbers.json").read_text(encoding="utf-8"))["series"][f"{EXV}|PV|{Y}"] == 1004)
 
+
 # =============================== where it shows ===============================
 month = j("get", f"/api/month?entity={EXV}&month={M}")
 by_desc = {p["description"]: p for p in month["payments"]}
@@ -466,6 +467,46 @@ if o:
     check("Add payment shows the voucher date, filled with the due date or today, and the likely next number",
           o["shown"] and 'id="ap-vdate"' in o["np"] and o["vdate"] == f"{M}-27" and o["vno"] == f"PV{Y}-1005, given when you save.", (o["vno"], o["vdate"]))
     check("...and sends the voucher date with the payment", o["posted"] and o["posted"][0].get("voucher_date") == f"{M}-27", o["posted"])
+
+# =============================== a copy from before the update, put back ===============================
+# A copy saved before update 50 (the one start-up saves before updating), holding a payment the newer records don't, put back
+# over records that have given numbers since: update 50 numbers its payments again, counting on from the note, never from 001.
+pre50 = tmp / "backups" / "records-before-update-test.db"
+src, dst = sqlite3.connect(config.DB_PATH), sqlite3.connect(pre50)
+src.backup(dst)
+dst.close()
+src.close()
+db.DB_PATH = pre50
+con = db.connect()
+con.arm("migration", "test: a copy saved before update 50")
+audit.drop_triggers(con)
+for name in vouchers.TRIGGERS:
+    con.execute(f"DROP TRIGGER IF EXISTS {name}")
+con.execute("DROP TABLE voucher_numbers")
+con.execute("DROP TABLE voucher_series")
+con.execute("ALTER TABLE payments DROP COLUMN voucher_date")
+con.execute("""INSERT INTO payments (entity_id, month, category, description, amount, due_date, direction, created_at)
+               VALUES (?, ?, 'other', 'Only in the old copy', 70, ?, 'out', ?)""", (EXV, M, f"{M}-01", db.now()))
+con.execute("PRAGMA user_version = 49")
+audit.ensure_triggers(con)
+con.commit()
+con.close()
+db.DB_PATH = config.DB_PATH
+live_after = [add(f"Given after the old copy {i}", f"{M}-02")["voucher_no"] for i in range(2)]
+given_before = {r["voucher_no"] for r in all_numbers()}
+src, dst = sqlite3.connect(pre50), sqlite3.connect(config.DB_PATH)
+src.backup(dst)  # the copy from before update 50 put back over records.db
+dst.close()
+src.close()
+vouchers.forget_file()
+db.init()  # updates 50 and 51 run again on it
+again = [r["voucher_no"] for r in all_numbers()]
+check("a copy from before update 50 put back: its payments are numbered again, never with a number given before",
+      again and len(again) == len(set(again)) and not (set(again) & given_before), sorted(set(again) & given_before)[:8])
+check("...counted on from the records folder's note", q("SELECT voucher_no FROM voucher_numbers v JOIN payments p ON p.id = v.payment_id "
+      "WHERE p.description = 'Only in the old copy'")[0]["voucher_no"] > live_after[-1] >= f"PV{Y}-1006", live_after)
+nxt = add("After the old copy came back", f"{M}-28")["voucher_no"]
+check("...and the next payment's number was never given either", nxt not in given_before and nxt not in again, nxt)
 
 readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
 check("the README lists this test", "voucher_numbers_test" in readme)
