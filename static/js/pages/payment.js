@@ -60,7 +60,7 @@ const PD_CANT = { email: ["Emails can't be shown here", "Download it and open it
 function openPayment(id, keep = {}) {
   const p = payOf(id);
   if (!p) return closeDrawer(true);
-  if (state.openPayment !== id) state.pay = null;
+  if (state.openPayment !== id) { state.pay = null; for (const k in enCharts) delete enCharts[k]; }  // a payment opened reads its chart again
   state.openPayment = id; state.drawerDirty = null; state.np = null;
   const S = payUi(id), d = state.data, e = d.entity, ro = !!d.closed_at, cur = p.currency || "MYR", into = p.direction === "in";
   if (S.viewer && !p.documents.some(x => x.id === S.viewer)) S.viewer = null;
@@ -313,7 +313,14 @@ function pdForm(p, ro) {
       <label class="field pd-wide"><span>Notes</span><input id="pf-notes" value="${esc(p.notes || "")}" placeholder="e.g. why it was paid late"${off}></label>
       ${part ? `<div class="pd-wide">${part}</div>` : ""}
       ${estTick ? `<div class="pd-wide">${estTick}</div>` : ""}
-    </div></form>`;
+    </div>${pdEntry(p)}</form>`;
+}
+// Its account lines (pages/acctlines.js), for a company Kept in SQL Account: the draft starts as saved and is kept across a redraw.
+function pdEntry(p) {
+  const S = state.pay, e = state.data.entity;
+  if (!e.uses_sql || !p.entry) return "";
+  if (!S.entry) { S.entry = enDraft(p.entry, e.id); S.entry0 = JSON.stringify(enPayload(S.entry)); }
+  return enHtml("pd");
 }
 // The document viewer beside the dialog: a PDF or an image is shown; any other file can't be (the server only downloads it).
 function pdViewer(doc, ro) {
@@ -384,6 +391,7 @@ async function paySave() {
   }
   const now = payFormValues(), was = state.payLoaded || {}, changed = {};
   for (const k in now) if (now[k] !== was[k]) changed[k] = now[k];
+  if (enDirty()) changed.entry = enPayload(S.entry);   // the account lines, saved after the amount (a two-line entry is made for it)
   if (!Object.keys(changed).length) return toast("Nothing has changed.");
   S.saving = true; S.refused = null; pdBusy(true);
   const here = dialogHere(), name = p.description;
@@ -397,7 +405,7 @@ async function paySave() {
     if (box) { box.innerHTML = refusedNote(S.refused.text, { title: S.refused.title }); box.focus?.(); }
     return;
   }
-  S.saving = false; S.histStale = true;
+  S.saving = false; S.histStale = true; S.entry = null;   // the lines are drawn again as saved
   if (here()) state.payLoaded = now;
   // Undo, when the server offers it (references, notes, a paid date typed in: nothing else follows from them; hrp/undo.py). A change
   // of amount, estimate or bank account moves bank lines and figures with it, so it is changed back by hand.
@@ -530,6 +538,7 @@ async function payClick(t, ds) {
   const S = state.pay;
   if (ds.pdClose) { await closeDrawer(); return true; }
   if (ds.npDir) { npDir(ds.npDir); return true; }
+  if (ds.enK && (ds.enMode || ds.enAdd || ds.enDel != null)) { enClick(ds); return true; }   // the account lines (pages/acctlines.js)
   if (!S || !state.openPayment) return false;
   const p = payOf(state.openPayment);
   if (ds.pdView) {
@@ -676,6 +685,7 @@ async function addPaymentDrawer() {
       <div class="field"><label for="ap-acct">Bank account</label>
         <select id="ap-acct" aria-describedby="np-acct-hint"${accts.length ? "" : " disabled"}>${npAcctOptions(e)}</select>
         <span class="note" id="np-acct-hint"></span></div>
+      <div id="np-en-box"></div>
     </div>
     <div class="pd-foot"><span id="np-foot" class="pd-foot-note"></span>
       <div class="pd-foot-acts"><button type="button" class="ghost" id="np-cancel" data-pd-close="1">Cancel</button>
@@ -690,9 +700,10 @@ async function addPaymentDrawer() {
   state.np.acct0 = String($("#ap-acct")?.value || "");
   state.drawerDirty = () => !!state.np && (!!$("#ap-desc")?.value.trim() || !!$("#ap-amt")?.value.trim() || !!$("#ap-due")?.value
     || ($("#ap-cat")?.value || "") !== npDefault(state.np.dir) || String($("#ap-acct")?.value || "") !== state.np.acct0 || (fromOv && state.np.co !== co)
-    || !!state.np.vdTyped);
+    || !!state.np.vdTyped || !!state.np.enTyped);
   npFoot();
   npVoucher();
+  npEntryBox();
 }
 // Our voucher number (a company Kept in SQL Account): counted in the month of the voucher date, which follows the due date (blank:
 // today) until it is typed in. Beside it the number the payment would likely get; the server gives it when the payment is saved.
@@ -763,6 +774,8 @@ function npDir(dir) {
   const r = pdQ("#np-refused"); if (r) r.innerHTML = "";
   npFoot();
   npVoucher();
+  enRefresh("np");
+  npEntrySoon();
 }
 async function npSave() {
   const N = state.np;
@@ -777,6 +790,8 @@ async function npSave() {
   const body = { entity_id: e.id, month: state.month, description: desc, category: $("#ap-cat").value, direction: N.dir,
     amount: npAmount($("#ap-amt").value), due_date: $("#ap-due").value || null, account_id: a ? a.id : null };
   if (e.uses_sql && $("#ap-vdate")?.value) body.voucher_date = $("#ap-vdate").value;
+  // Account lines changed by hand are sent as chosen; else none are sent, and the server fills them as it filled them here.
+  if (e.uses_sql && N.enTyped && N.entry) body.entry = enPayload(N.entry);
   N.saving = true; npBusy(true); npFoot();
   const here = dialogHere();
   let r;

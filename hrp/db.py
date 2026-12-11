@@ -428,6 +428,11 @@ MIGRATIONS = [
     #     date) is in the current calendar month or later, in order of that date and of when it was added. Earlier
     #     payments get none. Nothing else in the records changes.
     lambda con: _vouchers(con),
+    # 51. Account lines on payments (hrp/acctlines.py) for a company kept in SQL Account: each payment's own note of the
+    #     accounts it is booked to, debit and credit, from the company's chart. Kept in their own table, never in SQL's
+    #     books (ledger_docs, ledger_lines), so nothing typed here counts in any report. Starts empty, with the triggers
+    #     that move a two-line entry with its payment's amount and bank account. Nothing else in the records changes.
+    lambda con: _acctlines(con),
 ]
 
 
@@ -627,6 +632,11 @@ def _undo_offers(con):
 def _vouchers(con):
     from . import vouchers
     vouchers.install(con)
+
+
+def _acctlines(con):
+    from . import acctlines
+    acctlines.install(con)
 
 
 def _statutory_kinds(con):

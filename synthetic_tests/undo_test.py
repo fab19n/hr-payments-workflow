@@ -162,6 +162,19 @@ seen.add("payment.details")
 undone("payment.details", offers, tx, "Sample courier is back as it was")
 check("payment.details: the references, note and paid date typed in are back as they were, byte for byte", snap("payments") == before)
 
+# ---------- lines.saved (account lines, update 51) ----------
+write("a made-up chart account", ("INSERT INTO gl_accounts (entity_id, code, name) VALUES (?, '6900-01', 'Sample sundry')", (KOB,)),
+      ("INSERT INTO gl_accounts (entity_id, code, name) VALUES (?, '6900-02', 'Sample postage')", (KOB,)),
+      ("INSERT INTO gl_accounts (entity_id, code, name) VALUES (?, '3100-01', 'Sample bank')", (KOB,)))
+j("patch", f"/api/payments/{pid}", json={"entry": {"mode": "split", "lines": [{"account": "6900-01", "debit": 35}, {"account": "3100-01", "credit": 35}]}})
+before = snap("payments", "payment_lines")
+r = j("patch", f"/api/payments/{pid}", json={"entry": {"mode": "split", "lines": [{"account": "6900-02", "debit": 20}, {"account": "6900-01", "debit": 15},
+                                                                                  {"account": "3100-01", "credit": 35}]}})
+offers, tx = offered("lines.saved", r, "lines.saved", "payment_lines")
+seen.add("lines.saved")
+undone("lines.saved", offers, tx, "The account lines of Sample courier are back as they were")
+check("lines.saved: the account lines are back as they were, byte for byte, and the payment untouched", snap("payments", "payment_lines") == before)
+
 # ---------- payee.to_month ----------
 pay = j("post", "/api/payees", json={"entity_id": KOB, "name": "Sample Cleaning Services", "desc_template": "Sample cleaning {month}",
                                      "category": "utility", "amount": 180, "due_day": 15, "account_id": ACC["KOB"]})

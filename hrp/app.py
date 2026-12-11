@@ -23,6 +23,7 @@ from . import einvoicebook
 from . import events
 from . import undo
 from . import vouchers
+from . import acctlines
 from . import search as finder
 from . import overview as ovcards
 from .config import BACKUP_DIR, DATA_DIR, DB_PATH, EXPORTS_DIR, PACKS_DIR, SETTINGS, PROGRAM_DIR
@@ -290,6 +291,10 @@ def month_view():
            WHERE p.entity_id = ? AND p.month = ? ORDER BY p.due_date, p.id""", (eid, month)))
     for p in pays:  # our own voucher number (vouchers.py), shown as Our no. beside SQL's
         p["voucher_no"] = vouchers.number_of(c, p["id"])
+    # its account lines (acctlines.py), for the payment dialog: a company kept in SQL Account only
+    chart = acctlines.chart(c, eid) if e["uses_sql"] and acctlines.ready(c) else None
+    for p in pays:
+        p["entry"] = acctlines.view(c, p, chart) if chart is not None else None
     for p in pays:
         p["evidence"] = db.evidence(c, pay=p)
         p["status"], p["missing"] = db.payment_status(c, p, e["uses_sql"], p["evidence"])
@@ -874,6 +879,16 @@ def create_payment():
                                f"a payment paid in it can't be added")
         except recon.ReconError as ex:
             return err(str(ex))
+    # Account lines chosen or typed in Add payment (acctlines.py; a company kept in SQL Account): checked before anything is
+    # written. Sent none, the payment's lines fill themselves as any new payment's do, when the save is committed.
+    entry = None
+    if e["uses_sql"] and acctlines.ready(c) and b.get("entry") is not None:
+        try:
+            entry = acctlines.build(c, {"entity_id": e["id"], "amount": b.get("amount"), "direction": way,
+                                        "account_id": acct["id"] if acct else None, "currency": acct["currency"] if acct else "MYR"},
+                                    b.get("entry"))
+        except acctlines.Refused as ex:
+            return err(str(ex))
     vd = vouchers.ready(c)  # (records older than update 50 have no voucher date)
     cur = c.execute(
         f"""INSERT INTO payments (entity_id, month, account_id, category, description, amount, currency, due_date, paid_date,
@@ -883,6 +898,9 @@ def create_payment():
          b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
          b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
     db.log(c, f"Added payment: {b['description']} ({month})")
+    if entry is not None:
+        acctlines.write(c, {"id": cur.lastrowid, "entity_id": e["id"]}, entry)
+        acctlines.mark_done(c, cur.lastrowid)
     line = stored.link_payment(c, cur.lastrowid)  # the one budget line it matches, if that is on no payment
     undo.offer(c, "payment.added", [{"tbl": "payments", "key": cur.lastrowid, "entity_id": e["id"], "name": b["description"]}], e["id"])
     c.commit()
@@ -905,6 +923,52 @@ def voucher_next():
     return jsonify({"number": vouchers.likely_next(c, e["id"], way, day) if e["uses_sql"] else None, "date": day})
 
 
+@app.get("/api/entry/chart")
+def entry_chart():
+    """For the Account lines of Add payment and the payment dialog (a company kept in SQL Account): the accounts of its
+    chart in use, {accounts: [{code, name}]}, and each bank account's account code, {banks: {id: code or null}}."""
+    c = con()
+    e = entity(c, id_from(request.args.get("entity") or ""))
+    if not e["uses_sql"] or not acctlines.ready(c):
+        return jsonify({"accounts": [], "banks": {}})
+    ch = acctlines.chart(c, e["id"])
+    return jsonify({"accounts": [{"code": k, "name": v["name"]} for k, v in ch.items() if v["active"]],
+                    "banks": {str(r["id"]): acctlines.norm(r["gl_code"]) or None
+                              for r in c.execute("SELECT id, gl_code FROM accounts WHERE entity_id = ?", (e["id"],))}})
+
+
+@app.get("/api/entry/suggest")
+def entry_suggest():
+    """The account lines Add payment would fill for a payment like this one (acctlines.find), shown before it is saved:
+    {mode, account, description, lines, source, source_note, bank} (mode 'none' when nothing fills them).
+    ?entity=&category=&direction=&description=&account_id=&due_date=&amount="""
+    c = con()
+    e = entity(c, id_from(request.args.get("entity") or ""))
+    a = request.args
+    acct = None
+    if a.get("account_id"):
+        acct = c.execute("SELECT * FROM accounts WHERE id = ? AND entity_id = ?", (id_from(a["account_id"]), e["id"])).fetchone()
+    try:
+        amount = float(a["amount"]) if a.get("amount") not in (None, "") else None
+    except ValueError:
+        amount = None
+    way = "in" if a.get("direction") == "in" else "out"
+    p = {"entity_id": e["id"], "account_id": acct["id"] if acct else None, "currency": acct["currency"] if acct else "MYR"}
+    bank = acctlines.bank_of(c, p) if e["uses_sql"] and acctlines.ready(c) else None
+    got = None
+    if e["uses_sql"] and acctlines.ready(c):
+        got = acctlines.suggest(c, e["id"], a.get("category") or "other", way, a.get("description") or "", p["account_id"], p["currency"],
+                                iso_day(a.get("due_date")) or date.today().isoformat(), amount)
+    if not got:
+        return jsonify({"mode": "none", "lines": [], "bank": bank})
+    src, note, rows = got
+    mode = acctlines.mode_of(rows)
+    booked = next((r for r in rows if r["role"] == "booked"), None)
+    return jsonify({"mode": mode, "account": booked["account_code"] if booked else None, "description": booked["description"] if booked else None,
+                    "lines": [{"code": r["account_code"], "description": r["description"], "debit": r["debit"], "credit": r["credit"],
+                               "role": r["role"]} for r in rows], "source": src, "source_note": note, "bank": bank})
+
+
 def _undo_key(c):
     """The JSON key that gives the page its Undo, when the server offers one for the change just committed."""
     u = undo.reply(c)
@@ -924,6 +988,7 @@ def update_payment(pid):
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone() or abort(404)
     try:
         sets = _update_payment(c, pid, b)
+        lined = _save_lines(c, pid, b["entry"]) if "entry" in b else False
     except masters.Refused as ex:
         c.rollback()
         return err(str(ex), ex.status)
@@ -931,9 +996,11 @@ def update_payment(pid):
         c.rollback()
         return err(str(ex))
     plain = set(PLAIN_FIELDS) | ({"paid_date"} if p["paid_source"] == "manual" and p["paid_date"] or not p["paid_date"] and not p["paid_source"] else set())
-    if sets and not b.get("amount_confirmed") and set(sets) - {"paid_source"} <= plain:
-        undo.offer(c, "payment.details", [{"tbl": "payments", "key": pid, "entity_id": p["entity_id"], "name": p["description"]}],
-                   p["entity_id"])
+    ref = [{"tbl": "payments", "key": pid, "entity_id": p["entity_id"], "name": p["description"]}]
+    if sets and not lined and not b.get("amount_confirmed") and set(sets) - {"paid_source"} <= plain:
+        undo.offer(c, "payment.details", ref, p["entity_id"])
+    elif lined and not sets:
+        undo.offer(c, "lines.saved", ref, p["entity_id"])
     c.commit()
     return jsonify({"ok": True, **_undo_key(c)})
 
@@ -980,6 +1047,37 @@ def _update_payment(c, pid, b):
         named = [PAY_FIELD_NAMES[k] for k in sets if k in PAY_FIELD_NAMES] + (["amount confirmed"] if b.get("amount_confirmed") else [])
         db.log(c, f"Updated payment: {p['description']} ({', '.join(named)})")
     return sets
+
+
+def _save_lines(c, pid, entry):
+    """The payment dialog's account lines (acctlines.build: Booked to one account, a split, or none), saved on payment pid
+    after its other fields (so a two-line entry is made for the amount just saved). A company kept in SQL Account only; a
+    filed month refuses it, as any change (refuse_filed_payment). Raises masters.Refused. Returns True when they changed."""
+    p = c.execute("SELECT p.*, e.uses_sql FROM payments p JOIN entities e ON e.id = p.entity_id WHERE p.id = ?", (pid,)).fetchone()
+    if not p:
+        raise masters.Refused("This payment has been removed.", 404)
+    if not p["uses_sql"] or not acctlines.ready(c):
+        raise masters.Refused("Account lines are kept for companies whose books are in SQL Account.")
+    refuse_filed_payment(c, p, "changed")
+    old = acctlines.lines_of(c, pid)
+    try:
+        rows = acctlines.build(c, dict(p), entry, old)
+    except acctlines.Refused as ex:
+        raise masters.Refused(str(ex))
+    if not acctlines.write(c, dict(p), rows):
+        return False
+    db.log(c, f"Updated payment: {p['description']} (account lines)")
+    return True
+
+
+def _restore_lines(c, pid, images):
+    """The Undo of a save of account lines (undo.py): put back as they were, refused as the save would be."""
+    p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+    if not p:
+        raise masters.Refused("This payment has been removed.", 404)
+    refuse_filed_payment(c, p, "changed")
+    acctlines.put_back(c, pid, images)
+    db.log(c, f"Updated payment: {p['description']} (account lines put back)")
 
 
 def _account_moved(c, p, new_id):

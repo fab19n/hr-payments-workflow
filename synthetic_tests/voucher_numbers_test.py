@@ -130,7 +130,7 @@ check("...and the highest of each series goes into the records folder's note",
 n_before = len(q("SELECT * FROM voucher_numbers"))
 db.init()
 check("starting again numbers nothing twice", len(q("SELECT * FROM voucher_numbers")) == n_before == 6
-      and q("PRAGMA user_version")[0]["user_version"] == 50)
+      and q("PRAGMA user_version")[0]["user_version"] == len(db.MIGRATIONS))
 
 # =============================== every route numbers exactly once ===============================
 c = app.test_client()

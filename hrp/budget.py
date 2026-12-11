@@ -701,13 +701,14 @@ def delete_payments(con, pids, why=None):
     is pay and its own is not (keep_pay_type): a pay amount, which data made before payments were retyped this way can hold on a type
     that is not pay, never shows as a bill's once its payment is removed. In the caller's transaction: a deletion that fails or is
     undone takes the line's change with it. A payment's voucher number (vouchers.py) is cancelled, saying why (why), never
-    given again."""
-    from . import vouchers
+    given again. Its account lines (acctlines.py) are removed with it."""
+    from . import acctlines, vouchers
     pids = list(pids)
     for pid in pids:
         keep_pay_type(con, pid)
         _mark_payment_gone(con, pid)
     vouchers.cancel(con, pids, why)
+    acctlines.remove(con, pids)  # its account lines go with it
     con.executemany("DELETE FROM payments WHERE id = ?", [(i,) for i in pids])
 
 

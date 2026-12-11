@@ -332,6 +332,7 @@ function unsavedEdits() {
     const el = $("#" + id);
     if (el && now[k] !== state.payLoaded[k]) out[id] = el.type === "checkbox" ? el.checked : el.value;
   }
+  if (typeof enDirty === "function" && enDirty()) out["pd-en-lines"] = "changed";   // the account lines (pages/acctlines.js), kept in their draft
   return out;
 }
 // Other drawers (Setup, a recurring payment) say what they hold through state.drawerDirty, set by watchDrawer once drawn.

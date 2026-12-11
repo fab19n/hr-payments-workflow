@@ -741,6 +741,7 @@ GL_USES = [
     ("statutory account", "statutory accounts", None, None, None),  # two codes a row: the payable and the employer's share account
     ("opening balance", "opening balances", "ledger_openings", "account_code", "entity_id = :e"),
     ("SQL journal line", "SQL journal lines", "sql_journal_lines", "code", "entity_id = :e"),
+    ("account line on a payment", "account lines on payments", "payment_lines", "account_code", "entity_id = :e"),
 ]
 _STATUTORY = ("(SELECT id, UPPER(TRIM(payable_code)) AS k FROM statutory_accounts WHERE entity_id = :e "
               "UNION SELECT id, UPPER(TRIM(employer_code)) FROM statutory_accounts WHERE entity_id = :e)")

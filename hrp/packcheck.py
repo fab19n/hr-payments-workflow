@@ -35,7 +35,9 @@ RULE_TABLES = ("required_sets", "checklist_terms", "checklist_items")
 TYPE_TABLES = ("payment_types", "doc_types", "app_settings")
 OWN_TABLES = ("payments", "tasks", "months", "statements", "statement_lines", "documents", "sql_entries", "accounts",
               # the bank reconciliation's links from lines to payments, No money moved pairs and reopenings (updates 39 to 41)
-              "statement_line_payments", "recon_pairs", "recon_reopens")
+              "statement_line_payments", "recon_pairs", "recon_reopens",
+              # the account lines on the payments (update 51): changed with their payment, counted under it
+              "payment_lines")
 # What the pack's books pages read (auditpack.books_checks): SQL's reports kept, their documents and openings, the chart
 # of accounts and the statutory accounts. The account lines are left out: a document changed in SQL comes in as a new
 # version of its ledger_docs row, which is counted.
@@ -145,6 +147,8 @@ def _changes(con, ent, month, after_id, token):
     paid = [r for r in by.get("payments", []) if not _any(r, of_month) and _any(r, paid_in)]
     month_pay = ids("SELECT id FROM payments WHERE entity_id = ? AND month = ?", (e, month)) | held(own)
     paid_pay = ids("SELECT id FROM payments WHERE entity_id = ? AND substr(paid_date, 1, 7) = ?", (e, month)) | held(paid)
+    # (the account lines of the month's own payments count as a change to the payment they are on)
+    own += [r for r in by.get("payment_lines", []) if _any(r, lambda i: i.get("payment_id") in month_pay)]
     pay = sorted(own + [r for r in paid if r["op"] != "update" or _recon_changed(r)], key=lambda r: r["id"])
     tasks = [r for r in by.get("tasks", []) if _any(r, lambda i: mine(i) and i.get("month") == month)]
     pack_items = {i.get("id") for r in tasks for i in _img(r) if i.get("code") == rules.TASK_PACK} - {None}

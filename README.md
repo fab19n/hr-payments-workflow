@@ -397,6 +397,23 @@ never links by) in the payment and on its row in the register, in the month's Ex
 sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
 are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none.
 
+**Account lines** (a company Kept in SQL Account; update 51). The payment dialog and **Add payment** have **Account lines**:
+**Booked to one account** (pick the account from the company's chart, by code or name, and an optional description; it gives
+two lines, that account and the bank account's account code, the right way round for money paid out or received, and they
+follow the payment's amount and bank account whatever changes them), **Split** (a grid of lines: account, description,
+debit, credit, with running Debit, Credit and Difference) or **Not yet** (a payment may be saved with no lines). Lines that
+don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
+payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
+account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment created by any
+route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
+entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
+recurring payment; else those of an earlier payment of the same type with the same description or payee; else the account
+lines of the latest SQL voucher linked to such a payment; else none. Nothing else is guessed, and each filled line says
+where it came from. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made. A
+filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
+offers an Undo. An account a line uses can't be deleted or have its code changed in Setup's chart. The lines are kept in
+their own records, never in SQL's books here: nothing reads them in Books, the Overview, Next up, the bell or search.
+
 **A filed month** (a company Kept in SQL Account). Its payments can't be changed or removed until it is reopened: not in
 the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, nor by explaining or undoing a bank line by
 hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
@@ -460,7 +477,7 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
