@@ -2589,11 +2589,17 @@ LINK_REPLACES = ("amount", "amount_is_estimate", "planned_amount", "planned_is_e
 def _made_from_sql(c, p, leave_out=None):
     """For a payment from before amount_from_sql was kept (it is NULL): True when its amount is still SQL's, as Create
     payment gave it. No recurring payment, the description and date of a voucher linked to it (leaving out the entry
-    whose id is leave_out), and the amount the linked vouchers add up to."""
-    if p["amount_from_sql"] is not None or p["payee_id"] is not None or p["planned_is_estimate"] is not None:
+    whose id is leave_out), and the amount the linked vouchers add up to. Or, recurring or not, the total of two or more
+    vouchers linked to it: until update 49 a second voucher always replaced the amount with the vouchers' total (SOCSO
+    and EIS paid on two vouchers), so an amount equal to such a total is SQL's, or SQL's figure in any case."""
+    if p["amount_from_sql"] is not None or p["planned_is_estimate"] is not None:
         return False
-    total = _voucher_total(c, p["id"], p["direction"], leave_out)[1]
+    n, total = _voucher_total(c, p["id"], p["direction"], leave_out)
     if total is None or not db.same_amount(p["amount"], total):
+        return False
+    if n > 1:
+        return True
+    if p["payee_id"] is not None:
         return False
     return any(p["description"] == (s["description"] or s["payee"] or s["doc_no"]) and p["due_date"] == s["doc_date"]
                for s in c.execute("""SELECT description, payee, doc_no, doc_date FROM sql_entries WHERE payment_id = ?
