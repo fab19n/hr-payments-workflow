@@ -23,6 +23,7 @@ ACTIVITY_SHOWN = 6
 NO_CHECKLIST = "No checklist for this month yet"
 NO_STAFF = "Add your staff to see this"
 NO_SQL = "Nothing fetched from SQL yet"
+NO_BOOKS_HERE = "No books kept here"  # Customers overdue and Suppliers due of a Kept here company with no books (review R43)
 
 
 def _first(month):
@@ -256,12 +257,22 @@ def pl(con, e, month, today):
             "stale": _stale(to, today) and to < last, "left_out": sorted(left_out)}
 
 
+def _no_books_here(con, e):
+    """A Kept here company with nothing in its books (books.has_books: no opening, no document): its customers and
+    suppliers are not known, so the cards say No books kept here rather than None, and leave it out of a total (review
+    R43)."""
+    return not e["uses_sql"] and not books.has_books(con, e["id"])
+
+
 def customers(con, e, month, today):
     """Customers overdue, as at today: balances older than 30 days inside the tracked period, and apart from them the
-    balances brought forward from before tracking (receivables.customers_overdue)."""
+    balances brought forward from before tracking (receivables.customers_overdue). A Kept here company with no books:
+    No books kept here."""
     empty, to = _books_state(con, e, today)
     if empty == NO_SQL:
         return {"empty": empty}
+    if _no_books_here(con, e):
+        return {"empty": NO_BOOKS_HERE}
     r = receivables.customers_overdue(con, e["id"], today.isoformat())
     out = {k: r[k] for k in ("overdue_sen", "overdue_count", "before_tracking_sen", "before_tracking_count", "count")}
     out.update({"sql_to": to, "stale": _stale(to, today)})
@@ -272,10 +283,12 @@ def customers(con, e, month, today):
 
 def suppliers(con, e, month, today):
     """Suppliers due, as at today: bills overdue and bills due in the next 14 days (receivables.suppliers_due), with the
-    balances brought forward from before tracking apart."""
+    balances brought forward from before tracking apart. A Kept here company with no books: No books kept here."""
     empty, to = _books_state(con, e, today)
     if empty == NO_SQL:
         return {"empty": empty}
+    if _no_books_here(con, e):
+        return {"empty": NO_BOOKS_HERE}
     r = receivables.suppliers_due(con, e["id"], today.isoformat(), SUPPLIERS_AHEAD)
     out = {k: r[k] for k in ("overdue_sen", "overdue_count", "due_sen", "due_count", "before_tracking_sen", "before_tracking_count", "count")}
     out.update({"sql_to": to, "stale": _stale(to, today), "days": SUPPLIERS_AHEAD})
