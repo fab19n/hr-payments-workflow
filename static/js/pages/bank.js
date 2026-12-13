@@ -346,9 +346,32 @@ async function reviewOpen(page, sid, scroll, read) {
   // A locked month, or one with nothing left to explain, opens with its matched lines shown (BankReview's savings state).
   const V = state.recon.rv = { sid, d, sel: {}, choice: {}, keep: {}, checked: false, why: {},
     showMatched: !!d.summary.locked || !d.lines.some(l => l.state === "open") };
-  for (const l of d.lines) if (l.state === "open" && l.suggestions.length) V.choice[l.id] = "p:" + l.suggestions[0].payment_id;
+  rvPreChoose(V);
   drawReview();
   if (scroll) $("#stmtList")?.scrollIntoView?.({ block: "start" });  // the review replaces the year view, lower on the page
+}
+
+// Each open line with nothing chosen yet gets its best suggestion chosen, best-scoring lines first (review R7): a payment
+// is chosen for a second line only while its amount, less the lines linked to it already, still covers every line it is
+// chosen for, so two like bank lines never both get the one payment (the other is left for a person to choose).
+function rvPreChoose(V) {
+  const open = V.d.lines.filter(l => l.state === "open"), used = {};
+  for (const l of open) {
+    const c = V.choice[l.id];
+    if (c && c.startsWith("p:")) used[c.slice(2)] = (used[c.slice(2)] || 0) + Math.abs(l.amount);
+  }
+  const want = open.filter(l => !V.choice[l.id] && l.suggestions.length).map(l => ({ l, s: l.suggestions[0] }))
+    .sort((a, b) => (b.s.score || 0) - (a.s.score || 0));  // stable: of lines scoring the same, the earlier one
+  for (const { l, s } of want) {
+    const key = String(s.payment_id), taken = used[key] || 0;
+    if (taken) {
+      const p = V.d.payments.find(x => String(x.id) === key);
+      const room = p && p.amount != null ? Math.abs(p.amount) - (p.linked || 0) : null;
+      if (room == null || taken + Math.abs(l.amount) > room + 0.005) continue;
+    }
+    V.choice[l.id] = "p:" + key;
+    used[key] = taken + Math.abs(l.amount);
+  }
 }
 
 // reset false (the page redrew after a one-line action): the rows chosen, their date ticks, the check tick and the
@@ -363,10 +386,8 @@ async function reviewReload(page, reset) {
   if (reset) { V.sel = {}; V.keep = {}; V.checked = false; }
   else for (const l of d.lines) if (was[l.id] !== l.state + ":" + l.payment?.id) { delete V.sel[l.id]; delete V.keep[l.id]; delete V.choice[l.id]; }
   V.d = d;
-  for (const l of d.lines) {
-    if (l.state !== "open") delete V.choice[l.id];
-    else if (!V.choice[l.id] && l.suggestions.length) V.choice[l.id] = "p:" + l.suggestions[0].payment_id;
-  }
+  for (const l of d.lines) if (l.state !== "open") delete V.choice[l.id];
+  rvPreChoose(V);
   drawReview();
   if (!reset) for (const [k, id, v] of typed) { const el = document.querySelector(`[data-rv-${k}="${id}"]`); if (el) el.value = v; }
 }
