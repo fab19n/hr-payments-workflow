@@ -4116,23 +4116,32 @@ def _folder_name(folder):
     return w.name or w.drive or "chosen"
 
 
+def _backup_on_pc(name):
+    """Whether a backup's file is still in the backups folder on this PC (a name alone, never a path)."""
+    name = name or ""
+    return bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()
+
+
 @app.get("/api/backup/status")
 def backup_status():
     """The Backup page's extras (slice 9b), read from the audit trail's backup events (auditread.backups): the recent backups,
     newest first, each with whether its file is still in the backups folder; the newest backup of either kind (last, with
     whether it was encrypted: any backup counts, as Next up has it, owner 4 December) and the newest encrypted one; how many
     days old the newest is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general
-    settings, or more); the records and backup folders; and how many documents the document check reads. Reads only."""
+    settings, or more), or gone: the newest backup's file is no longer in the backups folder on this PC and it was never
+    copied to a backup folder (last_gone; review R28), so "You are backed up" shows only while a backup file is there; the
+    records and backup folders; and how many documents the document check reads. Reads only."""
     c = con()
     b = auditread.backups(c)
     every = appsettings.get("backup_reminder_days")
     last = b["last"]
     days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
-    state = "never" if last is None else "today" if days <= 0 else "stale" if days >= every else "recent"
     for x in b["recent"]:
-        name = x["file"] or ""
-        x["exists"] = bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()  # a name alone, never a path
-    return jsonify({**b, "state": state, "days": days, "every": every, "data_dir": str(DATA_DIR),
+        x["exists"] = _backup_on_pc(x["file"])
+    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged
+    gone = bool(last and last.get("entry") is not None and not _backup_on_pc(last.get("file")) and not last.get("copied_to"))
+    state = "never" if last is None else "gone" if gone else "today" if days <= 0 else "stale" if days >= every else "recent"
+    return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
                     "voucher_note_missing": vouchers.missing_note(c),
                     "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})

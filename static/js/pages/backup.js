@@ -68,6 +68,7 @@ function bkStatusHtml(st) {
     recent: ["ok", "verified", "You are backed up", `Last backup ${day}, ${how}. That was ${ago}.`],
     stale: ["warn", "alert", `Your last backup is ${st.days} days old`, `It was made on ${day}, ${how}. You asked to be reminded after ${st.every} day${st.every === 1 ? "" : "s"}. Make a new one below.`],
     never: ["bad", "alert", "No backup yet", "If this PC fails, the records and documents would be lost. Make an encrypted backup below."],
+    gone: ["bad", "alert", "Your last backup is no longer on this PC", `It was made on ${day}, ${how}, but its file is no longer in the backups folder on this PC and was never copied to a backup folder, so there is nothing to restore from. Make a new one below.`],
   }[st.state] || ["grey", "clock", "", ""];
   // the last one on this PC only: the encrypted backup is still the one to make (it alone can be copied off this PC)
   const pcOnly = last && !enc && !unknown ? (st.last_encrypted ? `Last encrypted backup ${fmtDate(st.last_encrypted.at)}. An encrypted backup can be kept off this PC; make one below.`
