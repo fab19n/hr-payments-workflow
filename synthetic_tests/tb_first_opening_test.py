@@ -7,11 +7,18 @@ the trial balance from 1 January: "Can't be totalled", and even its closing tota
 2. A period chosen from 1 January still can't total its openings, but its closing columns are totalled (every closing
    is known), and the note says where the first opening kept is.
 3. A company whose openings are at the year start opens from the year start as before.
+4. On the Books page, the trial balance's default From is kept apart from the dates the person chose (review R33
+   follow-up): opening Books on the trial balance and then Profit and loss or General ledger asks those for the
+   financial year to date, not from 1 July; Show with the From box unchanged still asks for each report's default;
+   a From the person typed is kept for every tab.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.tb_first_opening_test
 """
 import io
+import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +26,7 @@ from pathlib import Path
 tmp = Path(tempfile.mkdtemp(prefix="hrp-tb-first-opening-test-"))
 os.environ["HRP_DATA_DIR"] = str(tmp)
 
+from synthetic_tests.appsource import app_source  # noqa: E402
 from hrp import books, config, db, ledger  # noqa: E402
 from hrp.app import app  # noqa: E402
 
@@ -111,4 +119,42 @@ check("the note says the closing totals are added up and where the first opening
 d = tb(JAN)
 check("a company whose openings are at the year start opens from the year start", d["from"] == "2026-01-01" and d["state"] == "balanced",
       (d["from"], d["state"]))
+
+# ---------- 4. the Books page keeps the trial balance's default From to itself ----------
+APP_JS = app_source()
+block = re.search(r"// BKDATES-BEGIN.*?// BKDATES-END", APP_JS, re.S)
+check("the Books page has its dates code", block is not None)
+check("booksDraw takes a report's dates through it (never writing a default From back as chosen)",
+      "bkTookDates(B, d)" in APP_JS and "B.from = d.from" not in APP_JS)
+d_tb = tb(MID)
+r = c.get(f"{BASE}/api/books/profit-and-loss?entity={MID}", headers=H)
+assert r.status_code == 200, r.data[:400]
+d_pl = r.get_json()
+f = tmp / "books-dates.js"
+f.write_text(f"""{block.group(0)}
+const out = {{}};
+const B = {{ tab: "tb", from: null, defaultFrom: null, to: null }};
+bkTookDates(B, {json.dumps(d_tb)});
+out.afterTb = {{ from: B.from, defaultFrom: B.defaultFrom }};
+out.showUnchanged = bkChosenFrom(B, B.defaultFrom);
+out.showTyped = bkChosenFrom(B, "2026-03-01");
+B.tab = "pl";  // the tab button keeps B.from: what Profit and loss is asked for
+out.plAsked = B.from;
+bkTookDates(B, {json.dumps(d_pl)});
+out.afterPl = {{ from: B.from, defaultFrom: B.defaultFrom }};
+const C = {{ tab: "tb", from: "2026-03-01", defaultFrom: null, to: null }};
+bkTookDates(C, {json.dumps(dict(d_tb, **{"from": "2026-03-01"}))});
+out.typed = {{ from: C.from, defaultFrom: C.defaultFrom, show: bkChosenFrom(C, "2026-03-01") }};
+console.log(JSON.stringify(out));
+""", encoding="utf-8")
+run = subprocess.run(["node", str(f)], capture_output=True, text=True, encoding="utf-8")
+check("the page's code runs in Node", run.returncode == 0, run.stderr[-800:])
+got = json.loads(run.stdout)
+check("after the trial balance with no dates, its 1 July is shown but not taken as the person's From",
+      got["afterTb"] == {"from": None, "defaultFrom": "2026-07-01"}, got)
+check("so Profit and loss is then asked with no From, and answers the financial year to date",
+      got["plAsked"] is None and d_pl["from"] == "2026-01-01" and got["afterPl"] == {"from": None, "defaultFrom": "2026-01-01"}, (got, d_pl["from"]))
+check("Show with the From box unchanged still asks for the report's own default", got["showUnchanged"] is None, got)
+check("a From the person typed is asked for", got["showTyped"] == "2026-03-01", got)
+check("and kept as theirs for every tab", got["typed"] == {"from": "2026-03-01", "defaultFrom": None, "show": "2026-03-01"}, got)
 print("All checks passed.")
