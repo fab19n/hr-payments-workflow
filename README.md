@@ -255,7 +255,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    one set up, where it shows without counting in that month or its audit pack (e-CP22, PERKESO and KWSP registration,
    stamping over RM 3,000; CP22A): reminders to check, not legal advice. The stamping reminder goes by the recurring
    salary's Gross when it is set, else its usual amount when that is fixed; with neither known (the amount varies or is
-   empty) it is added anyway and says the pay isn't known, so check whether it applies.
+   empty) it is added anyway and says, in place of the rule's "as the monthly salary is over RM 3,000", that it applies
+   only over that figure and why the pay isn't known (the amount changes monthly, or no gross salary or usual amount is
+   set), so check whether it applies.
    **Payroll check** (Monthly work, before paying salaries) – upload the month's payroll workbook (.xlsx). It is read by
    its headings and checked: each Summary row against its person's payslip (and that every link points at that
    person's own pay row, not another person's sheet, a month of the table or another workbook), the Summary's sums and

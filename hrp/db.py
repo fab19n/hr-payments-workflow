@@ -999,6 +999,22 @@ def salary_known(p):
     return None
 
 
+def pay_unknown_detail(detail, over, varies):
+    """A salary-over reminder's words when the pay isn't known (review R13 follow-up): the rule's own words without
+    their reason that the salary is over the figure (they were written for a salary known to be), then one true
+    sentence: it applies only over the figure, and why the pay isn't known here, from the record as it is (the amount
+    marked as changing monthly, or no gross salary or usual amount set). Words of a company's own that still say the
+    salary is over a figure are left out, so the reminder never says both."""
+    words = re.sub(r",?\s*(?:as|because|since) the (?:monthly )?salary is (?:over|above|more than) RM\s*[\d,]+(?:\.\d+)?",
+                   "", detail or "", flags=re.I).strip()
+    if re.search(r"salary is (?:over|above|more than)", words, re.I):
+        words = ""
+    why = "no gross salary is set, and the amount changes monthly" if varies else "no gross salary or usual amount is set"
+    said = (f"This applies only if the monthly salary is over RM {over:,.0f}, and the pay isn't known here ({why}), "
+            "so check it.")
+    return f"{words} {said}" if words else said
+
+
 def reminders_for(con, p):
     """The joiner and leaver reminders (checklistbook: Setup's, by the month of the date) a payee's start date and last day give: only for a salary,
     on a company that runs Malaysian payroll. {task code: (its fields, the month of the date it comes from)}; its month
@@ -1019,9 +1035,7 @@ def reminders_for(con, p):
             continue
         detail = checklistbook.fill(t["detail"], date=day_label(day))
         if t["salary_over"] is not None and pay is None:
-            detail = (detail + " " if detail else "") + (
-                f"The pay isn't known here (no gross salary, and the amount varies), so check whether the salary is over "
-                f"RM {t['salary_over']:,.0f}: this applies only then.")
+            detail = pay_unknown_detail(detail, t["salary_over"], "amount_varies" in p.keys() and p["amount_varies"])
         on = date.fromisoformat(day) + timedelta(days=t["days"])
         out[f"{kind}-{key}-{p['id']}"] = ({
             "month": current_cycle(on), "title": checklistbook.fill(t["title"], name=short_name(p["name"])),

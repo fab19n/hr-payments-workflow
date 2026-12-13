@@ -5,8 +5,11 @@ judged on the usual amount paid, which is net pay, and was skipped when the pay 
 runs payroll (it has a KWSP payee), each joiner starting this month:
   - gross RM 3,400, usual amount (net) RM 2,950: gets the reminder (the gross is over the figure);
   - gross RM 2,800, usual amount RM 3,100 (an odd net, made up): no reminder (the gross is not over);
-  - no gross, amount empty (varying pay): gets the reminder, saying the pay isn't known;
-  - no gross, an estimate marked as changing monthly: the same;
+  - no gross, amount empty, the amount marked fixed: gets the reminder, saying the pay isn't known as no gross salary or
+    usual amount is set (never that the amount varies);
+  - no gross, an estimate marked as changing monthly: gets it, saying the pay isn't known as the amount changes monthly;
+  - in both, the rule's own words keep what they ask for but drop their "as the monthly salary is over RM 3,000", so the
+    reminder never says the salary is over the figure and that it isn't known (review R13 follow-up);
   - no gross, a fixed amount of RM 3,500: gets it, with no such words; a fixed RM 2,500: none.
 And the reminders that ask for no salary (EPF, SOCSO...) are given to each, as before.
 
@@ -99,6 +102,14 @@ for what, (pid, wants, unknown) in people.items():
               stamp[0]["detail"])
         check(f"{what}: it names no pay figure", not any(f"{a:,}" in stamp[0]["detail"] for a in (2950, 3400, 3100, 3200, 3500)),
               stamp[0]["detail"])
+        if unknown:
+            d = stamp[0]["detail"]
+            check(f"{what}: it never also says the salary is over the figure", "as the monthly salary is over" not in d
+                  and d.count("RM 3,000") == 1 and "applies only if the monthly salary is over RM 3,000" in d, d)
+            check(f"{what}: it keeps what the rule asks for", "Stamp duty on the appointment letter" in d and "within 30 days" in d, d)
+            varies = what.endswith("estimate")
+            check(f"{what}: it gives the record's own reason the pay isn't known",
+                  ("the amount changes monthly" in d) == varies and ("no gross salary or usual amount is set" in d) == (not varies), d)
     check(f"{what}: the other joiner reminders are given as before", others <= keys, sorted(keys))
     task = con.execute("SELECT * FROM tasks WHERE entity_id = ? AND code = ?", (QZA, f"joiner-{KEY}-{pid}")).fetchone()
     check(f"{what}: the checklist {'has' if wants else 'has no'} the stamp item", bool(task) == wants)
