@@ -437,7 +437,7 @@ function sqEntriesHtml(d) {
   const unlinked = `<section class="card sq-card" id="sql-unlinked" aria-labelledby="sql-unlinked-h">
       ${sqHead("sql-unlinked-h", "inbox", "warn", "SQL entries not linked to a payment", waiting.length, "These are in SQL but not in HR Payments. Link each one to a payment, create a payment for it, or ignore it (for example a reversal).",
         waiting.length > 1 && !S.confirmAll ? `<button type="button" class="ghost small" id="sqlCreateAll">Create payments for all ${waiting.length}</button>` : "")}
-      ${S.confirmAll && waiting.length > 1 ? ask("Create payments for all", `Create ${waiting.length} payments?`, "Each one takes its voucher's date, description and amount. A voucher whose number is typed on a payment is linked to that payment instead; one whose number is already linked is left for you to check. Probable corrections are left out.", "all-no", "all-yes", `Create ${waiting.length} payments`) : ""}
+      ${S.confirmAll && waiting.length > 1 ? ask("Create payments for all", `Create ${waiting.length} payments?`, "Each one takes its voucher's date, description and amount. A voucher whose number is typed on a payment, or that matches exactly one payment already here (as the import suggests), is linked to that payment instead; one that more than one payment could be, or whose number is already linked, is left for you to check. Probable corrections are left out.", "all-no", "all-yes", `Create ${waiting.length} payments`) : ""}
       ${w.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl sq-utbl">${th(`<th>Link to</th>`, `<th>Or</th>`)}<tbody>${w.map(unRow).join("")}</tbody></table></div>` : none(waiting, "Nothing waiting. Every SQL entry is linked to a payment or ignored.")}
       ${corrections.length ? `<div class="sq-sub"><div class="sq-grow"><h3>Probably a correction (no money moved)</h3><span class="note">Reversals and contras made in SQL, or a receipt and a payment for the same amount on the same day. Create payments for all leaves these out. Ignore them, unless money really moved.</span></div>
           ${S.confirmIgnore ? "" : `<button type="button" class="ghost small" id="sqlIgnoreAll">Ignore all ${corrections.length}</button>`}</div>
@@ -755,7 +755,8 @@ async function sqAsk(what) {
     if (what === "all-yes") {
       const r = await api("/api/sql/entries/create-all", { json: { entity_id: state.entity } });
       kept = true;
-      toast(`Created ${r.created} payments from SQL${r.linked ? `; ${r.linked} linked to existing payments with the same SQL number` : ""}${r.left ? `; ${r.left} left for you to check (number already linked, changed in SQL?)` : ""}${r.corrections.length ? `; ${r.corrections.length} left out as probably corrections (no money moved)` : ""}; ${r.bank_lines_matched} bank lines matched${heldNote(r.held)}`);
+      const choose = r.choose || [];
+      toast(`Created ${r.created} payments from SQL${r.linked ? `; ${r.linked} linked to existing payments (the same SQL number, or the one payment it matches)` : ""}${choose.length ? `; ${choose.map(x => x.doc_no).join(", ")} left for you to choose the payment with Link (more than one could match)` : ""}${r.left ? `; ${r.left} left for you to check (number already linked, changed in SQL?)` : ""}${r.corrections.length ? `; ${r.corrections.length} left out as probably corrections (no money moved)` : ""}; ${r.bank_lines_matched} bank lines matched${heldNote(r.held)}`);
     } else {
       const r = await api("/api/sql/entries/ignore", { json: { ids: state.sqlCorrections } });
       kept = true;

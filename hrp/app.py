@@ -3221,8 +3221,12 @@ def sql_create_all():
                 if not db.entry_before_tracking(e, s["description"], s["doc_date"])]
     by_ref, done = sqlimport.payments_by_ref(c, eid), set(sqlimport.linked_vouchers(c, eid))
     corrections = sqlimport.corrections(c, eid)
+    # The import preview's own matching, on the vouchers this would add: one that matches exactly one payment already in
+    # the tracker is linked to it, never added again; one more than one payment could be is left for a person (R2).
+    matches = sqlimport.match_entries(c, eid, [s for s in unlinked if s["doc_no"].upper() not in done
+                                               and (s["doc_no"].upper() in by_ref or s["id"] not in corrections)])
     created = linked = left = 0
-    skipped, held = [], []
+    skipped, held, choose = [], [], []
     for s in unlinked:
         no = s["doc_no"].upper()
         if no in done:
@@ -3239,6 +3243,17 @@ def sql_create_all():
         elif s["id"] in corrections:
             skipped.append(s["doc_no"])  # probably a correction (no money moved): for a person to ignore
             continue
+        elif s["id"] in matches and matches[s["id"]][0] is None:
+            choose.append({"doc_no": s["doc_no"], "payments": matches[s["id"]][1],
+                           "why": "more than one payment, or more than one voucher, could be this one: choose its payment with Link"})
+            continue
+        elif s["id"] in matches:
+            pid = matches[s["id"]][0]
+            _, why = _held_by_lock(c, lambda: _link_entry(c, s, pid), [pid])
+            if why:
+                held.append({"doc_no": s["doc_no"], "why": why})
+                continue
+            linked += 1
         else:
             _, why = _held_by_lock(c, lambda: [_payment_from_entry(c, s)], [])
             if why:
@@ -3248,10 +3263,12 @@ def sql_create_all():
         done.add(no)
     for h in held:
         db.log(c, f"Left SQL entry {h['doc_no']} not linked: {h['why']}")
+    if choose:
+        db.log(c, f"Left SQL entries for a person to choose their payment: {', '.join(x['doc_no'] for x in choose)}")
     matched = _rematch(c, eid)  # the new payments can now explain bank lines imported earlier
     c.commit()
     return jsonify({"created": created, "linked": linked, "left": left, "corrections": skipped, "bank_lines_matched": matched,
-                    **({"held": held} if held else {})})
+                    "choose": choose, **({"held": held} if held else {})})
 
 
 @app.post("/api/sql/entries/ignore")
