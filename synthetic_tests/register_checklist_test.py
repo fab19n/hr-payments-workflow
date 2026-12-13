@@ -73,6 +73,14 @@ meta = j("get", "/api/meta")
 ids = {e["code"]: e["id"] for e in meta["entities"]}
 EXA, EXH = ids["EXA"], ids["EXH"]
 acct = {e["code"]: e["accounts"][0]["id"] for e in meta["entities"]}
+# the companies start with no monthly checklist; the items below are this test's own (a company from seed.json now starts
+# with the starter checklist, review R27)
+with db.connect() as con:
+    con.arm("user", "test: no monthly checklist to start with")
+    con.execute("DELETE FROM checklist_terms WHERE item_id IN (SELECT id FROM checklist_items WHERE entity_id IN (?, ?))", (EXA, EXH))
+    con.execute("DELETE FROM checklist_items WHERE entity_id IN (?, ?)", (EXA, EXH))
+    con.commit()
+    con.disarm()
 M = db.current_cycle()
 for e in (EXA, EXH):
     j("post", "/api/months/open", json={"entity_id": e, "month": M})
