@@ -35,7 +35,7 @@ async function api(path, opts = {}) {
   if (!r.ok) throw Object.assign(new Error(data?.error || `Something went wrong (${r.status}).`), { unsure: unsure && r.status >= 500, status: r.status, data: data && typeof data === "object" ? data : null });
   if (unread) throw Object.assign(new Error(BAD_REPLY), { unsure });
   if (unsure && typeof state !== "undefined") state.lastWriteAt = Date.now();  // a change was saved: the bell's number is read again soon (core/bell.js)
-  if (unsure && typeof afterWrite === "function") afterWrite(path);  // and the side menu's numbers and the bell's, straight after (core/menu.js)
+  if (unsure && opts.json?.preview !== true && typeof afterWrite === "function") afterWrite(path);  // and the side menu's numbers and the bell's, straight after (core/menu.js); a preview changes nothing
   return data;
 }
 const BAD_REPLY = "HR Payments gave an answer this page can't read.";
