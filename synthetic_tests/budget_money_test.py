@@ -293,7 +293,7 @@ check("...but a line given a pay type by the link keeps it after the Undo (its a
       fee.get("budget_line") == "Director fee - sample" and stored(L_FEE)["category"] == "director" and stored(L_FEE)["payment_id"] is None,
       (fee, stored(L_FEE)))
 
-# A removed line copied into the next month, with no payment there to link to, still counts nothing.
+# A removed line is not copied into the next month (review R18), so it counts nothing there.
 P_DYE = hand(QLB, "Wick dye - sample", 60)["id"]
 L_DYE = j("post", "/api/budget/lines", json={"entity_id": QLB, "month": M, "payment_id": P_DYE})["result"]
 j("delete", f"/api/payments/{P_DYE}")
@@ -301,8 +301,8 @@ NEXT = db.shift_month(M, 1)
 j("post", "/api/budget/setup", json={"entity_id": QLB, "month": NEXT})
 v = j("get", f"/api/budget?entity={QLB}&month={NEXT}&as_at={NEXT}-10")
 copy = next((x for x in v["lines"] if x["description"] == "Wick dye - sample"), None)
-check("a line whose payment was removed, copied into the next month with no payment to link to, still counts nothing",
-      copy is not None and copy["payment_removed"] and copy["to_pay"] == 0, copy)
+check("a line whose payment was removed is not copied into the next month, so it counts nothing there (review R18)",
+      copy is None and not any(x["payment_removed"] for x in v["lines"]), copy)
 
 shutil.rmtree(tmp, ignore_errors=True)
 if failures:
