@@ -972,15 +972,17 @@ def voucher_next():
 @app.get("/api/entry/chart")
 def entry_chart():
     """For the Account lines of Add payment and the payment dialog (a company kept in SQL Account): the accounts of its
-    chart in use, {accounts: [{code, name}]}, and each bank account's account code, {banks: {id: code or null}}."""
+    chart in use, {accounts: [{code, name}]}, each bank account's account code, {banks: {id: code or null}}, and those
+    codes the chart doesn't have, {off_chart: [code]} (review R15)."""
     c = con()
     e = entity(c, id_from(request.args.get("entity") or ""))
     if not e["uses_sql"] or not acctlines.ready(c):
-        return jsonify({"accounts": [], "banks": {}})
+        return jsonify({"accounts": [], "banks": {}, "off_chart": []})
     ch = acctlines.chart(c, e["id"])
-    return jsonify({"accounts": [{"code": k, "name": v["name"]} for k, v in ch.items() if v["active"]],
-                    "banks": {str(r["id"]): acctlines.norm(r["gl_code"]) or None
-                              for r in c.execute("SELECT id, gl_code FROM accounts WHERE entity_id = ?", (e["id"],))}})
+    banks = {str(r["id"]): acctlines.norm(r["gl_code"]) or None
+             for r in c.execute("SELECT id, gl_code FROM accounts WHERE entity_id = ?", (e["id"],))}
+    return jsonify({"accounts": [{"code": k, "name": v["name"]} for k, v in ch.items() if v["active"]], "banks": banks,
+                    "off_chart": sorted({x for x in banks.values() if x and acctlines.off_chart(ch, x)})})
 
 
 @app.get("/api/entry/suggest")

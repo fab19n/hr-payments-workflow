@@ -441,7 +441,9 @@ small block of its own, the account on its own row, then the description, then D
 scrolls sideways) or **Not yet** (a payment may be saved with no lines). Lines that
 don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
 payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
-account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment moved to a bank
+account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. Setup refuses a bank
+account code the company's chart of accounts doesn't have (when it has a chart), naming the code, as it does for a
+statutory account; a bank's line already on such a code (saved before) is said in the dialog. A payment moved to a bank
 account with no code (or to none) keeps its bank's line on the old code, and the dialog says which code it is still on. A
 line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
 Amounts may be typed with thousands commas (1,250.00). A payment created by any

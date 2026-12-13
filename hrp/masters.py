@@ -611,6 +611,17 @@ def _statutory_check(con, entity_id, vals, rec=None):
         raise Refused(f"The account {pay} is already a statutory account of this kind for the company.")
 
 
+def _bank_code_check(con, entity_id, code):
+    """A bank account's GL code (review R15): refused when the company has a chart of accounts that doesn't have it and
+    no account line or opening balance names it, as a statutory account's code is. With no chart, it is kept as typed."""
+    code = (code or "").strip().upper()
+    if not code or not con.execute("SELECT 1 FROM gl_accounts WHERE entity_id = ?", (entity_id,)).fetchone():
+        return
+    if not _known_code(con, entity_id, code):
+        raise Refused(f"GL account code: the company's chart of accounts has no account {code}, and no account line or opening "
+                      "balance names it. Check the code, or add it to Setup › Chart of accounts first.")
+
+
 def _statutory_applies(con, entity_id, kind):
     """Refuses an account in use of a kind the company marked as not applying to it (HRDF not registered, zakat not
     used: statutory.not_applying), so a kind marked is never checked and never hidden while it is."""
@@ -989,6 +1000,8 @@ def create(con, kind, fields, entity_id=None, quiet=False):
         if entity_id is None or not con.execute("SELECT 1 FROM entities WHERE id = ?", (entity_id,)).fetchone():
             raise Refused("Choose the company the account belongs to.")
         vals["entity_id"] = entity_id
+        if kind == "accounts":
+            _bank_code_check(con, entity_id, vals.get("gl_code"))
         if vals.get("cash_book") and vals.get("currency") != BASE:
             raise Refused(f"The cash book account is in {BASE}, as SQL Account's cash book listing is.")
         if vals.get("currency") == BASE and not con.execute(
@@ -1088,6 +1101,8 @@ def update(con, kind, rid, fields, quiet=False):
         _word_check(con, kind, vals, rec)
         if "sort" in vals and vals["sort"] is None:  # Order emptied: after the others
             vals["sort"] = con.execute(f"SELECT COALESCE(MAX(sort), 0) + 1 FROM {s['table']}").fetchone()[0]
+    if kind == "accounts" and vals.get("gl_code") and vals["gl_code"] != rec.get("gl_code"):
+        _bank_code_check(con, rec["entity_id"], vals["gl_code"])
     if kind == "accounts" and "cash_book" in vals:
         if vals["cash_book"]:
             if not rec["active"]:

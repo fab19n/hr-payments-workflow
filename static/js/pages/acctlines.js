@@ -149,6 +149,8 @@ function enSum(C) {
       C.bank ? "setup" : ""]);
     else if (!C.bank) notes.push(["warn", "No bank account is chosen, so the bank's line can't be made. Choose the bank account, or use Split.", ""]);
     else if (C.bank.code === null) notes.push(["warn", `The bank account ${C.bank.label} has no account code, so the bank's line can't be made.`, "setup"]);
+    else if (C.bank.code && enCharts[C.eid]?.off_chart?.includes(C.bank.code))  // a typo in Setup (review R15)
+      notes.push(["warn", `The bank account ${C.bank.label}'s account code ${C.bank.code} isn't in the chart of accounts, so the bank's line would be on an account the books don't have.`, "setup"]);
     if (C.amount == null) notes.push(["info", "The amount isn't known yet: the two lines follow it once it is.", ""]);
   } else if (D.mode === "split") {
     for (const l of D.lines) {
