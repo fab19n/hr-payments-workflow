@@ -493,7 +493,8 @@ account with no code (or to none) keeps its bank's line on the old code, and the
 line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
 A payment booked to one account before its bank account's code was changed in Setup keeps its bank's line on the old
 code until it is saved again: the dialog says the code has changed, and **Save** makes the bank's line again on the new
-code, though nothing else was changed.
+code, though nothing else was changed. Another bank account chosen in the dialog is not a changed code: the dialog says
+the bank's line will move to that account's code when you save.
 Amounts may be typed with thousands commas (1,250.00). A payment created by any
 route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
 entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same

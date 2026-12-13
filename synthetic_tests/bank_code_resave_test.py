@@ -5,7 +5,9 @@ After a bank account's code is changed in Setup, a payment booked earlier keeps 
 1. the payment dialog says the bank account's code has changed and that Save makes the bank's line again on the new one;
 2. Save sends the account lines though nothing was typed (the page script run in Node on the real routes' replies);
 3. the server, sent them, makes the bank's line again on the new code;
-4. a payment whose bank line is on its bank account's code sends nothing for its lines, as before.
+4. a payment whose bank line is on its bank account's code sends nothing for its lines, as before;
+5. choosing another bank account in the dialog (whose code differs) is not said as a changed code: the dialog says the
+   bank's line moves to that account's code when saved, and the lines aren't sent for it (review R23 follow-up).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.bank_code_resave_test
 """
@@ -27,7 +29,8 @@ from synthetic_tests.appsource import app_bundle  # noqa: E402
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
 config.SETTINGS_FILE = tmp / "settings.json"
 (tmp / "seed.json").write_text(json.dumps({"entities": [
-    {"code": "QBR", "name": "Quillbank Rowan Sdn Bhd", "uses_sql": True, "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-791"}]},
+    {"code": "QBR", "name": "Quillbank Rowan Sdn Bhd", "uses_sql": True, "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-791"},
+                                                                                {"label": "Spare", "bank": "Sample Bank", "number": "000-792"}]},
 ]}), encoding="utf-8")
 
 failures = []
@@ -69,10 +72,12 @@ def j(method, path, **kw):
 
 
 EID = q("SELECT id FROM entities WHERE code = 'QBR'")[0]["id"]
-MAIN = q("SELECT id FROM accounts WHERE entity_id = ?", (EID,))[0]["id"]
-for code, name in (("B100", "Made-up Bank old"), ("B200", "Made-up Bank new"), ("E100", "Made-up Hall hire")):
+MAIN = q("SELECT id FROM accounts WHERE entity_id = ? AND label = 'Main'", (EID,))[0]["id"]
+SPARE = q("SELECT id FROM accounts WHERE entity_id = ? AND label = 'Spare'", (EID,))[0]["id"]
+for code, name in (("B100", "Made-up Bank old"), ("B200", "Made-up Bank new"), ("B300", "Made-up Bank spare"), ("E100", "Made-up Hall hire")):
     run("INSERT INTO gl_accounts (entity_id, code, name, active) VALUES (?, ?, ?, 1)", (EID, code, name))
 run("UPDATE accounts SET gl_code = 'B100' WHERE id = ?", (MAIN,))
+run("UPDATE accounts SET gl_code = 'B300' WHERE id = ?", (SPARE,))
 M = db.current_cycle()
 j("post", "/api/months/open", json={"entity_id": EID, "month": M})
 BOOKED = {"mode": "booked", "account": "E100", "description": None}
@@ -90,7 +95,7 @@ check("(a payment saved again since is on B200)", codes(same) == ["E100", "B200"
 
 # ---------- the page, in Node on the real routes' replies ----------
 fx = tmp / "fixture.json"
-fx.write_text(json.dumps({"eid": EID, "month": M, "pay": pid, "same": same, "routes": {
+fx.write_text(json.dumps({"eid": EID, "month": M, "pay": pid, "same": same, "spare": SPARE, "routes": {
     "/api/meta": j("get", "/api/meta"), f"/api/month?entity={EID}&month={M}": j("get", f"/api/month?entity={EID}&month={M}"),
     f"/api/next?entity_id={EID}": j("get", f"/api/next?entity_id={EID}"), f"/api/entry/chart?entity={EID}": j("get", f"/api/entry/chart?entity={EID}")}}),
     encoding="utf-8")
@@ -130,6 +135,14 @@ const month = fx.routes[`/api/month?entity=${fx.eid}&month=${fx.month}`];
     out[k + "Sent"] = posts.filter(p => p[0] === `/api/payments/${id}`).map(p => p[1]);
     await run("closeDrawer(true)");
   }
+  // 5. another bank account chosen in the dialog: a switch, not a changed code
+  for (const [k, id] of [["switchStale", fx.pay], ["switchSame", fx.same]]) {
+    run(`openPayment(${id})`); await pause();
+    const sel = el("pf-acct"); sel.tagName = "SELECT"; sel.value = String(fx.spare);
+    out[k + "Sum"] = run(`enSum(enCtx("pd"))`); out[k + "Stale"] = run("enBankStale()");
+    delete sel.tagName; sel.value = "";
+    await run("closeDrawer(true)");
+  }
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -150,9 +163,18 @@ if o:
           and o["staleSent"][0]["entry"].get("account") == "E100", o["staleSent"])
     check("4. a payment whose bank line is on its bank's code says nothing of it and sends no lines",
           "has changed to" not in o["sameEn"] and o["sameStale"] is False and not any("entry" in x for x in o["sameSent"]), (o["sameSent"], o["sameEn"][-600:]))
+    for k, was in (("switchStale", "B100 · Made-up Bank old"), ("switchSame", "B200 · Made-up Bank new")):
+        txt = o[k + "Sum"].replace("&#39;", "'")
+        check(f"5. ({k}) another bank account chosen is not said to have had its code changed",
+              "has changed to" not in txt and o[k + "Stale"] is False, txt[-1200:])
+        check(f"...the dialog says the bank's line moves from {was.split(' ')[0]} to the chosen account's code when saved",
+              f"The bank's line is on {was} and will move to B300 · Made-up Bank spare (Spare's code) when you save." in txt, txt[-1200:])
     if o["staleSent"]:
         j("patch", f"/api/payments/{pid}", json=o["staleSent"][0])
         check("3. the server, sent them, makes the bank's line again on B200", codes(pid) == ["E100", "B200"], codes(pid))
+
+j("patch", f"/api/payments/{same}", json={"account_id": SPARE})
+check("5. ...and saving the other bank account does move the bank's line to its code, as the dialog says", codes(same) == ["E100", "B300"], codes(same))
 
 readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(encoding="utf-8")
 check("the README lists this test", "bank_code_resave_test" in readme)
