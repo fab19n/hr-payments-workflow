@@ -300,6 +300,7 @@ def _plan(con, row_id):
                                                p["notes"], r["id"], entity=img["id"])
     elif tbl == "accounts":
         _company(con, img["entity_id"], "bank account", r["id"])
+        masters._bank_code_check(con, img["entity_id"], img.get("gl_code"))  # as Setup checks one added (review R15)
         if img.get("cash_book"):
             other = con.execute("SELECT label FROM accounts WHERE entity_id = ? AND cash_book = 1 AND active = 1",
                                 (img["entity_id"],)).fetchone()

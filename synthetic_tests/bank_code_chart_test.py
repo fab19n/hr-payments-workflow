@@ -8,6 +8,8 @@ its bank's line on a code the books don't have. Now:
    not refused for it.
 3. A payment whose bank's line is on a code the chart doesn't have says so in the dialog (acctlines.view's notes, the
    chart the page reads names the code, and the page's own note while choosing Booked to).
+4. Putting back a deleted bank account whose code the chart doesn't have is refused the same way, and Show deleted says
+   why (review R15 follow-up); once the chart has the code, it is put back.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.bank_code_chart_test
 """
@@ -150,4 +152,24 @@ page = json.loads(out.stdout)
 check("the page says Ops's code 301-001 isn't in the chart, with the way to Setup › Bank accounts",
       "Ops&#39;s account code 301-001 isn" in page["off"].replace("'", "&#39;") and "Setup › Bank accounts" in page["off"], page["off"][-500:])
 check("and nothing of the kind for a code in the chart", "isn't in the chart" not in page["on"], page["on"][-500:])
+
+# ---------- 4. putting back a deleted bank account checks its code too ----------
+r = c.post(f"{BASE}/api/setup/accounts", headers=H, json={"entity_id": EID, "fields": {
+    "label": "Spare", "bank": "Example Bank", "number": "000-904", "currency": "MYR", "gl_code": "310-001"}})
+check("a spare bank account is added on a code in the chart", r.status_code == 200, r.data[:300])
+SPARE = r.get_json()["id"]
+run("UPDATE accounts SET gl_code = '301-777' WHERE id = ?", (SPARE,))  # a typo saved before the check
+r = c.delete(f"{BASE}/api/setup/accounts/{SPARE}", headers=H, json={"reason": "test: delete the spare"})
+check("it is deleted", r.status_code == 200 and not q("SELECT 1 FROM accounts WHERE id = ?", (SPARE,)), r.data[:300])
+row = q("SELECT id FROM audit_row WHERE tbl = 'accounts' AND row_key = ? AND op = 'delete' ORDER BY id DESC LIMIT 1", (str(SPARE),))[0]["id"]
+r = c.post(f"{BASE}/api/setup/restore/{row}", headers=H, json={"reason": "test: put it back"})
+err = (r.get_json() or {}).get("error", "")
+check("putting it back with a code the chart doesn't have is refused, naming the code",
+      r.status_code in (400, 409) and "chart of accounts has no account 301-777" in err, (r.status_code, err))
+check("and it isn't put back", not q("SELECT 1 FROM accounts WHERE id = ?", (SPARE,)))
+listed = c.get(f"{BASE}/api/setup/restore?kind=accounts&entity={EID}", headers=H).get_json()["rows"]
+check("Show deleted says why it can't be put back", any(x["row_id"] == row and "301-777" in (x["problem"] or "") for x in listed), listed)
+run("INSERT INTO gl_accounts (entity_id, code, name, active) VALUES (?, '301-777', 'Made-up Bank Spare', 1)", (EID,))
+r = c.post(f"{BASE}/api/setup/restore/{row}", headers=H, json={"reason": "test: put it back"})
+check("once the chart has the code, it is put back", r.status_code == 200 and code_of(SPARE) == "301-777", r.data[:300])
 print("All checks passed.")

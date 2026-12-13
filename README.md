@@ -519,7 +519,8 @@ account are set to the first one).
   one into a new install, previewed first and all or nothing.
   A record deleted in Setup can be put back (`hrp/restore.py`): **Put it back** on the delete in the Audit trail, or
   under **Show deleted** in its Setup list; previewed first, with a reason, refused when its key is taken or its company
-  is gone.
+  is gone, and with the checks Setup makes when a record is added (a bank account's code the company's chart of accounts
+  doesn't have is refused, naming it, as a statutory account's is).
   The Setup pages (slice 9a; `static/js/pages/setup*.js`) share one menu (the server's groups, `hrp/masters.py` GROUPS: Matching
   words are left out for a company Kept here, Recurring payments is a link to Payments › Recurring), one list (search, Show
   stopped, Show deleted, 25 rows at a time) and one record dialog (the fields in groups, Where used, Stop using / Use again /
