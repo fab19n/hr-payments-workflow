@@ -4,6 +4,7 @@ import functools
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -856,6 +857,42 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "changed")
 
 
+def pay_amount(v):
+    """A payment's amount as sent (review R20): None for empty; else a finite number within the app's usual cap
+    (rules.MOST_BUDGET_FIGURE either way). Anything else is refused (masters.Refused) in plain words, so text such as "abc",
+    "nan" or a slip of extra zeros is never stored."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = math.nan if isinstance(v, bool) else float(v.strip() if isinstance(v, str) else v)
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not math.isfinite(n):
+        raise masters.Refused("Write the amount as a number, like 1250.00.")
+    if abs(n) > rules.MOST_BUDGET_FIGURE:
+        raise masters.Refused(f"That amount is too large: write an amount of up to {rules.MOST_BUDGET_FIGURE:,.0f}.")
+    return n + 0.0  # -0 is 0
+
+
+def real_day(v):
+    """v when it is a real calendar date written YYYY-MM-DD (any year), else None."""
+    try:
+        return date.fromisoformat(v).isoformat() if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v, re.ASCII) else None
+    except ValueError:
+        return None
+
+
+def pay_day(v, words):
+    """A payment's date as sent (review R20): None for empty; else a real calendar date written YYYY-MM-DD (real_day).
+    Anything else ("hello", 31 February) is refused (masters.Refused) with words."""
+    if v is None or v == "":
+        return None
+    day = real_day(v)
+    if not day:
+        raise masters.Refused(words)
+    return day
+
+
 def _new_payment_dates(c, e, month, vdate, b):
     """Add payment's dates (review R5): a paid date in a month marked as filed is refused, and so is, for a company kept
     in SQL Account, the date its voucher number is counted in (the voucher date typed, else the paid date, else the due
@@ -863,10 +900,7 @@ def _new_payment_dates(c, e, month, vdate, b):
     A voucher date more than one month from the payment's month is asked about first (409, ask 'far_date'), and taken
     when the page sends far_date_ok. Returns the reply to give, or None."""
     def day(v):
-        try:
-            return date.fromisoformat(str(v)).isoformat() if v else None
-        except ValueError:
-            return False
+        return (real_day(v) or False) if v else None  # a real date written YYYY-MM-DD only (review R20)
     paid, due = day(b.get("paid_date")), day(b.get("due_date"))
     if paid is False:
         return err("Write the paid date in full, or leave it empty.")
@@ -909,10 +943,13 @@ def create_payment():
     # The voucher date its number (vouchers.py) is counted in, when one is typed: a company kept in SQL Account only.
     vdate = b.get("voucher_date") if e["uses_sql"] else None
     if vdate:
-        try:
-            vdate = date.fromisoformat(str(vdate)).isoformat()
-        except ValueError:
+        vdate = real_day(vdate)
+        if not vdate:
             return err("Write the voucher date in full, or leave it empty.")
+    try:
+        amount = pay_amount(b.get("amount"))  # checked here too, not only on the page (review R20)
+    except masters.Refused as ex:
+        return err(str(ex))
     refused = _new_payment_dates(c, e, month, vdate, b)
     if refused:
         return refused
@@ -920,7 +957,7 @@ def create_payment():
         # A payment paid in a signed-off month would change its books, which are locked until the month is reopened.
         try:
             recon.payment_lock(c, None, {"entity_id": e["id"], "account_id": acct["id"] if acct else None, "paid_date": b.get("paid_date"),
-                                         "currency": acct["currency"] if acct else "MYR", "amount": b.get("amount"), "direction": way,
+                                         "currency": acct["currency"] if acct else "MYR", "amount": amount, "direction": way,
                                          "description": b["description"]},
                                f"a payment paid in it can't be added")
         except recon.ReconError as ex:
@@ -930,7 +967,7 @@ def create_payment():
     entry = None
     if e["uses_sql"] and acctlines.ready(c) and b.get("entry") is not None:
         try:
-            entry = acctlines.build(c, {"entity_id": e["id"], "amount": b.get("amount"), "direction": way,
+            entry = acctlines.build(c, {"entity_id": e["id"], "amount": amount, "direction": way,
                                         "account_id": acct["id"] if acct else None, "currency": acct["currency"] if acct else "MYR"},
                                     b.get("entry"))
         except acctlines.Refused as ex:
@@ -941,8 +978,8 @@ def create_payment():
            paid_source, direction, notes, created_at, amount_from_sql{", voucher_date" if vd else ""})
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0{", ?" if vd else ""})""",
         (e["id"], month, acct["id"] if acct else None, cat, b["description"],
-         b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
-         b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
+         amount, acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
+         b.get("paid_date") or None, "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
     db.log(c, f"Added payment: {b['description']} ({month})")
     if entry is not None:
         acctlines.write(c, {"id": cur.lastrowid, "entity_id": e["id"]}, entry)
@@ -1083,10 +1120,14 @@ def _update_payment(c, pid, b):
         if not sets["description"]:
             raise masters.Refused("Give the payment a description.")
     if "due_date" in sets:
-        try:
-            sets["due_date"] = date.fromisoformat(str(sets["due_date"] or "")).isoformat()
-        except ValueError:
+        sets["due_date"] = pay_day(sets["due_date"], "Give the due date in full.")
+        if not sets["due_date"]:
             raise masters.Refused("Give the due date in full.")
+    # Every amount and date is checked here, whatever sent it: the dialog, the bulk bar or an Undo (review R20).
+    if "amount" in sets:
+        sets["amount"] = pay_amount(sets["amount"])
+    if "paid_date" in sets:
+        sets["paid_date"] = pay_day(sets["paid_date"], "Write the paid date in full, like 2026-10-20, or leave it empty.")
     if "category" in sets and sets["category"] != p["category"]:
         if not rulebook.get(c).active_type(sets["category"]):
             raise masters.Refused("Choose one of the payment types in use.")
