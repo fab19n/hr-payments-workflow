@@ -293,6 +293,8 @@ def export(con, what, payees=False, entity_id=None):
                 out["payees"].append({"ref": payee_ref[r["id"]], "company": codes[r["entity_id"]],
                                       "account": acct_ref.get(r["account_id"]), "party": party_ref.get(pid),
                                       **_out(r, PAYEE_COLS, json_cols=())})  # a payee's match_words are plain text
+                if out["payees"][-1].get("zakat") is None:
+                    out["payees"][-1]["zakat"] = 0  # update 52's mark left empty is not marked, as an import stores it (review R11)
             out["advances"] = [{"payee": payee_ref[r["payee_id"]], **_out(r, ADVANCE_COLS)}
                                for r in con.execute("SELECT * FROM advances ORDER BY id")]
     starter_codes = {x["code"] for x in out.get("starter_checklist", [])}
