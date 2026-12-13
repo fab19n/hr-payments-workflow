@@ -65,7 +65,8 @@ the backup goes to OneDrive.
 2. Open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password. Without the password the backup
    cannot be opened.
 3. Copy `records.db`, the `documents` folder, the `company-assets` folder (the logos and signatures printed on
-   invoices) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
+   invoices), the `audit-packs` folder (the audit packs built, so the checklist still finds each filed month's pack), the
+   `exports` folder (the auditor packages) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
    what is there (keep a copy of the old folder first). Leave the folder's own `voucher-numbers.json` where it is.
 4. Start HR Payments again. It takes the higher voucher number of each series from the backup's note, the folder's own
    `voucher-numbers.json` and the copy in the **Backup folder** (when one is set), so no voucher number is given twice.
@@ -535,7 +536,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test and stamp_reminder_gross_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test and backup_packs_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

@@ -3926,6 +3926,9 @@ def list_packs():
 MIN_PASSWORD = 12
 
 
+BACKUP_FOLDERS = ("documents", "company-assets", PACKS_DIR.name, EXPORTS_DIR.name)  # put back beside records.db on a restore
+
+
 def _write_backup(zf, snap):
     zf.write(snap, "records.db")
     # manifest.json: the audit trail's last entry and the snapshot's fingerprint, so a records.db or a trail rebuilt
@@ -3940,8 +3943,9 @@ def _write_backup(zf, snap):
     zf.writestr(vouchers.BACKUP_NAME, note)
     zf.writestr("manifest.json", json.dumps({"made": datetime.now().isoformat(timespec="seconds"), "records_sha256": audit.file_sha256(snap),
                                              "audit_trail": {"last_entry": last[0], "hash": last[1], "at": last[2]} if last else None}, indent=2))
-    # the documents, and the logos and signatures printed on invoices (company-assets), at their places in the records folder
-    for folder in ("documents", "company-assets"):
+    # the documents, the logos and signatures printed on invoices (company-assets), the audit packs built and the auditor
+    # packages (exports), at their places in the records folder (review R30: a restore keeps every filed audit pack)
+    for folder in BACKUP_FOLDERS:
         for p in (DATA_DIR / folder).rglob("*"):
             if p.is_file():
                 zf.write(p, str(p.relative_to(DATA_DIR)))

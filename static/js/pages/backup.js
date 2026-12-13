@@ -50,7 +50,7 @@ async function backupDraw(page, main) {
           <button class="ghost" id="saveBackupDir" type="button">Save folder</button><button class="ghost" id="clearBackupDir" type="button">Clear folder</button></div>
         <div id="bkDirMsg" role="status"></div></section>
       <section class="card bkp-recent" aria-labelledby="bk-rec-title"><div class="ap-sec-head"><h2 id="bk-rec-title">Recent backups</h2></div><div id="bkRecent">${bkRecentHtml(st)}</div></section>
-      <section class="card bkp-restore">${icon("help")}<div><b>Restoring</b> · Close HR Payments, open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password, then copy <span class="mono">records.db</span>, <span class="mono">documents</span>, <span class="mono">company-assets</span> and <span class="mono">${esc(st.voucher_note || "voucher-numbers (from backup).json")}</span> into <span class="mono">${esc(dir)}</span>. Each backup includes that last file: the highest voucher number given in each series, so no number is given twice after a restore.</div></section>
+      <section class="card bkp-restore">${icon("help")}<div><b>Restoring</b> · Close HR Payments, open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password, then copy <span class="mono">records.db</span>, <span class="mono">documents</span>, <span class="mono">company-assets</span>, <span class="mono">audit-packs</span>, <span class="mono">exports</span> and <span class="mono">${esc(st.voucher_note || "voucher-numbers (from backup).json")}</span> into <span class="mono">${esc(dir)}</span>. Each backup includes that last file: the highest voucher number given in each series, so no number is given twice after a restore.</div></section>
     </div></div></div>`;
 }
 
