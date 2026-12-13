@@ -973,6 +973,8 @@ def _amount(v):
         raise ValueError("That amount isn't a number.")
     if not math.isfinite(n) or n < 0:
         raise ValueError("Enter an amount of 0 or more.")
+    if n > rules.MOST_BUDGET_FIGURE:  # a slip of extra zeros (review R19), as the other budget figures are capped
+        raise ValueError(f"That amount is too large: enter an amount of 0 or more, up to {rules.MOST_BUDGET_FIGURE:,.0f}.")
     return round(n, 2)
 
 
@@ -1101,7 +1103,9 @@ def delete_lines(con, ids):
 
 def update_header(con, eid, month, fields):
     """Saves the bank balance, its date, the buffer and the fund requisition sent (fields), and notes in History what each
-    was and is now. A date is never cleared: an empty one is refused, so the balance keeps the date it is for."""
+    was and is now. A date is never cleared: an empty one is refused, so the balance keeps the date it is for. The balance
+    is capped as the other figures are, and its date is from the start of the month before to the end of the month after
+    (review R19)."""
     _open(con, eid, month)
     was = header(con, eid, month)
     if not was:
@@ -1112,7 +1116,7 @@ def update_header(con, eid, month, fields):
     if "as_at" in fields:
         if not fields["as_at"]:
             raise ValueError("A date is needed: the balance keeps the date it is for.")
-        sets["as_at"] = fields["as_at"]
+        sets["as_at"] = _balance_date(fields["as_at"], month)
     if ready(con):
         if "buffer_pct" in fields:
             sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
@@ -1181,4 +1185,30 @@ def _balance(v):
         raise ValueError("That balance isn't a number.")
     if not math.isfinite(n):
         raise ValueError("That balance isn't a number.")
+    if abs(n) > rules.MOST_BUDGET_FIGURE:  # a slip of extra zeros (review R19); an overdraft, below 0, is still taken
+        raise ValueError(f"That balance is too large: enter a balance of up to {rules.MOST_BUDGET_FIGURE:,.0f} "
+                         "(below 0 for an overdraft).")
     return round(n, 2)
+
+
+def balance_dates(month):
+    """The first and last day a budget's balance date may be (review R19): from the start of the month before to the end of
+    the month after, as the Budget page's date box allows."""
+    after = db.shift_month(month, 1)
+    y, m = int(after[:4]), int(after[5:7])
+    return f"{db.shift_month(month, -1)}-01", f"{after}-{calendar.monthrange(y, m)[1]:02d}"
+
+
+def _balance_date(v, month):
+    """A balance date sent for the budget of month: a real date, YYYY-MM-DD, within balance_dates; else refused."""
+    try:
+        day = date.fromisoformat(v).isoformat() if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else None
+    except ValueError:
+        day = None
+    if not day:
+        raise ValueError("That isn't a date. Dates are written like 2026-10-20.")
+    first, last = balance_dates(month)
+    if not first <= day <= last:
+        raise ValueError(f"Choose a balance date between {db.day_label(first)} and {db.day_label(last)}, "
+                         f"near {db.month_label(month)}.")
+    return day
