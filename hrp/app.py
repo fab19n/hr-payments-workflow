@@ -1073,6 +1073,17 @@ def _update_payment(c, pid, b):
         raise masters.Refused("This payment has been removed.", 404)
     refuse_filed_payment(c, p, "changed")
     sets = {k: (v if v != "" else None) for k, v in b.items() if k in PAY_FIELDS}
+    # Description, due date and type can be put right in the dialog's Details (review R29); the voucher number stays as
+    # given (voucher_fixed), even when the due date moves to another month.
+    if "description" in sets:
+        sets["description"] = str(sets["description"] or "").strip()
+        if not sets["description"]:
+            raise masters.Refused("Give the payment a description.")
+    if "due_date" in sets:
+        try:
+            sets["due_date"] = date.fromisoformat(str(sets["due_date"] or "")).isoformat()
+        except ValueError:
+            raise masters.Refused("Give the due date in full.")
     if "category" in sets and sets["category"] != p["category"]:
         if not rulebook.get(c).active_type(sets["category"]):
             raise masters.Refused("Choose one of the payment types in use.")
@@ -1219,7 +1230,8 @@ def delete_payment(pid):
 def _delete_payment(c, pid, why="Removed: Remove this payment"):
     """Removes payment pid as Remove this payment does (the caller commits): refused (masters.Refused) when it is gone or
     has documents on it, and (recon.ReconError) when a signed-off month's lock holds it. Returns {unlinked, before_tracking,
-    lines}. Used by the route and by the Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
+    lines, cancelled: the voucher number of ours it had, now cancelled for good, or None}. Used by the route and by the
+    Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
@@ -1228,7 +1240,7 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
         raise masters.Refused("This payment has documents attached, so it can't be removed. If it was added by mistake, remove its "
                               "documents first; the files are kept on this PC.")
     on_it = c.execute("SELECT doc_no, description, doc_date, kind FROM sql_entries WHERE payment_id = ? ORDER BY doc_no", (pid,)).fetchall()
-    vouchers = [r["doc_no"] for r in on_it]
+    sql_docs = [r["doc_no"] for r in on_it]
     # The vouchers that go back under Before tracking on the SQL page, not under SQL entries not linked (the toast says so).
     ent = entity(c, p["entity_id"])
     before = [r["doc_no"] for r in on_it if r["kind"] not in ("invoice", "journal")
@@ -1238,6 +1250,7 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
     # Its bank lines go back to the lines waiting to be explained, marked so matching again doesn't give them to
     # another payment, and its SQL vouchers back under 'not linked'. Documents taken off it or replaced stay on
     # record, noting the payment they were filed on. A line paying several payments keeps the others.
+    ours = vouchers.number_of(c, pid)  # our voucher number, cancelled for good with it (named in the reply: review R44)
     freed = [r[0] for r in c.execute(f"SELECT line_id FROM {db.line_links(c)} WHERE payment_id = ?", (pid,))]
     shared = [lid for lid in freed if db.has_line_links(c) and c.execute(
         "SELECT COUNT(*) FROM statement_line_payments WHERE line_id = ?", (lid,)).fetchone()[0] > 1]
@@ -1253,10 +1266,10 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
                      (f"Filed on payment {p['description']} ({p['month']}), removed {db.now()[:10]}", pid)).rowcount
     stored.delete_payments(c, [pid], why)
     db.log(c, f"Removed payment: {p['description']} ({p['month']})"
-              + (f"; SQL {', '.join(vouchers)} now not linked" if vouchers else "")
+              + (f"; SQL {', '.join(sql_docs)} now not linked" if sql_docs else "")
               + (f"; {lines} bank line{'s' if lines > 1 else ''} back to explain" if lines else "")
               + (f"; the {kept} document{'s' if kept > 1 else ''} taken off it kept on record" if kept else ""))
-    return {"unlinked": vouchers, "before_tracking": before, "lines": lines}
+    return {"unlinked": sql_docs, "before_tracking": before, "lines": lines, "cancelled": ours}
 
 
 @app.post("/api/upload")

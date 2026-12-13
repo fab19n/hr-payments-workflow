@@ -302,6 +302,10 @@ function pdForm(p, ro) {
   return `<form class="pd-form" id="payForm" novalidate aria-labelledby="pd-det-h"><div class="pd-sec-h">${icon("edit")}<h3 id="pd-det-h">Details</h3></div>
     <div id="pd-refused-box" tabindex="-1">${S.refused ? refusedNote(S.refused.text, { title: S.refused.title }) : ""}</div>
     <div class="pd-fields">
+      <label class="field pd-wide"><span>Description</span><input id="pf-desc" value="${esc(p.description || "")}" autocomplete="off"${off}></label>
+      <label class="field"><span>Type</span><select id="pf-cat"${off}>${typeOptions(p.category, p.direction, p.category)}</select></label>
+      <label class="field"><span>Due date</span><input id="pf-due" type="date" value="${esc(p.due_date || "")}" aria-describedby="pd-due-hint"${off}>
+        ${e.uses_sql && p.voucher_no ? `<span class="note" id="pd-due-hint">Our no. stays ${escNb(p.voucher_no)} if the due date moves.</span>` : ""}</label>
       <label class="field"><span>Amount (${esc(cur === "MYR" ? "RM" : cur)})</span><input id="pf-amount" type="number" step="0.01" inputmode="decimal" class="num" value="${p.amount ?? ""}"${off}></label>
       <label class="field"><span>${into ? "Received on" : "Paid on"}</span><input id="pf-paid" type="date" value="${p.paid_date || ""}"${off}></label>
       <label class="field"><span>Bank reference</span><input id="pf-bank" value="${esc(p.bank_ref || "")}" placeholder="From the bank slip"${off}></label>
@@ -374,10 +378,12 @@ function pdLive() {
 }
 
 // The payment dialog's fields the browser couldn't read: [[id, why]].
-const PD_FIELD = { "pf-amount": "Amount", "pf-paid": "Paid on" };
+const PD_FIELD = { "pf-amount": "Amount", "pf-paid": "Paid on", "pf-due": "Due date" };
 function pdBadFields() {
   const off = id => { const v = pdQ("#" + id)?.validity; return !!v && (v.badInput || v.valid === false); };
-  return [["pf-amount", "Write the amount as a number, like 1250.00."], ["pf-paid", "Write the date in full, or leave it empty."]].filter(([id]) => off(id));
+  // (a blank description or due date is refused by the server, in place, as any refusal)
+  return [["pf-amount", "Write the amount as a number, like 1250.00."], ["pf-paid", "Write the date in full, or leave it empty."],
+    ["pf-due", "Write the due date in full."]].filter(([id]) => off(id));
 }
 // Save details: only what was changed is sent (so an untouched estimate stays an estimate). While it saves the button says
 // Saving… and the fields wait; a refusal is shown in place, above the fields, with what was typed kept.

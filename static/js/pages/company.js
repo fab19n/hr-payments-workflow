@@ -322,7 +322,7 @@ function bulkFailed(failed, sure, unsure) {
 
 /* ---------------- Drawers and the payment dialog ---------------- */
 // The payment dialog's inputs, by the field each one saves.
-const PAY_INPUTS = { amount: "pf-amount", paid_date: "pf-paid", bank_ref: "pf-bank", sql_ref: "pf-sql", einvoice_ref: "pf-einv",
+const PAY_INPUTS = { description: "pf-desc", category: "pf-cat", due_date: "pf-due", amount: "pf-amount", paid_date: "pf-paid", bank_ref: "pf-bank", sql_ref: "pf-sql", einvoice_ref: "pf-einv",
   notes: "pf-notes", difference_note: "pf-diff", amount_confirmed: "pf-confirm", account_id: "pf-acct" };
 
 // What has been typed in the payment drawer and not saved, as {input id: value}.
@@ -390,7 +390,8 @@ async function closeDrawer(force) {
 // The payment dialog (openPayment) and Add a payment are drawn by pages/payment.js.
 function payFormValues() {
   const acct = $("#pf-acct");
-  return { amount: $("#pf-amount").value === "" ? null : +$("#pf-amount").value, paid_date: $("#pf-paid").value,
+  return { ...($("#pf-desc") ? { description: $("#pf-desc").value.trim(), category: $("#pf-cat").value, due_date: $("#pf-due").value } : {}),
+    amount: $("#pf-amount").value === "" ? null : +$("#pf-amount").value, paid_date: $("#pf-paid").value,
     bank_ref: $("#pf-bank").value.trim(), sql_ref: $("#pf-sql").value.trim(), einvoice_ref: $("#pf-einv").value.trim(), notes: $("#pf-notes").value.trim(),
     difference_note: $("#pf-diff")?.value.trim(), amount_confirmed: !!$("#pf-confirm")?.checked,
     ...(acct && acct.tagName === "SELECT" ? { account_id: acct.value === "" ? null : +acct.value } : {}) };

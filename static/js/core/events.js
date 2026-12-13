@@ -197,15 +197,20 @@ document.addEventListener("click", async ev => {
       await api(`/api/documents/${ds.removeDoc}/remove`, { json: {} }); toast(`Removed ${ds.name}`); return afterSaved(render);
     }
     if (t.id === "deletePayment") {
-      if (t.dataset.confirm !== "1") { t.dataset.confirm = "1"; t.textContent = "Click again to remove"; return; }
+      // Asked first, naming what goes for good (review R44): our voucher number is cancelled and never given again, and its
+      // account lines go with it.
+      const p = payOf(state.openPayment), sqlCo = !!state.data?.entity?.uses_sql;
+      const gone = [p?.voucher_no ? `Our no. ${p.voucher_no} is cancelled and never given again.` : "", sqlCo ? "Its account lines go too." : "",
+        "Its bank lines and SQL vouchers are left to explain or link again."].filter(Boolean).join("\n");
+      if (!(await ask(gone, { title: `Remove \u201c${p?.description || "this payment"}\u201d?`, yes: "Remove payment", no: "Cancel", danger: true, tone: "bad", glyph: "trash" }))) return;
       let r;
       const here = dialogHere();
       try { r = await api(`/api/payments/${state.openPayment}`, { method: "DELETE", json: {} }); }
-      catch (e) { t.dataset.confirm = ""; t.textContent = "Remove this payment"; throw changeThrown(e); }
+      catch (e) { throw changeThrown(e); }
       // A voucher of a month before the first month tracked goes back under Before tracking, not under SQL entries not linked.
       const bt = r.before_tracking || [], back = r.unlinked.filter(n => !bt.includes(n));
       if (here()) closeDrawer(true);
-      toast(`Payment removed${back.length ? `; ${back.join(", ")} back under SQL entries not linked` : ""}${bt.length ? `; ${bt.join(", ")} back under Before tracking on the SQL page` : ""}${r.lines
+      toast(`Payment removed${r.cancelled ? `; our no. ${r.cancelled} cancelled` : ""}${back.length ? `; ${back.join(", ")} back under SQL entries not linked` : ""}${bt.length ? `; ${bt.join(", ")} back under Before tracking on the SQL page` : ""}${r.lines
         ? `; ${r.lines} bank line${r.lines > 1 ? "s" : ""} back under lines to explain` : ""}`); return afterSaved(render);
     }
     if (t.id === "addPayment") return addPaymentDrawer();
