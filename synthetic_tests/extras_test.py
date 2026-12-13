@@ -643,6 +643,10 @@ con = db.connect()
 try:
     con.arm("seed", "test: companies from seed.json")
     db.load_seed(con, {"entities": [{"code": x, "name": f"Example {x} Sdn Bhd"} for x in ("EXQ", "EXR", "EXS", "EXK", "EXL")]})
+    # they start with the starter checklist now (review R27); this part is about companies with none, so it is cleared
+    con.execute("""DELETE FROM checklist_terms WHERE item_id IN (SELECT i.id FROM checklist_items i JOIN entities e ON e.id = i.entity_id
+                   WHERE e.code IN ('EXQ', 'EXR', 'EXS', 'EXK', 'EXL'))""")
+    con.execute("DELETE FROM checklist_items WHERE entity_id IN (SELECT id FROM entities WHERE code IN ('EXQ', 'EXR', 'EXS', 'EXK', 'EXL'))")
     con.commit()
 finally:
     con.disarm()
