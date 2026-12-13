@@ -248,6 +248,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    the month's amounts to pay per person and per authority; **Excel report** exports it. The workbook is filed as the
    month's payroll summary on the checklist; **Check again** with a corrected file keeps the earlier checks listed. IC
    numbers show only their last 4 characters. While the latest check has things to fix, Next up says so in one line.
+   A workbook whose Summary is for another month than the page's is refused with a sentence, and nothing is kept; in a
+   month marked as filed no workbook is checked or kept, so the filed payroll summary is never replaced (reopen the month
+   first).
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not

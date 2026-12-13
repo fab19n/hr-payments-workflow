@@ -2984,7 +2984,8 @@ def payroll_check():
 def payroll_check_upload():
     """Checks the month's payroll workbook (file=, entity_id=, month=) and keeps it: the workbook is filed as the
     month's payroll document (replacing the one an earlier check filed) and the report is kept with the earlier ones.
-    A file that can't be checked is refused and nothing is kept."""
+    A file that can't be checked is refused and nothing is kept; so is a workbook for another month than the page's,
+    and any workbook while the month is filed (its payroll document is never replaced then; review R3)."""
     f = request.files.get("file")
     if not f or not f.filename:
         return err("Choose the month's payroll workbook (.xlsx) to check.")
@@ -2993,9 +2994,17 @@ def payroll_check_upload():
     month = month_from(request.form.get("month"))
     if not payrollcheck.ready(c):
         return err("The records need update 38 for the payroll check. Restart the app.")
+    if db.closed_at(c, e["id"], month):
+        return err(f"{db.month_label(month)} is filed for {e['code']}, so its payroll workbook can't be checked again or "
+                   "replaced. Reopen it on the Monthly checklist first.")
     data = f.read(payrollcheck.MAX_BYTES + 1)
     try:
         report = payrollcheck.check(data, month, f.filename)
+        wb = report.get("workbook_month")
+        if wb and wb != month:
+            raise payrollcheck.Refused(f"This workbook is for {db.month_label(wb)}, but this is the check for "
+                                       f"{db.month_label(month)}, so it wasn't checked or kept. Upload "
+                                       f"{db.month_label(month)}'s workbook, or choose {db.month_label(wb)} at the top of the page.")
         cid = payrollcheck.save(c, e, month, f.filename, data, report)
     except ValueError as ex:  # payrollcheck.Refused, or a file type docstore doesn't take
         c.rollback()

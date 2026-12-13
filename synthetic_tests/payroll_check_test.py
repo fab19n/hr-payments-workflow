@@ -933,6 +933,23 @@ check("Next up's line goes once the latest check has nothing to fix",
       not [x for x in nextup.items(db.connect(), date(2026, 11, 5)) if x["rule"] == 15])
 check("the activity log says what each check found",
       len(q("SELECT * FROM activity WHERE what LIKE 'Payroll check for AISB October 2026: %'")) == 2)
+
+# Review R3: a workbook for another month is refused, and a filed month's payroll summary is never replaced.
+docs_before, checks_before = q("SELECT * FROM documents ORDER BY id"), q("SELECT id FROM payroll_checks")
+SEPT = build(False, month_line="SALARY FOR THE MONTH OF SEPTEMBER 2026", sheet_months={p["sheet"]: "September 2026" for p in PEOPLE})
+e = upload(SEPT, "Example Payroll - SEP 2026.xlsx", expect=400)
+check("a September workbook on October's check is refused with a plain sentence",
+      e["error"].startswith("This workbook is for September 2026, but this is the check for October 2026"), e)
+check("and nothing is kept: October's payroll document is not replaced",
+      q("SELECT * FROM documents ORDER BY id") == docs_before and q("SELECT id FROM payroll_checks") == checks_before)
+j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": True})
+check("October is filed", q("SELECT closed_at FROM months WHERE entity_id = ? AND month = '2026-10'", (EID,))[0]["closed_at"])
+e = upload(GOOD, "Example Payroll - OCT 2026 again.xlsx", expect=400)
+check("in a filed month the payroll workbook is refused, saying to reopen it first",
+      "is filed" in e["error"] and "Reopen it on the Monthly checklist first" in e["error"], e)
+check("and the filed month's payroll summary stays as it was",
+      q("SELECT * FROM documents ORDER BY id") == docs_before and q("SELECT id FROM payroll_checks") == checks_before)
+j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": False})
 with db.connect() as r_:
     v = audit.verify(r_)
 check("the audit trail checks out at the end", v["ok"], v)
