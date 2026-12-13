@@ -4,6 +4,7 @@
 const LT = {
   // The payments a bank line can be linked to, likeliest first: the app's suggestions by score, then the closest amount
   // to what each still has open. Unless all: only those going the same way as the line and not yet covered by their lines.
+  // Older unpaid payments (earlier, review R8) come after the others, in a group of their own.
   linkList(line, pays, q, all) {
     const amt = Math.abs(line.amount), sugg = new Map((line.suggestions || []).map(s => [s.payment_id, s]));
     const open = p => p.amount == null ? null : Math.round((p.amount - (p.linked || 0)) * 100) / 100;
@@ -11,7 +12,7 @@ const LT = {
       .map(p => ({ p, open: open(p), sugg: sugg.get(p.id) || null, exact: open(p) != null && Math.abs(open(p) - amt) < 0.005 }))
       .filter(r => LT.match(`${r.p.description} ${LT.amount(r.p.amount)} ${LT.amount(r.open)} ${r.p.month}`, q));
     const off = r => r.open == null ? Infinity : Math.abs(r.open - amt);
-    return rows.sort((a, b) => (b.sugg?.score ?? -1) - (a.sugg?.score ?? -1) || off(a) - off(b));
+    return rows.sort((a, b) => (a.p.earlier ? 1 : 0) - (b.p.earlier ? 1 : 0) || (b.sugg?.score ?? -1) - (a.sugg?.score ?? -1) || off(a) - off(b));
   },
   // Every word typed must be somewhere in the row's text, in any order, ignoring capitals.
   match(text, q) { const t = String(text ?? "").toLowerCase(); return String(q ?? "").toLowerCase().split(/\s+/).filter(Boolean).every(w => t.includes(w)); },

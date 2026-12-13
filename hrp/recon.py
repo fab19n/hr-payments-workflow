@@ -943,7 +943,8 @@ def review(con, ent, st):
     """What the review screen shows for a statement: its figures and month summary, every line (open ones first, with
     the suggestions for them; matched ones with the payment and its id, its SQL voucher numbers and dates, the days the
     bank's date differs from the voucher's or payment's, and whether the line still needs the date tick: only while it
-    is not confirmed), and the payments a line can be linked to."""
+    is not confirmed), and the payments a line can be linked to: those of the month and the month before, then older ones
+    of the account still unpaid (earlier: True)."""
     acct = _acct(con, st["account_id"])
     summary = month_summary(con, ent, acct, st["month"])
     sugg = statements.suggest(con, ent["id"], st["id"])
@@ -982,6 +983,16 @@ def review(con, ent, st):
                   CASE WHEN p.paid_source IN ('bank', 'sql') THEN NULL ELSE p.paid_date END AS typed_date
            FROM payments p WHERE p.account_id = ? AND p.month BETWEEN ? AND ? ORDER BY p.due_date, p.id""",
         (st["account_id"], db.shift_month(st["month"], -1), st["month"]))]
+    # Older payments of the account still unpaid (review R8: a bill paid late, a cheque presented months later), in a
+    # group of their own on the page (earlier: True), never suggested or chosen by themselves. Linking one keeps the
+    # usual rules (a filed or signed-off month is refused; a payment is never linked past its amount).
+    pays += [dict(p, earlier=True) for p in con.execute(
+        f"""SELECT p.id, p.month, p.description, p.amount, p.currency, p.direction, p.due_date, p.paid_date,
+                  (SELECT SUM(ABS(s.amount)) FROM {db.line_links(con)} s WHERE s.payment_id = p.id) AS linked,
+                  NULL AS typed_date
+           FROM payments p WHERE p.account_id = ? AND p.month < ? AND p.paid_date IS NULL
+           ORDER BY p.month DESC, p.due_date, p.id""",
+        (st["account_id"], db.shift_month(st["month"], -1)))]
     parts = bank_parts(con, ent["id"], [p["id"] for p in pays])
     linked = _linked_amounts(con, parts)
     for p in pays:  # the dates the books hold for it, so the page can tell when a bank date differs

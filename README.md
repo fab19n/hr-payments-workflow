@@ -259,6 +259,10 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces.
+   A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
+   account still unpaid (a bill paid late, a cheque presented months later): the review's list and **More options** show
+   those in a group of their own, **Unpaid from earlier months**, never chosen by themselves. Linking one keeps the usual
+   rules: a filed or signed-off month is refused, and a payment is never linked past its amount.
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not
    in the tracker are listed so nothing is missed. Re-importing the same export is safe.
