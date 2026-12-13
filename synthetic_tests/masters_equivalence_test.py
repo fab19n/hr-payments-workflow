@@ -303,6 +303,9 @@ def line(acct, month, n):
 
 
 # 5. Bank lines linked to their payments (the route sets the paid dates and takes the lines' totals).
+# A line is linked only to a payment of its own bank account or of none (review R21): the ringgit claim paid from the USD
+# account is put on it first, keeping its own currency.
+j("patch", f"/api/payments/{pay(AISB, '2026-10', 'CLAUDE subscription claim')}", json={"account_id": FCA})
 for acct, month, n, eid, pmonth, desc in (
         (MAIN, "2026-09", 1, AISB, "2026-09", FUND), (MAIN, "2026-09", 2, AISB, "2026-09", "Delta Consulting"),
         (MAIN, "2026-09", 3, AISB, "2026-09", "Salary Siti"), (MAIN, "2026-09", 4, AISB, "2026-09", "Director allowance"),
