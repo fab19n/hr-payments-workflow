@@ -345,7 +345,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    reason go into the audit trail with the company's record (the kinds in words, "Zakat, HRDF"), and Move setup carries
    it. Zakat never shows an amount in Next up or on the Overview (zakat is about 2.5% of pay, so one payer's amount would
    tell their pay): its statutory payables rows, like those for net pay, carry none, and a payment named for zakat, or
-   paid to a payee named for it, keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
+   paid to a payee named for it (the word zakat, or a collector's name, whole words in any case: PPZ, LZS, MAIWP, Pusat
+   Pungutan, Baitulmal, Lembaga Zakat), or made from a recurring payment whose drawer marks it **Zakat: Yes** (update 52,
+   for one named some other way; the mark goes into the audit trail and setup files), keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
    to pay, part paid) but shows no amount and is left out of every total there; Statutory payables and the Budget page
    keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
@@ -528,7 +530,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test and zakat_collectors_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

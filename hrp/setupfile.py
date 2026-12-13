@@ -60,7 +60,8 @@ PARTY_COLS = ("kind", "name", "short_name", "sql_code", "tin", "brn", "match_wor
               "notes") + PRINT_PARTY_COLS
 PAYEE_COLS = ("name", "category", "direction", "desc_template", "amount", "amount_varies", "month_offset", "due_day",
               "bank_details", "reference", "match_words", "start_date", "end_date", "active", "sort", "notes",
-              "gross", "allowance")  # update 42: shown on the budget only; a file without them leaves them empty
+              "gross", "allowance",  # update 42: shown on the budget only; a file without them leaves them empty
+              "zakat")  # update 52: marked as zakat (review R11); a file without it leaves it unmarked
 ADVANCE_COLS = ("monthly_deduction", "start_month", "end_month", "note")
 NAME_COLS = ("company", "name", "confirmed_at", "confirmed_by")  # printed company names (updates 36 and 37)
 TYPE_COLS = {"payment_types": ("key", "label", "plural", "direction", "legal_due_offset", "legal_due_day", "active", "sort", "notes",

@@ -1322,7 +1322,9 @@ def payee_check(con, ent, vals, old=None):
         for k in ("gross", "allowance"):
             if k in out or (old and k in old.keys() and old[k] is not None):
                 out[k] = None
-    for k in ("amount_varies", "active"):
+    if out.get("zakat", 0) is None:
+        out["zakat"] = 0  # update 52's mark left empty (a setup file made before it was set): not marked
+    for k in ("amount_varies", "active", "zakat"):
         if k in out:
             if out[k] not in (0, 1, True, False):
                 raise Refused(f"{k.replace('_', ' ').capitalize()}: choose yes or no.")

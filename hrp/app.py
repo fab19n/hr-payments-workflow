@@ -1398,7 +1398,7 @@ def payees():
 
 PAYEE_FIELDS = ("name", "category", "desc_template", "amount", "amount_varies", "month_offset", "due_day", "bank_details",
                 "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id",
-                "gross", "allowance")
+                "gross", "allowance", "zakat")
 
 
 @app.post("/api/payees")

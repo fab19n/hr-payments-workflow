@@ -433,6 +433,10 @@ MIGRATIONS = [
     #     books (ledger_docs, ledger_lines), so nothing typed here counts in any report. Starts empty, with the triggers
     #     that move a two-line entry with its payment's amount and bank account. Nothing else in the records changes.
     lambda con: _acctlines(con),
+    # 52. A recurring payment can be marked as zakat (review R11): its payments are then treated as zakat whatever they
+    #     are named (budget.is_zakat_payment), so the Overview and Next up never show their amounts. One column on the
+    #     recurring payments, empty (not marked) to begin with. Nothing else in the records changes.
+    lambda con: add_column(con, "payees", "zakat", "INTEGER"),
 ]
 
 
