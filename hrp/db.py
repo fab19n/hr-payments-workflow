@@ -718,7 +718,37 @@ def copy_before_update(con):
     return target
 
 
+NEWER_RECORDS = ("These records were updated by a newer version of HR Payments. Install that version or newer before "
+                 "opening them.")
+
+
+class NewerRecords(Exception):
+    """The records were saved by a newer version of the program: more updates have run on them than this one knows
+    (review R32). Start-up stops with NEWER_RECORDS and changes nothing."""
+
+    def __init__(self, version):
+        super().__init__(NEWER_RECORDS)
+        self.version = version
+
+
+def records_version():
+    """How many updates have run on records.db (PRAGMA user_version), read without changing the file; 0 when there is
+    no records.db yet."""
+    if not DB_PATH.exists():
+        return 0
+    s = sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        return s.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        s.close()
+
+
 def init():
+    # Records saved by a newer program are never opened by this one (review R32): checked before anything is read into
+    # the app or written (the voucher note, the schema, the audit trail's start-up check), so nothing in them changes.
+    newer = records_version()
+    if newer > len(MIGRATIONS):
+        raise NewerRecords(newer)
     con = connect()
     from . import vouchers
     vouchers.before_start(con)  # a restored backup's voucher note taken, or its absence warned of, before anything is saved

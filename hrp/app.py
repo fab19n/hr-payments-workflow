@@ -4912,7 +4912,11 @@ def main():
         print(f"\n  HR Payments is already running at http://127.0.0.1:{SETTINGS['port']}.\n"
               "  Close the other HR Payments window first if you want to restart it.\n")
         return
-    trail = db.init()
+    try:
+        trail = db.init()
+    except db.NewerRecords as ex:  # records saved by a newer program: nothing is opened or changed (review R32)
+        print(f"\n  {ex}\n  Records folder: {DATA_DIR}\n")
+        return
     for line in audit_warnings(trail):
         print("\n  Audit trail: " + line)
     print(f"\n  HR Payments is running at http://127.0.0.1:{SETTINGS['port']}\n  Records folder: {DATA_DIR}\n  Close this window to stop it.\n")
