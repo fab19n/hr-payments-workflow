@@ -273,9 +273,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces.
    A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
-   account still unpaid (a bill paid late, a cheque presented months later): the review's list and **More options** show
-   those in a group of their own, **Unpaid from earlier months**, never chosen by themselves. Linking one keeps the usual
-   rules: a filed or signed-off month is refused, and a payment is never linked past its amount.
+   account the bank hasn't covered yet (a bill paid late, a cheque presented months later): the review's list and **More
+   options** show those in a group of their own, **Earlier months, not yet through the bank**, never chosen by themselves.
+   Such a payment is offered by its bank lines, not by its paid date: a cheque marked paid by SQL's voucher or a typed
+   date when it was written, and a bill an earlier bank line paid only in part, are offered too. Payments of a filed
+   month, or of a month before tracking, are left out, as they could never be linked. Linking one keeps the usual rules:
+   a signed-off month is refused, and a payment is never linked past its amount.
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not
    in the tracker are listed so nothing is missed. Re-importing the same export is safe.
