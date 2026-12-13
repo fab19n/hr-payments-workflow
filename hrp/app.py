@@ -3288,6 +3288,14 @@ def sql_create_all():
                                                and (s["doc_no"].upper() in by_ref or s["id"] not in corrections)])
     created = linked = left = 0
     skipped, held, choose = [], [], []
+    filed = _filed_pays(c)  # a payment of a filed month is read only: its link is held, as Link by hand refuses it
+
+    def link(s, pid):
+        def run():
+            _link_entry(c, s, pid)
+            _refuse_filed_changes(c, {pid: filed[pid]} if pid in filed else {})
+        return _held_by_lock(c, run, [pid])
+
     for s in unlinked:
         no = s["doc_no"].upper()
         if no in done:
@@ -3296,7 +3304,7 @@ def sql_create_all():
         # A voucher already named on a payment (its number typed in the SQL ref box) is linked, not added again. One
         # whose link or new payment would change a signed-off month's books is left for a person (the lock), and said.
         if no in by_ref:
-            _, why = _held_by_lock(c, lambda: _link_entry(c, s, by_ref[no]["id"]), [by_ref[no]["id"]])
+            _, why = link(s, by_ref[no]["id"])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
                 continue
@@ -3310,7 +3318,7 @@ def sql_create_all():
             continue
         elif s["id"] in matches:
             pid = matches[s["id"]][0]
-            _, why = _held_by_lock(c, lambda: _link_entry(c, s, pid), [pid])
+            _, why = link(s, pid)
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
                 continue

@@ -108,4 +108,18 @@ r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
 check("run again, nothing is made and the unclear one is still left", r["created"] == 0 and r["linked"] == 0
       and [x["doc_no"] for x in r["choose"]] == ["PV2610-002"] and len(q("SELECT 1 FROM payments")) == 4, r)
 
+# A voucher that matches one payment of a filed month is held, never linked: Link by hand is refused there too.
+filed = pay("Example Supplier Ltd maintenance fee", 230, "2026-11-09")
+call("post", "/api/months/open", json={"entity_id": EID, "month": "2026-11"})
+call("post", "/api/months/close", json={"entity_id": EID, "month": "2026-11", "closed": True})
+check("November is filed", bool(q("SELECT closed_at FROM months WHERE entity_id = ? AND month = '2026-11'", (EID,))[0]["closed_at"]))
+was = q("SELECT * FROM payments WHERE id = ?", (filed,))[0]
+import_unlinked(("304", "PV2611-001", "20261109", "EXAMPLE SUPPLIER LTD MAINTENANCE FEE", 230))
+r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
+check("the filed month's payment is not linked and is left as it was",
+      q("SELECT * FROM payments WHERE id = ?", (filed,))[0] == was
+      and q("SELECT status, payment_id FROM sql_entries WHERE doc_no = 'PV2611-001'")[0] == {"status": "unlinked", "payment_id": None}, r)
+check("the answer holds the voucher and says the month is filed", r["linked"] == 0 and r["created"] == 0
+      and [x["doc_no"] for x in r.get("held", [])] == ["PV2611-001"] and "filed" in r["held"][0]["why"], r)
+
 print("all checks passed")
