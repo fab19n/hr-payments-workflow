@@ -675,16 +675,30 @@ def match_entries(con, entity_id, entries):
     never added a second time. Returns {entry id: (payment id to link it to, or None, the payments it could be)}: a
     payment id when exactly one payment could be it; None when more than one could, or its one payment is matched to
     another voucher (a person chooses). An entry no payment matches is left out (a payment is made from it)."""
-    from . import partybook
+    from . import checklistbook, partybook
     ent = con.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
     ok = (lambda r, p: _suggest_ok(ent, r, p["month"], p["paid_date"] or p["due_date"])) if ent else (lambda r, p: True)
     recs = [{"row": s["id"], "doc_no": s["doc_no"], "date": s["doc_date"], "amount": s["amount"], "direction": s["direction"],
              "description": s["description"] or "", "payee": s["payee"] or "", "kind": "payment", "payment_id": None,
              "code": (s["code"] if "code" in s.keys() else None) or ""} for s in entries]
     _match_vouchers(con, entity_id, recs, ok)
+    pays, codes = _open_pays(con, entity_id), partybook.payee_codes(con, entity_id)
     could = {}
-    for pair in _exact_pairs(_open_pays(con, entity_id), recs, partybook.payee_codes(con, entity_id), ok):
+    for pair in _exact_pairs(pays, recs, codes, ok):
         could.setdefault(pair[4], set()).add(pair[3])
+    # A voucher placed by step 2 (an estimate within ±50%, or vouchers adding up) is checked against every estimate
+    # payment it would fit as well: two water bills it could equally be leave it for a person, never one picked.
+    typed = set(payments_by_ref(con, entity_id))
+    hints = checklistbook.get(con).hints
+    for r in recs:
+        if not r["payment_id"] or r["row"] in could or r["doc_no"].upper() in typed:
+            continue
+        for p in pays:
+            if (p["amount_is_estimate"] and p["amount"] and 0.5 <= _signed(r, p) / p["amount"] <= 1.5
+                    and _step2_near(p, r, codes, ok, _pinfo(p))
+                    and (not hints.get(p["category"])
+                         or any(h in (r["description"] + " " + r["payee"]).upper() for h in hints[p["category"]]))):
+                could.setdefault(r["row"], set()).add(p["id"])
     out = {}
     for r in recs:
         ids = could.get(r["row"], set()) | ({r["payment_id"]} if r["payment_id"] else set())
@@ -730,18 +744,25 @@ def _match_vouchers(con, entity_id, open_recs, ok):
         base = round(sum(_signed(r, p) for r in have), 2) if have else None
         if have and abs(base - p["amount"]) < 0.005:
             continue
-        pd, pwords = pinfo(p)
+        info = pinfo(p)
         hints = book.hints.get(p["category"])
-        near = [r for r in open_recs if r["row"] not in taken and ok(r, p)
-                and not (r.get("direction") and p["direction"] != r["direction"])
-                and abs((date.fromisoformat(r["date"]) - pd).days) <= 15
-                and (pwords & _words(r["description"] + " " + r["payee"]) or partybook.coded(codes, p, r))]
+        near = [r for r in open_recs if r["row"] not in taken and _step2_near(p, r, codes, ok, info)]
         chosen = _sum_to(near, p["amount"], exact=True, base=base)
         if not chosen and p["amount_is_estimate"]:
             text_ok = [r for r in near if not hints or any(h in (r["description"] + " " + r["payee"]).upper() for h in hints)]
             chosen = _sum_to(text_ok, p["amount"], exact=False, base=base)
         if chosen:
             assign(p, chosen)
+
+
+def _step2_near(p, r, codes, ok, info):
+    """Step 2's test of a voucher for a payment: the same way round, within 15 days of its date, and named by its words
+    or its supplier's or customer's SQL code. info: _pinfo(p)."""
+    from . import partybook
+    pd, pwords = info
+    return (ok(r, p) and not (r.get("direction") and p["direction"] != r["direction"])
+            and abs((date.fromisoformat(r["date"]) - pd).days) <= 15
+            and bool(pwords & _words(r["description"] + " " + r["payee"]) or partybook.coded(codes, p, r)))
 
 
 def _signed(r, p):

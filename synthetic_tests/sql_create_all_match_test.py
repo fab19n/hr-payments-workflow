@@ -122,4 +122,25 @@ check("the filed month's payment is not linked and is left as it was",
 check("the answer holds the voucher and says the month is filed", r["linked"] == 0 and r["created"] == 0
       and [x["doc_no"] for x in r.get("held", [])] == ["PV2611-001"] and "filed" in r["held"][0]["why"], r)
 
+# One bill that two estimate payments could equally be (within half their amount, same words, near both dates) is left
+# for a person, never linked to one of them at its amount.
+shop = pay("Example Water bill shop", 100, "2026-12-10")
+office = pay("Example Water bill office", 100, "2026-12-12")
+with sqlite3.connect(config.DB_PATH) as w:
+    w.execute("UPDATE payments SET amount_is_estimate = 1 WHERE id IN (?, ?)", (shop, office))
+import_unlinked(("305", "PV2612-001", "20261211", "EXAMPLE WATER BILL", 110))
+r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
+both = q("SELECT amount, amount_is_estimate, paid_date, sql_ref FROM payments WHERE id IN (?, ?)", (shop, office))
+check("the bill two estimates could be is linked to neither, and neither changes",
+      all(p == {"amount": 100, "amount_is_estimate": 1, "paid_date": None, "sql_ref": None} for p in both)
+      and q("SELECT status FROM sql_entries WHERE doc_no = 'PV2612-001'")[0]["status"] == "unlinked", both)
+check("it is named for a person to choose, with both payments",
+      [x["payments"] for x in r["choose"] if x["doc_no"] == "PV2612-001"] == [sorted([shop, office])], r)
+# With one estimate only, the bill is still linked to it.
+with sqlite3.connect(config.DB_PATH) as w:
+    w.execute("DELETE FROM payments WHERE id = ?", (office,))
+r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
+check("a bill only one estimate could be is linked to it", r["linked"] == 1
+      and q("SELECT sql_ref FROM payments WHERE id = ?", (shop,))[0]["sql_ref"] == "PV2612-001", r)
+
 print("all checks passed")
