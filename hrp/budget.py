@@ -280,9 +280,11 @@ def line_left(con, line, pay, as_at):
     its line; but nothing once the payment itself has nothing left by then, its amount confirmed at what the bank lines
     paid), else the budget. A payment paid in full at a settled amount (_paid_settled) caps its line, as at a day before
     it went out, at what it still had to pay then: a line of 1,000 whose payment went out at 900 counts 900, not 1,000
-    (never more than the line). A line whose payment was deleted (removed) counts nothing. None for a blank amount."""
+    (never more than the line). A line whose payment was deleted (removed) counts nothing. A line with a blank amount
+    counts what its payment still has to pay (db.still_to_pay; review R4), so a bill whose amount wasn't known when the
+    budget was set up is counted once its payment has one; None while neither has an amount (or with no payment)."""
     if line["amount"] is None:
-        return None
+        return db.still_to_pay(con, pay, as_at) if pay else None
     if not pay:
         return 0 if removed(line) else line["amount"]
     capped = _paid_settled(con, pay)
@@ -377,6 +379,7 @@ def _row(con, R, eid, month, as_at, ln, pay):
       due_date, paid_date, and date: the paid date once done, else the due date (None for a typed line with no payment);
       unpaid_estimate: a payment with no line, not done, whose amount is still an estimate;
       payment_removed: a line whose payment was deleted, which counts nothing (line_left) until linked again;
+      from_payment: a line with a blank amount counted at what its payment still has to pay (line_left);
       pay_type: a person's pay (rulebook.pay_type of its type, or of the type the line was made with, so a salary line
       that lost its link is still pay);
       order: its place among rows of its type: the stored lines as the budget orders them, then payments by due date."""
@@ -405,6 +408,7 @@ def _row(con, R, eid, month, as_at, ln, pay):
             "unpaid_estimate": bool(ln is None and not done and (pay["amount_is_estimate"]
                                                                  or db.open_estimate(con, pay, found) is not None)),
             "payment_removed": ln is not None and removed(ln),
+            "from_payment": bool(ln is not None and ln["amount"] is None and pay is not None and pay["amount"] is not None),
             "pay_type": any(k and R.pay_type(k, month, eid) for k in (category, None if ln is None else ln["category"])),
             "order": [1, due or "", pay["id"]] if ln is None else [0, ln["sort"], ln["id"]]}
 
@@ -523,6 +527,7 @@ def view(con, eid, month, as_at):
             _add(to_pay, r["currency"], r["net"])
     brief = lambda p: {k: p[k] for k in ("id", "description", "amount", "currency", "due_date", "paid_date")}
     return {"lines": out, "unlined": unlined, "totals": to_pay, "already_paid": already_paid(out + unlined), "sums": sums,
+            "from_payment": [x["id"] for x in out if x["from_payment"]],
             "double_counts": likely_twice(out, unlined),
             "typed_and_unlined": bool(unlined) and any(not x["payment_id"] and not x["payment_removed"] and (x["amount"] or 0) > 0
                                                        for x in out),

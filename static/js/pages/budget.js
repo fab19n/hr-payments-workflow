@@ -531,7 +531,8 @@ function budgetLines(d) {
       <td class="noprint">${ro ? "" : `<input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}>`}</td><td class="bl-no">${no}</td>
       <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}"${dis}>
         ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${x.payment_removed
-          ? `<div class="note">Its payment was removed, so this line is not counted. Link it to a payment or delete it.</div>` : ""}${sheetBoxes(x, no)}</td>
+          ? `<div class="note">Its payment was removed, so this line is not counted. Link it to a payment or delete it.</div>` : ""}${x.from_payment
+          ? `<div class="note bl-frompay" id="bl-fp-${x.id}">No amount on this line: counted at what its payment still has to pay (${money(x.to_pay || 0, x.currency)}).</div>` : ""}${sheetBoxes(x, no)}</td>
       <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"${dis}></td>
       <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"${dis}></td>
       <td><div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
@@ -575,6 +576,8 @@ function budgetLines(d) {
   const tables = shown.map(table).join("");  // first, so the lines shown are known for Select all
   const picked = [...sel].filter(id => BUD.visible.has(id)).length;
   const unlinked = d.lines.filter(x => !x.payment_id && !x.payment_removed).length;
+  // A line with no amount counts what its payment still has to pay (review R4): said, naming the lines.
+  const fromPay = d.lines.filter(x => x.from_payment);
   const nib = d.not_in_budget;
   return `<section class="card bud-lines" aria-labelledby="bud-lines-h">
       <div class="bud-lines-top noprint"><div><h2 id="bud-lines-h" tabindex="-1">Budget lines</h2><div class="note">${ro ? "The month is filed, so these lines can't change." : "Change any figure, description or detail here; it saves when you leave the box. The payments themselves are not changed."} Section, Gross and Allowance / Insurances are for the Excel: gross and allowance are only shown there and change no total.</div></div>
@@ -582,6 +585,7 @@ function budgetLines(d) {
           <button type="button" class="ghost small" id="bud-delsel"${picked ? "" : " disabled"}>Delete selected${picked ? ` (${picked})` : ""}</button>
           ${addCurs.map(cur => `<button type="button" class="btn small" data-add="${esc(cur)}" aria-label="Add a blank line${addCurs.length > 1 ? ` in ${cur === "MYR" ? "ringgit" : esc(cur)}` : ""}">${icon("plus")}Add line${addCurs.length > 1 ? ` (${curHead(cur)})` : ""}</button>`).join("")}</div>`}</div>
       ${unlinked ? `<div class="bud-unlinked noprint">${unlinked} line${unlinked === 1 ? " is" : "s are"} not linked to a payment, so ${unlinked === 1 ? "it shows Not paid yet and counts" : "they show Not paid yet and count"} in full in Still to pay.${ro ? "" : " Link them in the Payment column or delete the ones you do not need."}</div>` : ""}
+      ${fromPay.length ? `<div class="bud-unlinked bud-frompay noprint" id="bud-frompay">${fromPay.length === 1 ? "1 line has" : `${fromPay.length} lines have`} no amount, so ${fromPay.length === 1 ? "it is" : "they are"} counted at what ${fromPay.length === 1 ? "its payment" : "their payments"} still ${fromPay.length === 1 ? "has" : "have"} to pay: ${esc(fromPay.map(x => x.description || "a line with no description").join(", "))}.${ro ? "" : " Type an amount to budget a line yourself."}</div>` : ""}
       ${d.typed_and_unlined ? `<div class="bud-unlinked bud-counted noprint">Payments with no budget line are counted. If a typed line already covers one, link them or reduce the typed line.</div>` : ""}
       ${(d.double_counts || []).map(x => { const line = x.line_description || "New line";
         return `<div class="bud-unlinked bud-twice noprint">${icon("alert")}<span>Likely counted twice (${esc(x.why)}): the line “${esc(line)}” (${money(x.line_amount, x.currency)}) and the payment “${esc(x.payment_description)}” (${money(x.payment_amount, x.currency)}), which has no line.</span>
@@ -649,9 +653,10 @@ function budgetPrint(d, kind) {
   const stillToPay = fund || !d.stored;
   const noLine = (d.stored && d.unlined) || [];
   const noLineName = p => `${p.description}${p.unpaid_estimate ? " (EST)" : ""} (no budget line)`;
-  const picked = cur => d.stored && !fund ? [...d.lines.filter(x => x.currency === cur && !x.payment_removed).map(x => [x.description, x.details || "", x.amount || 0, x.due_date]),
+  const lineName = x => `${x.description}${x.from_payment ? " (no budget amount: its payment's amount still to pay is counted)" : ""}`;
+  const picked = cur => d.stored && !fund ? [...d.lines.filter(x => x.currency === cur && !x.payment_removed).map(x => [lineName(x), x.details || "", x.from_payment ? x.to_pay || 0 : x.amount || 0, x.due_date]),
       ...noLine.filter(p => p.currency === cur).map(p => [noLineName(p), p.bank_details || "", p.budgeted, p.due_date])]
-    : d.stored ? [...d.lines.filter(x => x.currency === cur && !x.in_balance && x.to_pay > 0).map(x => [x.description, x.details || "", x.to_pay, x.due_date]),
+    : d.stored ? [...d.lines.filter(x => x.currency === cur && !x.in_balance && x.to_pay > 0).map(x => [lineName(x), x.details || "", x.to_pay, x.due_date]),
       ...noLine.filter(p => p.currency === cur && !p.done && p.net > 0).map(p => [noLineName(p), p.bank_details || "", p.net, p.due_date])]
     : d.to_pay.filter(p => p.currency === cur).map(p => [p.description + (p.amount_is_estimate || p.estimate != null ? " (EST)" : ""), p.bank_details || "", p.to_pay || 0, p.due_date]);
   const lines = cur => picked(cur).map((r, i) => [i + 1, ...r]);

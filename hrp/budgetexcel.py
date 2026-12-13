@@ -39,6 +39,7 @@ HEADERS = ("No.", "Description", "Gross", "Allowance/\nInsurances", "(RM) Net", 
 NOT_WORKED_OUT = "Not worked out"
 NOT_ENTERED = "Not entered"
 NO_AMOUNT = "No amount set"
+FROM_PAYMENT = " (no budget amount: its payment's amount still to pay is counted)"
 NOT_SET_UP = "Not set up yet: worked out from the month's payments."
 OTHER_CURRENCIES = "Other currencies (not included in the RM figures above)"
 LINE_CHARS = 50  # what fits on one line of the description column: a longer description gets a taller row
@@ -135,11 +136,14 @@ def _bank(bank):
 
 
 def _words(row):
-    """A row's description: (EST) while an unpaid payment with no line is an estimate; what was actually paid by the
-    balance date, without a figure when none is recorded."""
+    """A row's description: (EST) while an unpaid payment with no line is an estimate; a line with no amount counted at
+    what its payment still has to pay says so (review R4); what was actually paid by the balance date, without a figure
+    when none is recorded."""
     text = row["description"] or ""
     if row["unpaid_estimate"]:
         text += " (EST)"
+    if row.get("from_payment"):
+        text += FROM_PAYMENT
     if row["in_paid"]:
         text += " - (Paid)" + ("" if row["paid_by"] is None else " " + db.money(row["paid_by"], row["currency"]))
     return text

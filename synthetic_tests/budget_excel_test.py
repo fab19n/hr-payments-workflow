@@ -422,7 +422,8 @@ BOTTOM = [("Fund contribution - sample", "Fund contribution - sample", None, Non
           ("Water - sample (EST)", "Water - sample", 130, 5, 110, "2031-12-20"),
           ("Rent - sample - (Paid) RM 1,500.00", "Rent - sample", None, None, 0, "2031-11-06"),
           ("Covered transfer - sample - (Paid) RM 300.00", "Covered transfer - sample", None, None, 0, "2031-11-16"),
-          ("Cleared amount - sample", "Cleared amount - sample", None, None, "No amount set", "2031-11-12"),
+          # a line made blank counts what its payment still has to pay, and says so (review R4)
+          ("Cleared amount - sample" + budgetexcel.FROM_PAYMENT, "Cleared amount - sample", None, None, 60, "2031-11-12"),
           ("Fitting works - sample - (Paid) RM 400.00", "Fitting works - sample", None, None, 600, "2031-11-09"),
           ("Paid later - sample", "Paid later - sample", None, None, 75, "2031-11-11"),
           ("=1+1 typed words - sample", HOSTILE, None, None, 25.50, None),
@@ -475,7 +476,7 @@ in_sheet = [str(ws[f"C{r}"].value) for r in list(range(15, 21)) + list(range(26,
 
 def sheet_rows_for(description):
     plain = description.replace("\u0007", "").replace("\u000c", "")  # as the sheet holds it
-    return [n for n in in_sheet if n == plain or n.startswith((plain + " - (Paid)", plain + " (EST)"))]
+    return [n for n in in_sheet if n == plain or n.startswith((plain + " - (Paid)", plain + " (EST)", plain + budgetexcel.FROM_PAYMENT))]
 
 
 ringgit = [r["description"] for r in rows if r["currency"] == "MYR"]
@@ -511,11 +512,11 @@ check("a blank row between the parts", all(ws.cell(row=24, column=n).value is No
                                           for n in range(1, 10)))
 
 # heights
-long_rows = {35: g.heights().get(35)}
+long_rows = {35: g.heights().get(35), 30: g.heights().get(30)}  # 30: the blank line's description, with what it counts
 check("the row heights: 2 and 3 at 17.4, 4 at 18, 12 at 13.8, 13 at 43.2, the bands at 15.6, the blank row at 18.6, a long "
       "description's row taller, every other row left as it comes",
-      {r: h for r, h in g.heights().items() if r != 35} == {2: 17.4, 3: 17.4, 4: 18, 12: 13.8, 13: 43.2, 14: 15.6, 24: 18.6, 25: 15.6}
-      and (long_rows[35] or 0) >= 45, g.heights())
+      {r: h for r, h in g.heights().items() if r not in long_rows} == {2: 17.4, 3: 17.4, 4: 18, 12: 13.8, 13: 43.2, 14: 15.6, 24: 18.6, 25: 15.6}
+      and (long_rows[35] or 0) >= 45 and (long_rows[30] or 0) >= 30, g.heights())
 
 # other currencies
 other = [[g.text(f"{col}{r}") if col != "B" else g.v(f"B{r}") for col in "BCDEFG"] + [day_of(g.text(f"H{r}"))] for r in range(41, 48)]
@@ -571,7 +572,7 @@ top_sums, bottom_sums = sums(page, "top"), sums(page, "bottom")
 total = page["totals"]["MYR"]
 used = page["requisition"]["used"]
 check("the made-up figures make the suggestion end on half a cent, which Excel and the page both take up",
-      round(total * 100) % 20 == 10 and used == page["requisition"]["suggested"] == 11632.95, (total, used))
+      round(total * 100) % 20 == 10 and used == page["requisition"]["suggested"] == 11695.95, (total, used))
 check("gross, allowance and Net totals give each part's own, from the page's rows",
       all(near(g.v(f"{col}21"), want) for col, want in zip("DEF", top_sums))
       and all(near(g.v(f"{col}36"), want) for col, want in zip("DEF", bottom_sums)) and near(g.v("G35"), bottom_sums[2])
@@ -636,8 +637,8 @@ check("...an empty F5 isn't taken as 0", [t.v(x, {"F5": None}) for x in ("F7", "
       [t.v(x, {"F5": None}) for x in ("F7", "F8", "F11", "F22", "F37")])
 into = {x: t.v(x, {"F5": 5000}) for x in ("F7", "F8", "F11", "F22", "F37")}
 check("...a balance typed into the sheet works them all out, as the page does with it saved",
-      near(into["F7"], 5000 - total) and near(into["F8"], 11632.95) and near(into["F11"], round(5000 - total + 11632.95, 2))
-      and near(into["F22"], round(5000 + 11632.95 - top_sums[2], 2)) and near(into["F37"], into["F11"]), into)
+      near(into["F7"], 5000 - total) and near(into["F8"], 11695.95) and near(into["F11"], round(5000 - total + 11695.95, 2))
+      and near(into["F22"], round(5000 + 11695.95 - top_sums[2], 2)) and near(into["F37"], into["F11"]), into)
 check("...the totals are given all the same", near(t.v("F6"), none_page["totals"]["MYR"]) and near(t.v("F21"), top_sums[2]), t.v("F6"))
 
 # a balance kept for another date
