@@ -292,6 +292,17 @@ def _unknown(data, kinds=None):
     return sorted(c for c, v in data.items() if v["amount"] is None and c is not None and (kinds is None or v["kind"] in kinds))
 
 
+def _moved_words(codes, data):
+    """'900-X001 NAME (RM 5,000.00 debit)' for each code, from the period's movements."""
+    out = []
+    for c in codes:
+        v = data[c]
+        a = v["amount"]
+        how = "amount not known" if a is None else f"{_money(abs(a))} {'debit' if a > 0 else 'credit'}"
+        out.append(f"{c}{' ' + v['name'] if v.get('name') else ''} ({how})")
+    return ", ".join(out)
+
+
 def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
     """The profit and loss account for a period (default: this financial year to date). columns: 'total' (one column)
     or 'month' (one column per month of the period, then the total). When the period lies in one financial year and
@@ -361,9 +372,20 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
             moved_notes.append(why)
     blocks, figures = _layout(PL_LAYOUT, placed, chart, names, rolled, n)
     notes += moved_notes
-    if placed.get(NOT_CLASSIFIED):
-        notes.append(f"{NC_NOTE}, so not counted in the profit: {', '.join(sorted(placed[NOT_CLASSIFIED]))}. The trial balance "
+    # An account the chart doesn't have at all (added in SQL and not yet in Setup's chart) that moved in the period: its
+    # type isn't known here (SQL's trial balance doesn't print one), so it is left out of the profit, and the check never
+    # says the profit reconciles while it is (review R1).
+    ti = next(i for i, c in enumerate(cols) if c["role"] == "total")
+    left_out = sorted(c for c, v in data[ti][1].items()
+                      if c is not None and v["kind"] is None and c not in chart and (v["amount"] is None or v["amount"]))
+    typeless = sorted(c for c in (placed.get(NOT_CLASSIFIED) or {}) if c not in left_out)
+    if typeless:
+        notes.append(f"{NC_NOTE}, so not counted in the profit: {', '.join(typeless)}. The trial balance "
                      "takes them as balance sheet accounts. Set their types in Setup › Chart of accounts.")
+    if left_out:
+        notes.append(f"Not in the chart of accounts, so not counted in the profit: {_moved_words(left_out, data[ti][1])}. "
+                     "The profit shown is not complete until they are added, with their types, in Setup › Chart of accounts. "
+                     "SQL's trial balance doesn't say an account's type, so it can't be taken from there.")
     if placed.get("AP"):
         notes.append("Appropriation accounts are equity in the books (they don't start again at the year start), so the balance "
                      "sheet shows their balance under equity; here is what moved on them in the period, after the profit after tax.")
@@ -374,7 +396,6 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
                      "of the period.")
 
     # The checks: the net profit is the trial balance's profit and loss movement; the months add up to the total.
-    ti = next(i for i, c in enumerate(cols) if c["role"] == "total")
     net = figures["after_tax"][ti]
     pl_moves = [v["amount"] for c, v in data[ti][1].items() if v["kind"] == "pl"]
     tb_net = None if None in pl_moves else -sum(pl_moves)
@@ -382,6 +403,8 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
     if net is None or tb_net is None:
         ok = None
         texts.append("The check against the trial balance can't run: an opening balance is missing (see the notes).")
+    elif net == tb_net and left_out:
+        ok = False
     elif net == tb_net:
         texts.append(f"The net profit or loss after tax, {_money(net)}, is the trial balance's profit and loss accounts' movement "
                      f"for {_dmy(d_from)} to {_dmy(d_to)}.")
@@ -389,6 +412,13 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
         ok = False
         texts.append(f"The net profit or loss after tax is {_money(net)}, but the trial balance's profit and loss accounts moved "
                      f"{_money(tb_net)} (a difference of {_money(net - tb_net)}).")
+    if left_out:
+        ok = False
+        texts.append(f"The profit leaves out {_moved_words(left_out, data[ti][1])}: "
+                     f"{'they moved' if len(left_out) > 1 else 'it moved'} in these dates but "
+                     f"{'are' if len(left_out) > 1 else 'is'} not in the chart of accounts, so the profit doesn't reconcile. "
+                     f"Add {'them' if len(left_out) > 1 else 'it'}, with {'their types' if len(left_out) > 1 else 'its type'}, "
+                     "in Setup › Chart of accounts.")
     state = _tb_state(tb)
     if state == "unbalanced":
         ok = False if ok else ok
@@ -424,7 +454,7 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
     notes += books._coverage_notes(con, B, d_from, d_to)
     return {"from": d_from, "to": d_to, "fy_start": B.fy, "fy_set": B.fy_setting is not None, "columns_mode": columns,
             "columns": cols, "blocks": blocks, "figures": figures, "comparative": comp,
-            "check": {"reconciles": ok, "net_sen": net, "tb_net_sen": tb_net, "months_add_up": months_ok,
+            "check": {"reconciles": ok, "net_sen": net, "tb_net_sen": tb_net, "months_add_up": months_ok, "left_out": left_out,
                       "tb_balanced": tb["balanced"], "text": " ".join(texts)},
             "notes": notes}
 

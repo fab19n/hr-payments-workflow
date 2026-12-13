@@ -207,17 +207,25 @@ def _books_state(con, e, today):
 
 def pl(con, e, month, today):
     """Profit or loss for the month and the financial year to its end, from SQL's books (finstatements), up to the day
-    SQL's data runs to. month_sen None when SQL's data stops before the month starts. Profit above 0."""
+    SQL's data runs to. month_sen None when SQL's data stops before the month starts. Profit above 0. left_out: the
+    accounts not in the chart of accounts that moved, which the figures leave out."""
     empty, to = _books_state(con, e, today)
     if empty:
         return {"empty": empty}
     eid, first, last = e["id"], _first(month), _last(month)
     upto = min(last, to)
-    fig = lambda a, b: finstatements.profit_and_loss(con, eid, a, b)["figures"]["after_tax"][0]  # noqa: E731
+    left_out = set()
+
+    def fig(a, b):
+        got = finstatements.profit_and_loss(con, eid, a, b)
+        left_out.update(got["check"]["left_out"])
+        return got["figures"]["after_tax"][0]
     month_sen = fig(first, upto) if upto >= first else None
     fy = books.year_start(con, eid, upto)
-    return {"month_sen": month_sen, "ytd_sen": fig(fy, upto), "fy_start": fy, "upto": upto, "sql_to": to,
-            "stale": _stale(to, today) and to < last}
+    ytd_sen = fig(fy, upto)
+    # left_out: accounts that moved but are not in the chart of accounts, so the figures leave them out (review R1)
+    return {"month_sen": month_sen, "ytd_sen": ytd_sen, "fy_start": fy, "upto": upto, "sql_to": to,
+            "stale": _stale(to, today) and to < last, "left_out": sorted(left_out)}
 
 
 def customers(con, e, month, today):
