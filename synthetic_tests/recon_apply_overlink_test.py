@@ -7,6 +7,9 @@ linked and confirmed both against it, so the month differed from the bank by 100
 3. A payment of 200 paid in two lines of 100 still takes both at once.
 4. The page chooses a payment for a second line only while its amount still covers it: of the two like lines only the
    best-matching one (the earlier, when they score the same) has it chosen; for the 200 payment both lines have it.
+5. The lines count with their sign, as the payment counts them: a 100 payment paid, returned by the bank and paid again
+   (-100, +100, -100) nets 100 and takes all three lines. A payment already linked to a line is refused for another
+   with advice that fits: choose another payment for this line, or unlink the other first.
 
 The page's rvPreChoose is run with Node on the rows the server returns.
 
@@ -75,6 +78,11 @@ for no, day, desc, bal in ((1, "2026-10-10", "MADE-UP COURIER FEE", 900), (2, "2
                            (3, "2026-10-20", "HALL HIRE LOREM", 700), (4, "2026-10-20", "HALL HIRE LOREM", 600)):
     con.execute("""INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status)
                    VALUES (?, ?, ?, ?, -100, ?, 'unmatched')""", (sid, no, day, desc, bal))
+P_BACK = pay("Made-up parcel fee", 100, "2026-10-14")
+for no, day, desc, amt, bal in ((5, "2026-10-14", "MADE-UP PARCEL FEE", -100, 500), (6, "2026-10-15", "RETURNED MADE-UP PARCEL FEE", 100, 600),
+                                (7, "2026-10-16", "MADE-UP PARCEL FEE", -100, 500)):
+    con.execute("""INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status)
+                   VALUES (?, ?, ?, ?, ?, ?, 'unmatched')""", (sid, no, day, desc, amt, bal))
 con.commit()
 con.close()
 LID = {r["line_no"]: r["id"] for r in q("SELECT id, line_no FROM statement_lines WHERE statement_id = ?", (sid,))}
@@ -135,9 +143,17 @@ check("one line alone is linked and confirmed", s == 200 and linked(1)["payment_
 s, j = apply([row(2, P_FEE)])
 check("the other line can't then be added to the payment it already covers",
       s == 400 and "already linked to 1 other line" in (j or {}).get("error", ""), f"{s} {j}")
+check("the advice fits a payment already linked: another payment for this line, or unlink the other first",
+      "Choose another payment, or none, for this line (or unlink the other line first)" in j["error"]
+      and "Choose it for one line only" not in j["error"], j)
 check("the payment keeps its amount", q("SELECT amount FROM payments WHERE id = ?", (P_FEE,))[0]["amount"] == 100)
 
 # ---------- 3. a 200 payment paid in two lines of 100 ----------
 s, j = apply([row(3, P_RENT), row(4, P_RENT)])
 check("a 200 payment takes its two lines of 100 at once", s == 200 and j.get("linked") == 2, f"{s} {j}")
+
+# ---------- 5. paid, returned by the bank, paid again: the lines net its amount ----------
+s, j = apply([row(5, P_BACK), row(6, P_BACK), row(7, P_BACK)])
+check("a payment returned and paid again takes all three lines, as they net its amount", s == 200 and j.get("linked") == 3, f"{s} {j}")
+check("all three lines are linked to it", all(linked(n)["payment_id"] == P_BACK for n in (5, 6, 7)))
 print("All Apply selected checks passed.")

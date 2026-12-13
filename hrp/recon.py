@@ -1674,7 +1674,10 @@ def _overlinked(con, acct, plan):
                 if r["line_id"] not in ids]
         if len(have) + len(new) < 2:
             continue  # one line alone is linked as before, whatever its amount
-        total = sum(_cents(abs(x)) for x in have) + sum(_cents(abs(l["amount"])) for l in new)
+        # The lines add up with their sign, as the payment counts them (db.still_to_pay): a return of the money by the
+        # bank is taken off, so a payment returned and paid again is still covered by its amount.
+        sign = -1 if p["direction"] == "out" else 1
+        total = sum(sign * _cents(x) for x in have) + sum(sign * _cents(l["amount"]) for l in new)
         bp = parts.get(pid)
         cover = max(_cents(abs(p["amount"])), sum(_cents(abs(x)) for x in bp["lines"]) if bp else 0)
         if total > cover:
@@ -1682,8 +1685,10 @@ def _overlinked(con, acct, plan):
             return (
                 f"The payment \"{p['description']}\" ({abs(p['amount']):,.2f}) is chosen for the bank line{'s' if len(new) > 1 else ''} of {days}"
                 + (f", and is already linked to {_pl(len(have), 'other line')}" if have else "")
-                + f": together they come to {total / 100:,.2f}, more than its amount. Choose it for one line only, and another "
-                  "payment, or none, for the rest.")
+                + f": together they come to {total / 100:,.2f}, more than its amount. "
+                + (f"Choose another payment, or none, for {'these lines' if len(new) > 1 else 'this line'} (or unlink the other "
+                   f"line{'s' if len(have) > 1 else ''} first)." if have
+                   else "Choose it for one line only, and another payment, or none, for the rest."))
 
 
 def apply_rows(con, ent, st, rows, checked, change):
