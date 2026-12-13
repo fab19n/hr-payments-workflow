@@ -215,7 +215,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    is saved only once you say whether it is as at today or a correction of that day's figure; changing the date alone shows
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
    removed: not counted", until it is linked again or deleted (lines that lost their payment before this was in place are
-   marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); a payment added by hand, from a bank line or from SQL is
+   marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); in a month
+   marked as filed the line is left as it was (its amount, words and type), for every company, as a filed month locks its
+   budget, and retyping such a payment leaves its line's type alone too; a payment added by hand, from a bank line or from SQL is
    linked by itself to the one budget line it matches (same description, or same recurring payment when it is that
    recurring payment's one payment of the month; same currency) when that line is on no payment, and undoing the payment
    puts the line back as it was. **Set up budget** in a month after one with a budget copies its lines: a month in a line's
@@ -547,7 +549,7 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_voucher_note_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_voucher_note_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
