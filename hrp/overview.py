@@ -23,6 +23,7 @@ ACTIVITY_SHOWN = 6
 NO_CHECKLIST = "No checklist for this month yet"
 NO_STAFF = "Add your staff to see this"
 NO_SQL = "Nothing fetched from SQL yet"
+NO_BOOKS_HERE = "No books kept here"  # Customers overdue and Suppliers due of a Kept here company with no books (review R43)
 
 
 def _first(month):
@@ -57,15 +58,45 @@ def _stale(day, today):
 
 # ---------- Payments ----------
 
+def _past_due(con, e, p, iso):
+    """Whether a payment not paid yet is past due on the day iso: past its due date (waiting for a statement or for SQL's
+    record too, review R12), or with a red word (past the legal deadline)."""
+    if p["paid_date"]:
+        return False
+    if p["due_date"] and p["due_date"] < iso:
+        return True
+    f = db.payment_flag(con, e, p, iso)
+    return bool(f and f["tone"] == "bad")
+
+
+def _past_due_elsewhere(con, e, month, iso):
+    """The payments not paid yet and past their due date in the company's other open months (not filed, not before the
+    first month tracked): (how many, the oldest such month). Needs attention counts them too, so it never says Nothing
+    needs attention while Due and overdue shows one overdue (review R12)."""
+    n, first = 0, None
+    for p in con.execute("""SELECT * FROM payments WHERE entity_id = ? AND month <> ? AND paid_date IS NULL AND due_date < ?
+                            ORDER BY month, due_date, id""", (e["id"], month, iso)).fetchall():
+        if db.before_tracking(e, p["month"]) or db.closed_at(con, e["id"], p["month"]):
+            continue
+        n += 1
+        first = first or p["month"]
+    return n, first
+
+
 def attention(con, e, month, today):
-    """Needs attention for the month: payments past due (the red words: not on the statement imported, past the legal
-    deadline), part paid, checklist items whose documents are missing, statement lines left to explain, and payments
-    paid but not recorded in SQL (Kept in SQL Account only, else None). A month filed counts nothing; a month before the
-    first month tracked counts only the lines to explain (bank reconciliation still covers it)."""
+    """Needs attention for the month: payments past due (every payment not paid yet past its due date, whatever its word:
+    waiting for a statement or SQL's record, not on the statement imported, past the legal deadline; review R12), part
+    paid, checklist items whose documents are missing, statement lines left to explain, and payments paid but not
+    recorded in SQL (Kept in SQL Account only, else None). A month filed counts nothing of its own; a month before the
+    first month tracked counts only the lines to explain (bank reconciliation still covers it). Past due in other months
+    (past_due_other, with the oldest of those months, past_due_other_month) counts the other open months' payments past
+    due, whatever month is on show. Counts only, never an amount."""
     iso, eid = today.isoformat(), e["id"]
     filed_at = db.closed_at(con, eid, month)
+    other, other_month = _past_due_elsewhere(con, e, month, iso)
     out = {"filed": bool(filed_at), "filed_at": filed_at, "before_tracking": db.before_tracking(e, month),
-           "past_due": 0, "part_paid": 0, "docs_missing": 0, "to_explain": 0, "not_in_sql": 0 if e["uses_sql"] else None}
+           "past_due": 0, "part_paid": 0, "docs_missing": 0, "to_explain": 0, "not_in_sql": 0 if e["uses_sql"] else None,
+           "past_due_other": other, "past_due_other_month": other_month}
     if out["filed"]:
         return out
     if out["before_tracking"]:
@@ -77,10 +108,8 @@ def attention(con, e, month, today):
         status, _ = db.payment_status(con, p, e["uses_sql"])
         if status == "part_paid":
             out["part_paid"] += 1
-        if not p["paid_date"]:
-            f = db.payment_flag(con, e, p, iso)
-            if f and f["tone"] == "bad":
-                out["past_due"] += 1
+        if _past_due(con, e, p, iso):
+            out["past_due"] += 1
         if e["uses_sql"] and db.not_in_sql(e, p):
             out["not_in_sql"] += 1
     for t in con.execute("SELECT * FROM tasks WHERE entity_id = ? AND month = ?", (eid, month)).fetchall():
@@ -228,12 +257,22 @@ def pl(con, e, month, today):
             "stale": _stale(to, today) and to < last, "left_out": sorted(left_out)}
 
 
+def _no_books_here(con, e):
+    """A Kept here company with nothing in its books (books.has_books: no opening, no document): its customers and
+    suppliers are not known, so the cards say No books kept here rather than None, and leave it out of a total (review
+    R43)."""
+    return not e["uses_sql"] and not books.has_books(con, e["id"])
+
+
 def customers(con, e, month, today):
     """Customers overdue, as at today: balances older than 30 days inside the tracked period, and apart from them the
-    balances brought forward from before tracking (receivables.customers_overdue)."""
+    balances brought forward from before tracking (receivables.customers_overdue). A Kept here company with no books:
+    No books kept here."""
     empty, to = _books_state(con, e, today)
     if empty == NO_SQL:
         return {"empty": empty}
+    if _no_books_here(con, e):
+        return {"empty": NO_BOOKS_HERE}
     r = receivables.customers_overdue(con, e["id"], today.isoformat())
     out = {k: r[k] for k in ("overdue_sen", "overdue_count", "before_tracking_sen", "before_tracking_count", "count")}
     out.update({"sql_to": to, "stale": _stale(to, today)})
@@ -244,10 +283,12 @@ def customers(con, e, month, today):
 
 def suppliers(con, e, month, today):
     """Suppliers due, as at today: bills overdue and bills due in the next 14 days (receivables.suppliers_due), with the
-    balances brought forward from before tracking apart."""
+    balances brought forward from before tracking apart. A Kept here company with no books: No books kept here."""
     empty, to = _books_state(con, e, today)
     if empty == NO_SQL:
         return {"empty": empty}
+    if _no_books_here(con, e):
+        return {"empty": NO_BOOKS_HERE}
     r = receivables.suppliers_due(con, e["id"], today.isoformat(), SUPPLIERS_AHEAD)
     out = {k: r[k] for k in ("overdue_sen", "overdue_count", "due_sen", "due_count", "before_tracking_sen", "before_tracking_count", "count")}
     out.update({"sql_to": to, "stale": _stale(to, today), "days": SUPPLIERS_AHEAD})

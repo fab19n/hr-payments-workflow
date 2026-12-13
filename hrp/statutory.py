@@ -148,8 +148,11 @@ def ready(con):
 # salaries payable is never told by these words (a payment named for SALARY is pay, not an authority): suggest finds
 # its account by _net_name.
 _KIND_WORDS = (("skbbk", ("SKBBK", "LINDUNG")), ("eis", ("SIP", "EIS")), ("epf", ("EPF", "KWSP")),
-               ("socso", ("SOCSO", "PERKESO", "SOCSCO")), ("pcb", ("PCB", "MTD", "LHDN")), ("zakat", ("ZAKAT",)),
-               ("hrdf", ("HRDF", "PSMB")))
+               ("socso", ("SOCSO", "PERKESO", "SOCSCO")), ("pcb", ("PCB", "MTD", "LHDN")),
+               ("zakat", ("ZAKAT", "PPZ", "LZS", "MAIWP", "BAITULMAL")), ("hrdf", ("HRDF", "PSMB")))
+# Zakat is also named after who collects it (review R11): Pusat Pungutan Zakat (PPZ), Lembaga Zakat Selangor (LZS), MAIWP,
+# a state's Baitulmal. These two-word names are whole words in a row, in any case.
+_KIND_PHRASES = (("zakat", re.compile(r"\bPUSAT\s+PUNGUTAN\b|\bBAITUL\s+MAL\b|\bLEMBAGA\s+ZAKAT\b")),)
 
 
 def kind_of_name(name):
@@ -159,7 +162,7 @@ def kind_of_name(name):
     if "HRD CORP" in up or "HRDCORP" in words:
         return "hrdf"
     for kind, ws in _KIND_WORDS:
-        if words & set(ws):
+        if words & set(ws) or any(k == kind and rx.search(up) for k, rx in _KIND_PHRASES):
             return kind
     return None
 
@@ -169,7 +172,7 @@ def kinds_of_name(name):
     the first one only, for the callers that want one."""
     up = str(name or "").upper()
     words = set(re.findall(r"[A-Z0-9]+", up))
-    found = {kind for kind, ws in _KIND_WORDS if words & set(ws)}
+    found = {kind for kind, ws in _KIND_WORDS if words & set(ws)} | {kind for kind, rx in _KIND_PHRASES if rx.search(up)}
     if "HRD CORP" in up or "HRDCORP" in words:
         found.add("hrdf")
     return found

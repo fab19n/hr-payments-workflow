@@ -433,6 +433,10 @@ MIGRATIONS = [
     #     books (ledger_docs, ledger_lines), so nothing typed here counts in any report. Starts empty, with the triggers
     #     that move a two-line entry with its payment's amount and bank account. Nothing else in the records changes.
     lambda con: _acctlines(con),
+    # 52. A recurring payment can be marked as zakat (review R11): its payments are then treated as zakat whatever they
+    #     are named (budget.is_zakat_payment), so the Overview and Next up never show their amounts. One column on the
+    #     recurring payments, empty (not marked) to begin with. Nothing else in the records changes.
+    lambda con: add_column(con, "payees", "zakat", "INTEGER"),
 ]
 
 
@@ -714,7 +718,40 @@ def copy_before_update(con):
     return target
 
 
+NEWER_RECORDS = ("These records were updated by a newer version of HR Payments. Install that version or newer before "
+                 "opening them.")
+
+
+class NewerRecords(Exception):
+    """The records were saved by a newer version of the program: more updates have run on them than this one knows
+    (review R32). Start-up stops with NEWER_RECORDS and changes nothing."""
+
+    def __init__(self, version):
+        super().__init__(NEWER_RECORDS)
+        self.version = version
+
+
+def records_version():
+    """How many updates have run on records.db (PRAGMA user_version), read without changing the file; 0 when there is
+    no records.db yet."""
+    if not DB_PATH.exists():
+        return 0
+    # The plain path, not a file: URI: a records folder on a network share (\\server\share, or a mapped drive, which
+    # resolves to one) has no URI SQLite takes (review R32 follow-up). query_only keeps it from writing anything.
+    s = sqlite3.connect(str(DB_PATH))
+    try:
+        s.execute("PRAGMA query_only = ON")
+        return s.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        s.close()
+
+
 def init():
+    # Records saved by a newer program are never opened by this one (review R32): checked before anything is read into
+    # the app or written (the voucher note, the schema, the audit trail's start-up check), so nothing in them changes.
+    newer = records_version()
+    if newer > len(MIGRATIONS):
+        raise NewerRecords(newer)
     con = connect()
     from . import vouchers
     vouchers.before_start(con)  # a restored backup's voucher note taken, or its absence warned of, before anything is saved
@@ -949,25 +986,60 @@ def short_name(name):
     return (m.group(1) if m else name).strip()
 
 
+def salary_known(p):
+    """A recurring salary's pay as a reminder that asks for a salary over a figure is judged on (review R13): its gross
+    salary when it is set, else its usual amount when that is fixed; None when neither is known (the amount varies, or
+    is left empty)."""
+    keys = p.keys()
+    gross = p["gross"] if "gross" in keys else None
+    if gross is not None:
+        return gross
+    if p["amount"] is not None and not ("amount_varies" in keys and p["amount_varies"]):
+        return p["amount"]
+    return None
+
+
+def pay_unknown_detail(detail, over, varies):
+    """A salary-over reminder's words when the pay isn't known (review R13 follow-up): the rule's own words without
+    their reason that the salary is over the figure (they were written for a salary known to be), then one true
+    sentence: it applies only over the figure, and why the pay isn't known here, from the record as it is (the amount
+    marked as changing monthly, or no gross salary or usual amount set). Words of a company's own that still say the
+    salary is over a figure are left out, so the reminder never says both."""
+    words = re.sub(r",?\s*(?:as|because|since) the (?:monthly )?salary is (?:over|above|more than) RM\s*[\d,]+(?:\.\d+)?",
+                   "", detail or "", flags=re.I).strip()
+    if re.search(r"salary is (?:over|above|more than)", words, re.I):
+        words = ""
+    why = "no gross salary is set, and the amount changes monthly" if varies else "no gross salary or usual amount is set"
+    said = (f"This applies only if the monthly salary is over RM {over:,.0f}, and the pay isn't known here ({why}), "
+            "so check it.")
+    return f"{words} {said}" if words else said
+
+
 def reminders_for(con, p):
     """The joiner and leaver reminders (checklistbook: Setup's, by the month of the date) a payee's start date and last day give: only for a salary,
     on a company that runs Malaysian payroll. {task code: (its fields, the month of the date it comes from)}; its month
     is the one being worked on when it falls due (current_cycle), so a CP22A, due a month before the last day, is in
-    the month before."""
+    the month before. A reminder only for a salary over a figure (the appointment letter's stamp duty) goes by the gross
+    salary, else the fixed usual amount (salary_known); with neither known it is added anyway, saying the pay isn't known
+    (review R13)."""
     if p["category"] != "salary" or not runs_payroll(con, p["entity_id"]):
         return {}
     out = {}
     book = checklistbook.get(con)
+    pay = salary_known(p)
     for r in book.people():
         kind, key = r["kind"], r["key"]
         day = p["start_date"] if kind == "joiner" else p["end_date"]
         t = day and book.people_term(key, day[:7])
-        if not t or (t["salary_over"] is not None and (p["amount"] or 0) <= t["salary_over"]):
+        if not t or (t["salary_over"] is not None and pay is not None and pay <= t["salary_over"]):
             continue
+        detail = checklistbook.fill(t["detail"], date=day_label(day))
+        if t["salary_over"] is not None and pay is None:
+            detail = pay_unknown_detail(detail, t["salary_over"], "amount_varies" in p.keys() and p["amount_varies"])
         on = date.fromisoformat(day) + timedelta(days=t["days"])
         out[f"{kind}-{key}-{p['id']}"] = ({
             "month": current_cycle(on), "title": checklistbook.fill(t["title"], name=short_name(p["name"])),
-            "detail": checklistbook.fill(t["detail"], date=day_label(day)), "due_date": on.isoformat(),
+            "detail": detail, "due_date": on.isoformat(),
             "required_docs": json.dumps(t["docs"])}, day[:7])
     return out
 

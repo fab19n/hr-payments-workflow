@@ -158,6 +158,12 @@ def chart(c, eid):
             for r in c.execute("SELECT code, name, active FROM gl_accounts WHERE entity_id = ? ORDER BY code", (eid,))}
 
 
+def off_chart(ch, code):
+    """Whether a code is missing from a company's chart of accounts ({code: ...}, as chart gives it): never when the
+    company has no chart."""
+    return bool(ch) and bool(norm(code)) and norm(code) not in ch
+
+
 def bank_of(c, p):
     """The bank account whose GL code a two-line entry's bank line takes: the payment's, else the company's one account
     in its currency. {account_id, label, code (None when Setup gives it none)}, or None when there is no such account."""
@@ -542,6 +548,11 @@ def view(c, p, ch=None):
         notes.append({"kind": "no_code", "text": f"The bank account {bank['label']} has no account code, so Booked to can't make the bank's line. "
                       "Set it in Setup › Bank accounts, or use Split."})
     notes += bank_notes(c, p, rows, ch, bank)
+    # The bank's line on a code the company's chart doesn't have (a typo in Setup › Bank accounts, review R15).
+    off = sorted({norm(r["account_code"]) for r in rows if r["role"] == "bank" and off_chart(ch, r["account_code"])})
+    for code in off:
+        notes.append({"kind": "bank_not_in_chart", "text": f"The bank's line is on {code}, which isn't in the chart of accounts. "
+                      "Check the bank account's account code in Setup › Bank accounts."})
     return {"mode": mode, "account": next((r["account_code"] for r in rows if r["role"] == "booked"), None),
             "account_description": next((r["description"] for r in rows if r["role"] == "booked"), None),
             "lines": out_lines, "totals": {"debit": rm(dr), "credit": rm(cr), "difference": rm(dr - cr)}, "bank": bank, "notes": notes}

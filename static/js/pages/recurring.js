@@ -172,6 +172,8 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
       <label class="field" id="py-gross-f"${into ? " hidden" : ""}><span>Gross</span><input id="py-gross" inputmode="decimal" class="num" autocomplete="off" value="${p.gross ?? ""}" aria-describedby="py-figs-hint"></label>
       <label class="field" id="py-allow-f"${into ? " hidden" : ""}><span>Allowance / Insurances</span><input id="py-allow" inputmode="decimal" class="num" autocomplete="off" value="${p.allowance ?? ""}" aria-describedby="py-figs-hint"></label>
       <div class="note span" id="py-figs-hint"${into ? " hidden" : ""}>Gross and Allowance / Insurances are optional and only show on the budget: they change no amount or total.</div>
+      <label class="field span" id="py-zakat-f"${into ? " hidden" : ""}><span>Zakat</span><select id="py-zakat" aria-describedby="py-zakat-hint"><option value="0">No</option><option value="1" ${p.zakat ? "selected" : ""}>Yes, this is zakat paid over</option></select>
+        <span class="note" id="py-zakat-hint">Zakat tells one person's pay, so the Overview and Next up never show its amounts. Names with zakat, PPZ, LZS, MAIWP, Pusat Pungutan or Baitulmal are taken as zakat anyway; mark any other here.</span></label>
       <label class="field"><span>Day of month ${req}</span><input id="py-day" inputmode="numeric" autocomplete="off" value="${p.due_day}" aria-describedby="py-day-hint"><span class="note" id="py-day-hint">A month with fewer days uses its last day.</span></label>
       <label class="field"><span>Bank details</span><input id="py-bank" value="${esc(p.bank_details || "")}" autocomplete="off"></label>
       <label class="field"><span>Account / ref no.</span><input id="py-ref" value="${esc(p.reference || "")}" autocomplete="off"></label>
@@ -191,7 +193,7 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
   const labels = () => {
     const into = $("#py-dir").value === "in";
     $("#py-acct-lbl").textContent = into ? "Paid into" : "Pay from"; $("#py-off-lbl").textContent = into ? "Received in" : "Paid in";
-    for (const id of ["py-gross-f", "py-allow-f", "py-figs-hint"]) $("#" + id).hidden = into;
+    for (const id of ["py-gross-f", "py-allow-f", "py-figs-hint", "py-zakat-f"]) $("#" + id).hidden = into;
   };
   // The supplier or customer: hidden for a salary or director's fee (paid to a person); its label and choices follow the
   // way the money goes; the one chosen stays when it still fits (want: a value typed before the drawer was drawn again).
@@ -224,6 +226,7 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
       start_date: $("#py-start").value || null, end_date: $("#py-end").value || null, notes: $("#py-notes").value.trim(),
       party_id: $("#py-party-f").hidden || $("#py-party").value === "" ? null : +$("#py-party").value };
     if (body.direction !== "in") for (const [fid, key] of PY_FIGURES) { const t = $("#" + fid).value.replace(/,/g, "").trim(); body[key] = t === "" ? null : +t; }
+    body.zakat = body.direction === "in" ? 0 : +$("#py-zakat").value;
     if (id !== "new") body.id = +id;
     const btn = ev.target.querySelector("button[type=submit]");
     btn.disabled = true; btn.setAttribute?.("aria-busy", "true");

@@ -409,7 +409,8 @@ def _unpaid_statutory(con, e):
     """{(kind, payroll month)} of the company's statutory payments entered and not paid yet, in months open (not filed, not
     before tracking): rule 14 says nothing about these, as their own payment row stands for them (the one-row rule). A
     payment whose name names no kind stands for none, so rule 14 still shows. An unpaid payment of a pay type (a salary,
-    which has no legal due day of its own) stands for its month's net pay (Net salaries payable)."""
+    which has no legal due day of its own) stands for its month's net pay (Net salaries payable). A payment that is zakat
+    by the shared test (budget.is_zakat_payment: its recurring payment marked as zakat too) stands for zakat."""
     R, out = rulebook.get(con), set()
     for p in con.execute("""SELECT p.*, y.name AS payee_name FROM payments p LEFT JOIN payees y ON y.id = p.payee_id
                             WHERE p.entity_id = ? AND p.direction = 'out' AND p.paid_date IS NULL""", (e["id"],)):
@@ -419,7 +420,9 @@ def _unpaid_statutory(con, e):
             out.add(("net", p["month"]))
         if not db.legal_due(p, R):
             continue
-        kinds = statutory.kinds_of_name(p["description"]) or statutory.kinds_of_name(p["payee_name"])
+        kinds = set(statutory.kinds_of_name(p["description"]) or statutory.kinds_of_name(p["payee_name"]))
+        if _is_zakat(con, p):  # the shared test: a recurring payment marked as zakat stands for it whatever its name (review R11)
+            kinds.add("zakat")
         for kind in kinds:  # every kind the name speaks of ("SOCSO & EIS", "KWSP & PERKESO")
             for k in _COLLECTED_WITH.get(kind, (kind,)):
                 out.add((k, p["month"]))

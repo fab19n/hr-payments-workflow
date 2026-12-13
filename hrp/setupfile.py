@@ -60,7 +60,8 @@ PARTY_COLS = ("kind", "name", "short_name", "sql_code", "tin", "brn", "match_wor
               "notes") + PRINT_PARTY_COLS
 PAYEE_COLS = ("name", "category", "direction", "desc_template", "amount", "amount_varies", "month_offset", "due_day",
               "bank_details", "reference", "match_words", "start_date", "end_date", "active", "sort", "notes",
-              "gross", "allowance")  # update 42: shown on the budget only; a file without them leaves them empty
+              "gross", "allowance",  # update 42: shown on the budget only; a file without them leaves them empty
+              "zakat")  # update 52: marked as zakat (review R11); a file without it leaves it unmarked
 ADVANCE_COLS = ("monthly_deduction", "start_month", "end_month", "note")
 NAME_COLS = ("company", "name", "confirmed_at", "confirmed_by")  # printed company names (updates 36 and 37)
 TYPE_COLS = {"payment_types": ("key", "label", "plural", "direction", "legal_due_offset", "legal_due_day", "active", "sort", "notes",
@@ -292,6 +293,8 @@ def export(con, what, payees=False, entity_id=None):
                 out["payees"].append({"ref": payee_ref[r["id"]], "company": codes[r["entity_id"]],
                                       "account": acct_ref.get(r["account_id"]), "party": party_ref.get(pid),
                                       **_out(r, PAYEE_COLS, json_cols=())})  # a payee's match_words are plain text
+                if out["payees"][-1].get("zakat") is None:
+                    out["payees"][-1]["zakat"] = 0  # update 52's mark left empty is not marked, as an import stores it (review R11)
             out["advances"] = [{"payee": payee_ref[r["payee_id"]], **_out(r, ADVANCE_COLS)}
                                for r in con.execute("SELECT * FROM advances ORDER BY id")]
     starter_codes = {x["code"] for x in out.get("starter_checklist", [])}

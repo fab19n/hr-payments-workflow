@@ -65,12 +65,18 @@ the backup goes to OneDrive.
 2. Open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password. Without the password the backup
    cannot be opened.
 3. Copy `records.db`, the `documents` folder, the `company-assets` folder (the logos and signatures printed on
-   invoices) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
+   invoices), the `audit-packs` folder (the audit packs built, so the checklist still finds each filed month's pack), the
+   `exports` folder (the auditor packages) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
    what is there (keep a copy of the old folder first). Leave the folder's own `voucher-numbers.json` where it is.
 4. Start HR Payments again. It takes the higher voucher number of each series from the backup's note, the folder's own
    `voucher-numbers.json` and the copy in the **Backup folder** (when one is set), so no voucher number is given twice.
    On a new PC, set the same **Backup folder** as before (it holds the numbers given since the backup too). When
    `voucher-numbers.json` is missing though numbers have been given, the start-up log and the Backup page say so.
+
+Records saved by a newer version of HR Payments (a backup made on a PC with a later version, or after going back to an
+older program) are never opened by an older one: start-up stops and says "These records were updated by a newer version
+of HR Payments. Install that version or newer before opening them.", and changes nothing in the records folder. The
+check reads the records the same way wherever the records folder is, a network share or a mapped drive included.
 
 ## The Overview and what to do next
 
@@ -96,7 +102,10 @@ the one before.
 
 **Needs attention** has a link for each count that is not 0 (past due, part paid, documents missing, lines to explain,
 not in SQL), naming the company with All companies, to what it counts; with nothing to do it says so, with the day each
-filed month was filed.
+filed month was filed. Past due counts every payment of the month not paid yet and past its due date, whatever its word
+(waiting for a statement or SQL's record, not on the statement, past the legal deadline), and **Past due in other
+months** counts those of the company's other open months (not filed, from the first month tracked), opening the oldest,
+so the strip never says there is nothing while Due and overdue shows a payment overdue. Counts only, never an amount.
 
 The cards: under **Payments**, Due and overdue, Checklist and Still to pay excluding pay. Due and overdue says what its
 amounts leave out (pay and zakat payments are counted, never added in). Under **Accounting**, Profit or loss, Customers
@@ -104,7 +113,9 @@ overdue, Bank and Suppliers due; those with nothing to show for any company in v
 to show yet**, once all four are read (a card that could not be read stays in its place with **Try again**). The **HR**
 cards show only once one of them has something to show, or could not be read. Each card's **?** says where its figures
 come from, its **Open** link goes to its page, and with All companies a row for each company goes to that company's (5
-rows, then **Show all companies**).
+rows, then **Show all companies**). Customers overdue and Suppliers due say **No books kept here** for a Kept here
+company with nothing in its books yet (never None, which would read as nothing owed); with All companies it is left out
+of the total, which says so ("leaves out ...: no books kept here").
 
 Under the Accounting cards are two **charts** (`hrp/bookcharts.py`, `static/js/pages/ovcharts.js`): the **cash position**
 (the bank's book balance at each month end) and **income and expenses** (two bars a month), from the same figures as the
@@ -242,7 +253,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    was added. Ticking an item by hand while something is missing asks **Tick anyway?** first. A salary's start date or
    last day adds reminders to the checklist of the month each falls due in, or until that month is set up the latest
    one set up, where it shows without counting in that month or its audit pack (e-CP22, PERKESO and KWSP registration,
-   stamping over RM 3,000; CP22A): reminders to check, not legal advice.
+   stamping over RM 3,000; CP22A): reminders to check, not legal advice. The stamping reminder goes by the recurring
+   salary's Gross when it is set, else its usual amount when that is fixed; with neither known (the amount varies or is
+   empty) it is added anyway and says, in place of the rule's "as the monthly salary is over RM 3,000", that it applies
+   only over that figure and why the pay isn't known (the amount changes monthly, or no gross salary or usual amount is
+   set), so check whether it applies.
    **Payroll check** (Monthly work, before paying salaries) – upload the month's payroll workbook (.xlsx). It is read by
    its headings and checked: each Summary row against its person's payslip (and that every link points at that
    person's own pay row, not another person's sheet, a month of the table or another workbook), the Summary's sums and
@@ -259,6 +274,13 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces.
+   A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
+   account the bank hasn't covered yet (a bill paid late, a cheque presented months later): the review's list and **More
+   options** show those in a group of their own, **Earlier months, not yet through the bank**, never chosen by themselves.
+   Such a payment is offered by its bank lines, not by its paid date: a cheque marked paid by SQL's voucher or a typed
+   date when it was written, and a bill an earlier bank line paid only in part, are offered too. Payments of a filed
+   month, or of a month before tracking, are left out, as they could never be linked. Linking one keeps the usual rules:
+   a signed-off month is refused, and a payment is never linked past its amount.
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not
    in the tracker are listed so nothing is missed. Re-importing the same export is safe.
@@ -302,6 +324,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    a second time; one that more than one payment could be (two estimates it fits as well as one another included, or
    whose payment another voucher matches) makes nothing and is named for you to choose its payment with **Link**; one
    whose payment is in a filed month is held, as **Link** refuses it there; the rest each make a payment.
+   The SQL page lists the newest 300 entries linked to payments and the newest 200 journals and invoices, and says so
+   ("Showing the newest 300 of 1,240 linked entries"), with **Show more** for the next ones. Its search (**Find an SQL
+   entry**) also asks the app for linked entries not shown, so an older voucher is still found by its number, words,
+   amount or payment. If that search can't be made (the app stopped, or a server error), the count and the Linked list
+   say the older entries couldn't be searched, and typing the search again tries again.
 
    **Printed invoices** (`hrp/invoicepdf.py`): each customer invoice, debit note and credit note, and each payment voucher
    with a self-billed e-Invoice, has a button in the Print column of the e-Invoices page that opens it as a PDF laid out as SQL Account prints it,
@@ -313,7 +340,10 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
 6. **Books and checks** – SQL Account stays the books: nothing here creates or changes an accounting entry for a company
    kept in SQL. The **Books** page shows the books mirrored from SQL's reports (`hrp/books.py`, `hrp/finstatements.py`,
    `hrp/receivables.py`) in four tabs: the **trial balance** (with opening balances, checked against SQL's own trial
-   balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing), the **general ledger** of one
+   balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing, its closing columns still
+   totalled when every closing is known; with no dates chosen it runs from the financial year's start, or from the first
+   opening kept when that is later, such as a first SQL trial balance printed mid-year; that start is the trial
+   balance's own, so the other tabs, opened after it, still run from the financial year's start), the **general ledger** of one
    account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
    **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
    here with nothing posted says **No books yet**. An account SQL moved that is not in Setup › Chart of accounts (added in
@@ -335,9 +365,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    reason go into the audit trail with the company's record (the kinds in words, "Zakat, HRDF"), and Move setup carries
    it. Zakat never shows an amount in Next up or on the Overview (zakat is about 2.5% of pay, so one payer's amount would
    tell their pay): its statutory payables rows, like those for net pay, carry none, and a payment named for zakat, or
-   paid to a payee named for it, keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
-   to pay, part paid) but shows no amount and is left out of every total there; Statutory payables and the Budget page
-   keep the amounts. A month
+   paid to a payee named for it (the word zakat, or a collector's name, whole words in any case: PPZ, LZS, MAIWP, Pusat
+   Pungutan, Baitulmal, Lembaga Zakat), or made from a recurring payment whose drawer marks it **Zakat: Yes** (update 52,
+   for one named some other way; the mark goes into the audit trail and setup files), keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
+   to pay, part paid) but shows no amount and is left out of every total there; while it is unpaid it stands for its
+   month's zakat, so the statutory payables check adds no second row for it (the one-row rule); Statutory payables and
+   the Budget page keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
    payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
    account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
@@ -433,7 +466,9 @@ small block of its own, the account on its own row, then the description, then D
 scrolls sideways) or **Not yet** (a payment may be saved with no lines). Lines that
 don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
 payment's amount are saved, and the payment says so. An amount change never changes a split. A bank account with no
-account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. A payment moved to a bank
+account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. Setup refuses a bank
+account code the company's chart of accounts doesn't have (when it has a chart), naming the code, as it does for a
+statutory account; a bank's line already on such a code (saved before) is said in the dialog. A payment moved to a bank
 account with no code (or to none) keeps its bank's line on the old code, and the dialog says which code it is still on. A
 line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
 Amounts may be typed with thousands commas (1,250.00). A payment created by any
@@ -488,7 +523,8 @@ account are set to the first one).
   one into a new install, previewed first and all or nothing.
   A record deleted in Setup can be put back (`hrp/restore.py`): **Put it back** on the delete in the Audit trail, or
   under **Show deleted** in its Setup list; previewed first, with a reason, refused when its key is taken or its company
-  is gone.
+  is gone, and with the checks Setup makes when a record is added (a bank account's code the company's chart of accounts
+  doesn't have is refused, naming it, as a statutory account's is).
   The Setup pages (slice 9a; `static/js/pages/setup*.js`) share one menu (the server's groups, `hrp/masters.py` GROUPS: Matching
   words are left out for a company Kept here, Recurring payments is a link to Payments › Recurring), one list (search, Show
   stopped, Show deleted, 25 rows at a time) and one record dialog (the fields in groups, Where used, Stop using / Use again /
@@ -516,7 +552,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test and tb_first_opening_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

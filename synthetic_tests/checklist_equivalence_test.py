@@ -799,7 +799,7 @@ def probe_payees():
                    {"entity_id": AISB, "name": "Staff Three (Charlie)", "category": "salary", "amount": 3000, "due_day": 28,
                     "month_offset": 0, "account_id": MAIN, "start_date": "2026-10-20", "desc_template": "Salary Charlie - {M}"})["id"]
     step("over RM 3,000 now (stamping added)", {"id": charlie, "amount": 3200})
-    step("a varying amount with no usual amount (stamping removed)", {"id": charlie, "amount": None, "amount_varies": 1})
+    step("a varying amount with no usual amount (stamping kept: the pay isn't known, review R13)", {"id": charlie, "amount": None, "amount_varies": 1})
     step("back over RM 3,000", {"id": charlie, "amount": 4000, "amount_varies": 0})
     # Start 20 Oct: the KWSP registration is due 27 Oct (October's cycle), e-CP22, PERKESO and stamping on 19 Nov
     # (after the rollover day, so November's cycle).
@@ -1195,9 +1195,10 @@ def probe_coverage(p):
                      ("waits in the latest month set up", r"\(moves to \w+ \d{4} once that month is set up\)")):
         check(f"probe B: a reminder change line '{what}'", any(re.search(rx, x) for x in lines), lines)
     stamp = lambda i: [c for c, *_ in b["steps"][i][2] if c.startswith("joiner-stamp-")]
-    check("probe B: stamping only for a salary over RM 3,000 (not exactly 3,000, not a varying salary with no amount)",
+    # review R13: a varying salary with no usual amount and no gross keeps it, as its pay isn't known
+    check("probe B: stamping only for a salary over RM 3,000 (not exactly 3,000), or one whose pay isn't known (varying, no amount)",
           not any(c.endswith(f"-{b['steps'][0][1]['id']}") for c in stamp(0)) and any(c.endswith(f"-{b['steps'][0][1]['id']}") for c in stamp(1))
-          and not any(c.endswith(f"-{b['steps'][0][1]['id']}") for c in stamp(2)))
+          and any(c.endswith(f"-{b['steps'][0][1]['id']}") for c in stamp(2)))
     by_step = {n: {c: (m, due) for c, m, due, _ in rows} for n, _, rows in b["steps"]}
     charlie = b["steps"][0][1]["id"]
     check("probe B: a ticked reminder stays where it is when the start date moves; one not ticked moves",

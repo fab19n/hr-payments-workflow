@@ -570,17 +570,22 @@ def is_pay_row(con, R, eid, r):
 
 
 def _names_zakat(con, description, payee_id):
-    """Whether a description, or the name of the payee, speaks of zakat (statutory.kinds_of_name)."""
+    """Whether a description, or the name of the payee, speaks of zakat (statutory.kinds_of_name: the word zakat, or a
+    collector's name such as PPZ, LZS, MAIWP, Pusat Pungutan or Baitulmal), or the recurring payment is marked as zakat in
+    its drawer (update 52, review R11)."""
     from . import statutory
     if "zakat" in statutory.kinds_of_name(description):
         return True
-    y = payee_id and con.execute("SELECT name FROM payees WHERE id = ?", (payee_id,)).fetchone()
-    return bool(y and "zakat" in statutory.kinds_of_name(y["name"]))
+    y = payee_id and con.execute("SELECT * FROM payees WHERE id = ?", (payee_id,)).fetchone()
+    if not y:
+        return False
+    return bool(("zakat" in y.keys() and y["zakat"]) or "zakat" in statutory.kinds_of_name(y["name"]))
 
 
 def is_zakat_payment(con, p):
     """True when a payment (a payments row) is zakat paid over, by the words of its description or its payee's name
-    (statutory.kinds_of_name). Zakat is about 2.5% of pay, so one payer's amount would tell their pay (owner, 4 December):
+    (statutory.kinds_of_name), or by its recurring payment marked as zakat (_names_zakat): the one test every place
+    that hides zakat figures goes by. Zakat is about 2.5% of pay, so one payer's amount would tell their pay (owner, 4 December):
     the Overview and Next up keep its name but never its amount, and leave it out of every total they show, as they do
     pay (is_pay_payment). PCB, EPF and SOCSO are not treated so (a separate owner question)."""
     return _names_zakat(con, p["description"], p["payee_id"])

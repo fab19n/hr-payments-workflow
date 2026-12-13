@@ -88,7 +88,7 @@ FIELD_LABELS = {
     "paid_source": "Paid date from", "undo_link": "Link to undo", "payee_id": "Recurring payment", "entity_id": "Company",
     "payment_id": "Payment", "task_id": "Checklist item", "statement_id": "Bank statement", "done_at": "Ticked",
     "note": "Note", "title": "Title", "detail": "Detail", "required_docs": "Documents asked for", "closed_at": "Filed",
-    "generated_at": "Set up", "name": "Name", "desc_template": "Description each month", "amount_varies": "Amount varies",
+    "generated_at": "Set up", "name": "Name", "desc_template": "Description each month", "amount_varies": "Amount varies", "zakat": "Marked as zakat",
     "month_offset": "Paid in", "due_day": "Due day", "bank_details": "Bank details", "reference": "Reference",
     "match_words": "Matching words", "active": "Active", "start_date": "Start date", "end_date": "Last day",
     "direction": "Money in or out", "doc_type": "Document type", "original_name": "File", "removed_at": "Removed",

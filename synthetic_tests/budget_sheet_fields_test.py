@@ -159,7 +159,7 @@ def same_but_new(before, after, new):
 
 
 check("update 42 leaves the recurring payments as they were, with gross and allowance empty",
-      same_but_new(before_payees, q("SELECT * FROM payees ORDER BY id"), ("gross", "allowance")))
+      same_but_new(before_payees, q("SELECT * FROM payees ORDER BY id"), ("gross", "allowance", "zakat")))  # 52 runs after it: its zakat mark empty too
 check("...the budget lines too, with gross, allowance and section empty",
       same_but_new(before_lines, q("SELECT * FROM budget_lines ORDER BY id"), ("gross", "allowance", "section", "payment_removed", "linked_auto", "linked_auto_was")))  # 43 runs after it: its three marks empty too
 check("...and the budgets, with no buffer and no fund requisition",

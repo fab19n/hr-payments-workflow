@@ -53,6 +53,11 @@ function longDay(iso) { const [y, m, d] = iso.split("-").map(Number); return `${
 // to show reads for one of the server's sentences. Profit or loss gives label and amt apart; Checklist its bar [done, total].
 const ovStaff = short => c => c.empty ? { empty: c.empty, short } : { head: c.head || "", note: c.note || "", line: c.line || "" };
 const ovWord = sen => sen < 0 ? "Loss" : "Profit";
+// Customers overdue and Suppliers due with nothing to show: No balances counts as none in a total; a Kept here company with no
+// books (review R43) says so and is left out of the All companies total, which names it; nothing fetched from SQL is neither.
+const OV_NO_BOOKS_HERE = "No books kept here";
+const ovPartyEmpty = e => e === "No balances" ? { empty: e, short: "None", asZero: true }
+  : e === OV_NO_BOOKS_HERE ? { empty: e, short: OV_NO_BOOKS_HERE, leaveOut: "no books kept here" } : { empty: e, short: "Nothing fetched" };
 const OV_CARDS = {
   attention: { title: "Needs attention", glyph: "ovWarn" },
   checklist: { title: "Checklist", glyph: "ovCheck", empty: "No checklist for this month yet",
@@ -133,7 +138,7 @@ const OV_CARDS = {
     src: cs => { const to = cs.map(c => c.sql_to).filter(Boolean).sort()[0]; return `${to ? `As at ${shortDate(to)}, from SQL. ` : ""}Balances older than 30 days. Balances brought forward from before tracking are not counted as overdue: they show apart, as Before tracking.`; },
     stale: cs => { const s = cs.filter(c => c.stale).map(c => c.sql_to).sort()[0]; return s ? `as at ${shortDate(s)}, fetch again` : ""; },
     get: c => {
-      if (c.empty && !c.before_tracking_sen) return { empty: c.empty, short: c.empty === "No balances" ? "None" : "Nothing fetched", asZero: c.empty === "No balances" };
+      if (c.empty && !c.before_tracking_sen) return ovPartyEmpty(c.empty);
       const n = c.overdue_sen / 100, bt = c.before_tracking_sen / 100, k = c.overdue_count;
       const extra = bt ? `Before tracking ${money0(bt)}` : "";
       return { u: "RM", n, k, bt, zero: !n && !bt, head: money0(n), headTone: n ? "bad" : "muted", line: n ? money(n) : "None", lineTone: n ? "bad" : "muted",
@@ -148,7 +153,7 @@ const OV_CARDS = {
     src: cs => { const to = cs.map(c => c.sql_to).filter(Boolean).sort()[0]; return `${to ? `As at ${shortDate(to)}, from SQL. ` : ""}Bills overdue, and bills due in the next 14 days (a bill is taken as due 30 days after its date: SQL's exports carry no due dates).`; },
     stale: cs => { const s = cs.filter(c => c.stale).map(c => c.sql_to).sort()[0]; return s ? `as at ${shortDate(s)}, fetch again` : ""; },
     get: c => {
-      if (c.empty && !c.before_tracking_sen) return { empty: c.empty, short: c.empty === "No balances" ? "None" : "Nothing fetched", asZero: c.empty === "No balances" };
+      if (c.empty && !c.before_tracking_sen) return ovPartyEmpty(c.empty);
       const n = c.overdue_sen / 100, d = c.due_sen / 100, bt = c.before_tracking_sen / 100;
       // A company's row says what is overdue; with nothing overdue, what is due soon; None only with neither.
       const line = n ? `${money(n)} overdue` : d ? `${money(d)} due in ${c.days} days` : "None";
@@ -186,6 +191,8 @@ const lastDay = m => { const [y, mm] = m.split("-").map(Number); return `${m}-${
 // ---------- Needs attention: a thin strip, one link per counter that is not 0, each opening its list ----------
 const OV_COUNTERS = [
   ["past_due", "Past due", "bad", c => ovHref("entity", c.entity_id, { tab: "unpaid", mark: "past_due" })],
+  // payments past due in the company's other open months (review R12): the link opens the oldest of those months
+  ["past_due_other", "Past due in other months", "bad", c => ovHref("entity", c.entity_id, { tab: "unpaid", mark: "past_due" }, c.past_due_other_month || state.month)],
   ["part_paid", "Part paid", "warn", c => ovHref("entity", c.entity_id, { tab: "attention", mark: "part_paid" })],
   ["docs_missing", "Documents missing", "warn", c => ovHref("checklist", c.entity_id, { tab: "missing" })],
   ["to_explain", "Lines to explain", "warn", c => ovHref("bank", c.entity_id, { filter: "to_explain" })],
@@ -203,7 +210,7 @@ function ovAttention(d) {
   const links = counted.map(({ c, counter: [k, label, tone, href] }) =>
     `<a class="ov-ctr" href="${esc(href(c) || "#/")}" id="ov-ctr-${k}-${c.entity_id}" aria-label="${esc(`${label}, ${c[k]}${all ? `, ${c.code}` : ""}. Opens its list`)}">${all ? `${esc(c.code)} · ` : ""}${label} <b class="${tone}">${c[k]}</b></a>`).join("");
   const notes = cs.map(c => {
-    const note = c.filed ? `Filed ${shortDate(c.filed_at)}: nothing in it counts as to do` : c.before_tracking ? "Before tracking: only the lines to explain count" : "";
+    const note = c.filed ? `${all ? `Filed ${shortDate(c.filed_at)}` : filedWords(c.filed_at)}: nothing in it counts as to do` : c.before_tracking ? "Before tracking: only the lines to explain count" : "";
     return note ? ovNote(all ? `${c.code} · ${note}` : note) : "";
   }).join("");
   return ovStrip(links + notes);
@@ -261,7 +268,9 @@ function ovCalm(id, d, grouped) {
   const C = OV_CARDS[id], cs = d.companies, per = cs.map(c => ({ c, v: C.get(c) }));
   const none = ovNothing(id, d), many = per.length > 1;
   const live = per.filter(x => !x.v.empty);
-  const agree = live.length > 0 && per.every(x => !x.v.empty || x.v.asZero) && new Set(live.map(x => x.v.u)).size === 1;
+  // a company left out of the total (leaveOut: a Kept here company with no books, review R43) is named in its note instead
+  const outs = per.filter(x => x.v.leaveOut);
+  const agree = live.length > 0 && per.every(x => !x.v.empty || x.v.asZero || x.v.leaveOut) && new Set(live.map(x => x.v.u)).size === 1;
   const main = live.find(x => !x.v.zero) || live[0] || per[0];
   const dEmpty = typeof C.empty === "function" ? C.empty() : C.empty, say = C.say || (s => s);
   // H, the headline: head (Profit or loss: label and amt), headTone, note, extra, and the Checklist's and Due's own figures.
@@ -278,8 +287,10 @@ function ovCalm(id, d, grouped) {
       const s = C.sum(known.map(x => x.v)); H = { ...s, note: `${s.note || ""} · leaves out ${said}` };
     } else H = { head: "No total", amt: "No total", headTone: "muted", note: said };
   } else if (!none) {
-    if (many && agree && C.sum) H = C.sum(live.map(x => x.v));
-    else { H = { ...main.v }; if (many) H.note = main.c.code + (H.note ? " · " + H.note : " only"); }
+    if (many && agree && C.sum) {
+      H = C.sum(live.map(x => x.v));
+      if (outs.length) H.note = `${H.note || ""} · leaves out ${outs.map(x => `${x.c.code}: ${x.v.leaveOut}`).join("; ")}`;
+    } else { H = { ...main.v }; if (many) H.note = main.c.code + (H.note ? " · " + H.note : " only"); }
   }
   const sentences = [...new Set(per.map(x => say(x.v.empty || dEmpty)))];
   const emptyText = sentences.length === 1 ? sentences[0] : say(per[0]?.v.empty || dEmpty);

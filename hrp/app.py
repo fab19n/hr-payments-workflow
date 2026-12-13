@@ -1,4 +1,5 @@
 """Local web app. Listens on 127.0.0.1 only, so nothing outside this PC can reach it."""
+import calendar
 import functools
 import io
 import json
@@ -971,15 +972,17 @@ def voucher_next():
 @app.get("/api/entry/chart")
 def entry_chart():
     """For the Account lines of Add payment and the payment dialog (a company kept in SQL Account): the accounts of its
-    chart in use, {accounts: [{code, name}]}, and each bank account's account code, {banks: {id: code or null}}."""
+    chart in use, {accounts: [{code, name}]}, each bank account's account code, {banks: {id: code or null}}, and those
+    codes the chart doesn't have, {off_chart: [code]} (review R15)."""
     c = con()
     e = entity(c, id_from(request.args.get("entity") or ""))
     if not e["uses_sql"] or not acctlines.ready(c):
-        return jsonify({"accounts": [], "banks": {}})
+        return jsonify({"accounts": [], "banks": {}, "off_chart": []})
     ch = acctlines.chart(c, e["id"])
-    return jsonify({"accounts": [{"code": k, "name": v["name"]} for k, v in ch.items() if v["active"]],
-                    "banks": {str(r["id"]): acctlines.norm(r["gl_code"]) or None
-                              for r in c.execute("SELECT id, gl_code FROM accounts WHERE entity_id = ?", (e["id"],))}})
+    banks = {str(r["id"]): acctlines.norm(r["gl_code"]) or None
+             for r in c.execute("SELECT id, gl_code FROM accounts WHERE entity_id = ?", (e["id"],))}
+    return jsonify({"accounts": [{"code": k, "name": v["name"]} for k, v in ch.items() if v["active"]], "banks": banks,
+                    "off_chart": sorted({x for x in banks.values() if x and acctlines.off_chart(ch, x)})})
 
 
 @app.get("/api/entry/suggest")
@@ -1395,7 +1398,7 @@ def payees():
 
 PAYEE_FIELDS = ("name", "category", "desc_template", "amount", "amount_varies", "month_offset", "due_day", "bank_details",
                 "reference", "match_words", "active", "notes", "account_id", "start_date", "end_date", "direction", "party_id",
-                "gross", "allowance")
+                "gross", "allowance", "zakat")
 
 
 @app.post("/api/payees")
@@ -2759,10 +2762,63 @@ def _voucher_type(c, description, chosen=None):
     return valid_cat(c, chosen or _guess_category(description, c), "out")
 
 
+SQL_LINKED_SHOWN, SQL_DOCS_SHOWN = 300, 200  # the newest linked entries and journals/invoices the SQL page shows at first
+SQL_SHOW_MAX = 100000
+
+
+def _shown(name, default):
+    """How many rows a list of the SQL page asks for (Show more raises it), at least the default."""
+    try:
+        return max(default, min(int(request.args.get(name) or default), SQL_SHOW_MAX))
+    except ValueError:
+        return default
+
+
+def _sql_linked(c, eid, limit=None):
+    """The SQL entries linked to payments, newest first (at most limit), each with its payment's description and month."""
+    return rows(c.execute(
+        """SELECT s.*, p.description AS payment_desc, p.month AS payment_month FROM sql_entries s JOIN payments p ON p.id = s.payment_id
+           WHERE s.entity_id = ? ORDER BY s.doc_date DESC, s.id DESC""" + (" LIMIT ?" if limit else ""), (eid, limit) if limit else (eid,)))
+
+
+def _sql_text(x):
+    """The words the SQL page's search finds an entry by (its sqlText, the same pieces), in lower case."""
+    a = x.get("amount")
+    amt = ""
+    if a is not None:
+        v = abs(float(a))
+        amt = f"{v:.2f} {v:,.2f}" + (f" -{v:.2f} -{v:,.2f} \u2212{v:.2f} \u2212{v:,.2f}" if a < 0 else f" +{v:.2f} +{v:,.2f}" if a > 0 else "")
+    d = x.get("doc_date") or ""
+    nice = f"{int(d[8:10])} {calendar.month_abbr[int(d[5:7])]} {d[:4]}" if len(d) >= 10 else ""
+    parts = [x.get("doc_no"), nice, d, x.get("description"), x.get("payee"), x.get("code"), x.get("cheque_no"), x.get("payment_method"),
+             amt, "money in" if x.get("direction") == "in" else "", x.get("payment_desc"),
+             db.month_label(x["payment_month"]) if x.get("payment_month") else "", "e-invoice" if x.get("einvoice") else ""]
+    return " ".join(str(p) for p in parts if p not in (None, "")).lower()
+
+
+@app.get("/api/sql/entries/find")
+def sql_entries_find():
+    """The SQL page's search over every entry linked to a payment, not only the newest shown (review R10): each word typed
+    must be in the entry's words, in any order. At most SQL_LINKED_SHOWN rows, newest first, with how many were found
+    and their account lines. Reads only."""
+    c = con()
+    eid = request.args["entity"]
+    words = (request.args.get("q") or "").lower().split()
+    if not words:
+        return jsonify({"q": "", "linked": [], "found": 0, "lines": {}})
+    every = _sql_linked(c, eid)
+    _journal_moves(c, eid, every, as_amount=True)
+    hits = [x for x in every if all(w in _sql_text(x) for w in words)]
+    out = hits[:SQL_LINKED_SHOWN]
+    return jsonify({"q": request.args.get("q"), "linked": out, "found": len(hits),
+                    "lines": ledger.entry_lines(c, int(eid), out)})
+
+
 @app.get("/api/sql/entries")
 def sql_entries():
     c = con()
     eid = request.args["entity"]
+    show_linked, show_docs = _shown("show_linked", SQL_LINKED_SHOWN), _shown("show_docs", SQL_DOCS_SHOWN)
     imports = rows(c.execute("SELECT * FROM sql_imports WHERE entity_id = ? ORDER BY id DESC LIMIT 20", (eid,)))
     e = entity(c, eid)
     # Entries of months before the first month tracked are kept in the books mirror but not asked about: they are
@@ -2778,10 +2834,14 @@ def sql_entries():
         """SELECT s.*, t.title AS task_title, t.month AS task_month, p.description AS payment_desc
            FROM sql_entries s LEFT JOIN tasks t ON t.id = s.task_id LEFT JOIN payments p ON p.id = s.payment_id
            WHERE s.entity_id = ? AND s.kind IN ('journal', 'invoice') AND s.status <> 'ignored'
-           ORDER BY s.doc_date DESC LIMIT 200""", (eid,))))
-    on_payments = rows(c.execute(
-        """SELECT s.*, p.description AS payment_desc, p.month AS payment_month FROM sql_entries s JOIN payments p ON p.id = s.payment_id
-           WHERE s.entity_id = ? ORDER BY s.doc_date DESC, s.id DESC LIMIT 300""", (eid,)))
+           ORDER BY s.doc_date DESC LIMIT ?""", (eid, show_docs))))
+    on_payments = _sql_linked(c, eid, show_linked)
+    # Only the newest are listed (review R10): the page says how many of how many, and its search asks the server
+    # (/api/sql/entries/find) for the linked ones not shown.
+    totals = {"linked": c.execute("SELECT COUNT(*) FROM sql_entries s JOIN payments p ON p.id = s.payment_id WHERE s.entity_id = ?",
+                                  (eid,)).fetchone()[0],
+              "documents": c.execute("""SELECT COUNT(*) FROM sql_entries WHERE entity_id = ? AND kind IN ('journal', 'invoice')
+                                        AND status <> 'ignored'""", (eid,)).fetchone()[0]}
     for x in other:  # a journal pasted again after a change in SQL is a new row: say when its number is already linked
         x["before_tracking"] = db.entry_before_tracking(e, x["description"], x["doc_date"])
         x["label"] = sqlimport.doc_label(x["doc_type"], x["kind"])  # a supplier's invoice named as one
@@ -2838,7 +2898,7 @@ def sql_entries():
                     "changed": changed, "superseded": replaced,
                     "candidates": cands, "documents": other, "einvoices": einv,
                     "myinvois": {k: v for k, v in mi.items() if k != "by_entry"} if mi else None,
-                    "linked": on_payments, "ignored": ignored, "lines": lines,
+                    "linked": on_payments, "ignored": ignored, "lines": lines, "totals": totals,
                     "ledger": {"reads": reads, "orphans": orphans},
                     "invoice_print": {"missing": invoicepdf.missing_settings(c, e), "months": invoicepdf.print_months(c, me),
                                       "fonts": invoicepdf.font_notes(), "too_long": invoicepdf.setup_cuts(c, e)}
@@ -2865,9 +2925,10 @@ def _books_year_ok(d):
     return BOOKS_YEARS[0] <= int(d[:4]) <= BOOKS_YEARS[1]
 
 
-def _books_period(c, eid):
-    """(from, to) of a Books request: the dates given, else the current financial year to date. Raises ValueError with a
-    sentence when a date given can't be read."""
+def _books_period(c, eid, tb=False):
+    """(from, to) of a Books request: the dates given, else the current financial year to date (tb: the trial balance,
+    from the first opening kept when that is later, books.tb_default_from). Raises ValueError with a sentence when a date
+    given can't be read."""
     out = []
     for k in ("from", "to"):
         v = (request.args.get(k) or "").strip()
@@ -2881,7 +2942,7 @@ def _books_period(c, eid):
             raise ValueError(f"The {k} date is out of range: use a date from {BOOKS_YEARS[0]} to {BOOKS_YEARS[1]}.")
     d_from, d_to = out
     d_to = d_to or books.default_to(c, eid)  # the last day SQL's reports kept reach, never after today
-    d_from = d_from or books.year_start(c, eid, d_to)
+    d_from = d_from or (books.tb_default_from if tb else books.year_start)(c, eid, d_to)
     if d_from > d_to:
         raise ValueError("The From date is after the To date.")
     return d_from, d_to
@@ -2908,7 +2969,7 @@ def books_trial_balance():
     c = con()
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
     try:
-        d_from, d_to = _books_period(c, eid)
+        d_from, d_to = _books_period(c, eid, tb=True)
     except ValueError as ex:
         return err(str(ex))
     rollup = (request.args.get("rollup") or "") in ("1", "true", "yes")
@@ -3799,7 +3860,7 @@ def export_books(report):
         elif report == "balance-sheet":
             wb, name = booksexcel.balance_sheet(c, e, _books_as_at(c, e["id"]))
         else:
-            d_from, d_to = _books_period(c, e["id"])
+            d_from, d_to = _books_period(c, e["id"], tb=report == "trial-balance")
             if report == "trial-balance":
                 wb, name = booksexcel.trial_balance(c, e, d_from, d_to, rollup=(a.get("rollup") or "") in ("1", "true", "yes"))
             elif report == "ledger":
@@ -3865,6 +3926,9 @@ def list_packs():
 MIN_PASSWORD = 12
 
 
+BACKUP_FOLDERS = ("documents", "company-assets", PACKS_DIR.name, EXPORTS_DIR.name)  # put back beside records.db on a restore
+
+
 def _write_backup(zf, snap):
     zf.write(snap, "records.db")
     # manifest.json: the audit trail's last entry and the snapshot's fingerprint, so a records.db or a trail rebuilt
@@ -3879,8 +3943,9 @@ def _write_backup(zf, snap):
     zf.writestr(vouchers.BACKUP_NAME, note)
     zf.writestr("manifest.json", json.dumps({"made": datetime.now().isoformat(timespec="seconds"), "records_sha256": audit.file_sha256(snap),
                                              "audit_trail": {"last_entry": last[0], "hash": last[1], "at": last[2]} if last else None}, indent=2))
-    # the documents, and the logos and signatures printed on invoices (company-assets), at their places in the records folder
-    for folder in ("documents", "company-assets"):
+    # the documents, the logos and signatures printed on invoices (company-assets), the audit packs built and the auditor
+    # packages (exports), at their places in the records folder (review R30: a restore keeps every filed audit pack)
+    for folder in BACKUP_FOLDERS:
         for p in (DATA_DIR / folder).rglob("*"):
             if p.is_file():
                 zf.write(p, str(p.relative_to(DATA_DIR)))
@@ -4847,7 +4912,11 @@ def main():
         print(f"\n  HR Payments is already running at http://127.0.0.1:{SETTINGS['port']}.\n"
               "  Close the other HR Payments window first if you want to restart it.\n")
         return
-    trail = db.init()
+    try:
+        trail = db.init()
+    except db.NewerRecords as ex:  # records saved by a newer program: nothing is opened or changed (review R32)
+        print(f"\n  {ex}\n  Records folder: {DATA_DIR}\n")
+        return
     for line in audit_warnings(trail):
         print("\n  Audit trail: " + line)
     print(f"\n  HR Payments is running at http://127.0.0.1:{SETTINGS['port']}\n  Records folder: {DATA_DIR}\n  Close this window to stop it.\n")

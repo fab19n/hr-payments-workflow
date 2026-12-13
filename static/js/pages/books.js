@@ -84,14 +84,14 @@ const bkDocBtn = (no, key, open) => `<button type="button" class="linkish mono" 
 async function viewBooks(main) {
   const e = ent(), B = state.books;
   if (!e) { main.innerHTML = `<div class="card"><div class="note">Add a company in Setup first.</div></div>`; return; }
-  if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, to: null, account: null, q: "", limit: BK_LEDGER_STEP, open: null });
+  if (B.entity !== state.entity) Object.assign(B, { entity: state.entity, from: null, defaultFrom: null, to: null, account: null, q: "", limit: BK_LEDGER_STEP, open: null });
   if (!BOOKS_TABS_SHOWN.some(([k]) => k === B.tab)) B.tab = "tb";
   const intro = (e.uses_sql
     ? "The books worked out here: each account starts from the opening balance SQL printed (its trial balance or ledger, kept when they were fetched) and adds the account lines of SQL's GL Journal of Transaction."
     : "The books kept here for this company: each account starts from its opening balance entered here (or from nothing) and adds the account lines entered here.")
     + ` Profit and loss start again at the financial year start${e.fy_start ? ` (1 ${monthName("2000-" + String(e.fy_start).padStart(2, "0")).split(" ")[0]})` : " (January, as it isn't set in Setup › Companies)"}. Nothing on this page can be changed${e.uses_sql ? "; it follows what is fetched from SQL." : "."}`;
   const tabs = `<div class="seg bk-tabs" role="group" aria-label="Report">${BOOKS_TABS_SHOWN.map(([k, label]) => `<button type="button" data-bk-tab="${k}" aria-pressed="${B.tab === k}">${esc(label)}</button>`).join("")}</div>`;
-  main.innerHTML = `<div class="bk" id="booksView">${bkHead("Books", intro)}${bkBar({ from: B.from, to: B.to, tabs })}
+  main.innerHTML = `<div class="bk" id="booksView">${bkHead("Books", intro)}${bkBar({ from: B.from || B.defaultFrom, to: B.to, tabs })}
     <div id="booksBody">${bkLoading("Loading the report")}</div><div class="sr-only" role="status" id="bk-say"></div></div>`;
   await drawBooks();
 }
@@ -113,13 +113,13 @@ async function booksDraw(page, saved) {
     else if (B.tab === "tb") d = await page.read(api(`/api/books/trial-balance?${booksQuery()}&rollup=${B.rollup ? 1 : 0}`));
     else d = await page.read(api(`/api/books/ledger?${booksQuery()}${B.account ? `&account=${encodeURIComponent(B.account)}` : ""}`));
     if (!$("#booksBody")) return;
-    if (B.tab === "bs") B.to = d.as_at; else { B.from = d.from; B.to = d.to; }
+    bkTookDates(B, d);
     B.data = d;
-    if (!e.uses_sql && d.has_books === false) { body.innerHTML = bkNoBooks(e); bkDatesBack(B.from, B.to); return; }
+    if (!e.uses_sql && d.has_books === false) { body.innerHTML = bkNoBooks(e); bkDatesBack(B.from || B.defaultFrom, B.to); return; }
     if (B.tab === "tb") { B.tb = d; body.innerHTML = tbHtml(d); paintTbRows(); }
     else if (B.tab === "ledger") { B.choices = d.choices; body.innerHTML = ledgerHtml(d); }
     else body.innerHTML = B.tab === "pl" ? plHtml(d) : bsHtml(d);
-    bkDatesBack(B.from, B.to);
+    bkDatesBack(B.from || B.defaultFrom, B.to);
     booksExcelLink();
   } catch (err) {
     page.check();
@@ -129,10 +129,25 @@ async function booksDraw(page, saved) {
   }
 }
 
+// BKDATES-BEGIN
+// The dates a report answered with. Its From is kept apart from the From the person chose (review R33 follow-up): each
+// report has its own default start (the trial balance the first opening kept when that is later than the financial
+// year's start; the others the year start), so a default shown on one tab never becomes the next tab's period. It is
+// shown in the From box, and Show with it unchanged still asks for each report's default.
+function bkTookDates(B, d) {
+  if (B.tab === "bs") { B.to = d.as_at; return; }
+  B.defaultFrom = B.from ? null : d.from;
+  B.to = d.to;
+}
+// The From the Show button asks for: none while the box still holds the report's own default.
+const bkChosenFrom = (B, value) => (value && !B.from && value === B.defaultFrom ? null : value || null);
+// BKDATES-END
+
 // The Excel link: the report shown, for the dates and options on the screen.
 function booksExcelLink() {
   const B = state.books, e = ent();
-  const q = `entity_id=${state.entity}${B.from ? `&from=${B.from}` : ""}${B.to ? `&to=${B.to}` : ""}`;
+  const from = B.from || B.defaultFrom;  // the dates on the screen, a report's own default From too
+  const q = `entity_id=${state.entity}${from ? `&from=${from}` : ""}${B.to ? `&to=${B.to}` : ""}`;
   const href = !e || (!e.uses_sql && B.data?.has_books === false) ? null : {
     tb: `trial-balance.xlsx?${q}&rollup=${B.rollup ? 1 : 0}`,
     ledger: `ledger.xlsx?${q}${B.account ? `&account=${encodeURIComponent(B.account)}` : ""}`,
@@ -319,8 +334,8 @@ document.addEventListener("click", async ev => {
   const ds = t.dataset || {}, B = state.books;
   if (ds.bkExcel) { ev.preventDefault?.(); return bkExcelGet(t); }
   if (ds.bkXlClose) { const box = $("#bk-xl"); if (box) box.innerHTML = ""; return $("#bk-excel")?.focus?.(); }
-  if (ds.bkShow) return bkPeriod($("#bk-from")?.value || null, $("#bk-to")?.value || null);
-  if (ds.bkYear) return bkPeriod(null, null);
+  if (ds.bkShow) return bkPeriod(state.view === "books" ? bkChosenFrom(B, $("#bk-from")?.value) : $("#bk-from")?.value || null, $("#bk-to")?.value || null);
+  if (ds.bkYear) { if (state.view === "books") B.defaultFrom = null; return bkPeriod(null, null); }
   if (ds.bkDoc) return bkDocToggle(t, bkRedraw);
   if (state.view !== "books") return;
   if (ds.bkTab) { B.tab = ds.bkTab; B.open = null; syncAddr(); document.querySelectorAll("[data-bk-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.bkTab === B.tab))); return drawBooks(); }

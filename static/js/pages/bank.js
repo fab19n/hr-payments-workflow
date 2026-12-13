@@ -447,12 +447,15 @@ function rvMine(l) {
   const used = new Set(sugg.map(x => x.p.id));
   // A receipt or payment SQL posted to the bank in several lines is open while one of its lines isn't linked (a fee
   // line, money the other way, goes to the same document); any other goes the line's way and isn't covered yet.
-  const others = V.d.payments.filter(p => !used.has(p.id) && (p.open_lines
+  // Older payments still unpaid (review R8) are listed in a group of their own after them, never chosen by themselves.
+  const fits = V.d.payments.filter(p => !used.has(p.id) && (p.open_lines
     ? p.open_lines.some(x => Math.abs(x - l.amount) < 0.005) || (!p.linked && (p.bank_net > 0) === (l.amount > 0))
     : (p.direction === "in") === (l.amount > 0) && !(p.linked && p.amount && p.linked >= p.amount - 0.005)));
+  const others = fits.filter(p => !p.earlier), older = fits.filter(p => p.earlier);
   const opts = `<option value="">Choose what this is…</option>
     ${sugg.length ? `<optgroup label="Suggested">${sugg.map(x => rvPayOption(x.p, ch, x.why)).join("")}</optgroup>` : ""}
     ${others.length ? `<optgroup label="Open payments">${others.map(p => rvPayOption(p, ch)).join("")}</optgroup>` : ""}
+    ${older.length ? `<optgroup label="Earlier months, not yet through the bank">${older.map(p => rvPayOption(p, ch)).join("")}</optgroup>` : ""}
     <option value="c" ${ch === "c" ? "selected" : ""}>Create a payment for this line</option>
     <option value="n" ${ch === "n" ? "selected" : ""}>No documents needed (bank charge)</option>`;
   // Only the types going the line's way: Money received for money in, Other for money out unless changed.
@@ -680,8 +683,9 @@ function explainLine(lineId) {
     rows = LT.linkList(l, V.d.payments, pick.q, pick.all);
     $("#ex-count").textContent = `${rows.length} payment${rows.length === 1 ? "" : "s"}${pick.q ? " found" : ", likeliest first"}`;
     const shown = rows.some(r => r.p.id === pick.cur);
+    const firstOld = rows.findIndex(r => r.p.earlier);  // older unpaid payments (review R8) under a heading of their own
     $("#ex-list").innerHTML = rows.map((r, i) => { const on = pick.sels.includes(r.p.id);
-      return `<button type="button" class="ex-pay ${on ? "on" : ""}" role="option" aria-selected="${on}" id="br-opt-${r.p.id}" tabindex="${pick.cur === r.p.id || (!shown && i === 0) ? 0 : -1}" data-ex-pay="${r.p.id}">
+      return `${i === firstOld ? `<div class="eyebrow ex-older" role="presentation">Earlier months, not yet through the bank</div>` : ""}<button type="button" class="ex-pay ${on ? "on" : ""}" role="option" aria-selected="${on}" id="br-opt-${r.p.id}" tabindex="${pick.cur === r.p.id || (!shown && i === 0) ? 0 : -1}" data-ex-pay="${r.p.id}">
         <span class="ex-desc"><span class="bk-box" aria-hidden="true">${on ? icon("check") : ""}</span>${esc(r.p.description)}</span><span class="mono ex-amt">${r.p.direction === "in" ? "+" : ""}${money(r.p.amount, r.p.currency)}</span>
         <span class="ex-meta">${esc(monthName(r.p.month))}${r.p.linked ? ` · ${money(r.open, r.p.currency)} still open` : ""}${r.sugg ? ` · <b>Suggested</b>: ${esc(r.sugg.reason)}` : r.exact ? ` · <b>Same amount</b>` : ""}</span></button>`; }).join("")
       || `<div class="note">No payment matches. Try a shorter search, or create a new payment below.</div>`;

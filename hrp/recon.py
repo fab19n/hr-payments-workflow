@@ -943,7 +943,8 @@ def review(con, ent, st):
     """What the review screen shows for a statement: its figures and month summary, every line (open ones first, with
     the suggestions for them; matched ones with the payment and its id, its SQL voucher numbers and dates, the days the
     bank's date differs from the voucher's or payment's, and whether the line still needs the date tick: only while it
-    is not confirmed), and the payments a line can be linked to."""
+    is not confirmed), and the payments a line can be linked to: those of the month and the month before, then older ones
+    of the account the bank hasn't covered yet, of a month neither filed nor before tracking (earlier: True)."""
     acct = _acct(con, st["account_id"])
     summary = month_summary(con, ent, acct, st["month"])
     sugg = statements.suggest(con, ent["id"], st["id"])
@@ -982,6 +983,22 @@ def review(con, ent, st):
                   CASE WHEN p.paid_source IN ('bank', 'sql') THEN NULL ELSE p.paid_date END AS typed_date
            FROM payments p WHERE p.account_id = ? AND p.month BETWEEN ? AND ? ORDER BY p.due_date, p.id""",
         (st["account_id"], db.shift_month(st["month"], -1), st["month"]))]
+    # Older payments of the account the bank hasn't covered yet (review R8: a bill paid late, a cheque presented months
+    # later), in a group of their own on the page (earlier: True), never suggested or chosen by themselves. Chosen by
+    # their bank lines, not by a paid date: a cheque is marked paid by SQL's voucher or a typed date when it is written,
+    # and a bill paid in part has a paid date from its first line, yet both still wait for the bank. A payment of a
+    # filed month, or of a month before tracking, is left out: it could never be linked. Linking one keeps the usual
+    # rules (a signed-off month is refused; a payment is never linked past its amount).
+    pays += [dict(p, earlier=True) for p in con.execute(
+        f"""SELECT * FROM (
+              SELECT p.id, p.month, p.description, p.amount, p.currency, p.direction, p.due_date, p.paid_date,
+                     (SELECT SUM(ABS(s.amount)) FROM {db.line_links(con)} s WHERE s.payment_id = p.id) AS linked,
+                     CASE WHEN p.paid_source IN ('bank', 'sql') THEN NULL ELSE p.paid_date END AS typed_date
+              FROM payments p WHERE p.account_id = ? AND p.month < ?)
+           WHERE linked IS NULL OR (amount IS NOT NULL AND linked < ABS(amount) - 0.005)
+           ORDER BY month DESC, due_date, id""",
+        (st["account_id"], db.shift_month(st["month"], -1)))
+        if not db.closed_at(con, ent["id"], p["month"]) and not db.before_tracking(ent, p["month"])]
     parts = bank_parts(con, ent["id"], [p["id"] for p in pays])
     linked = _linked_amounts(con, parts)
     for p in pays:  # the dates the books hold for it, so the page can tell when a bank date differs
