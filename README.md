@@ -245,7 +245,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    was added. Ticking an item by hand while something is missing asks **Tick anyway?** first. A salary's start date or
    last day adds reminders to the checklist of the month each falls due in, or until that month is set up the latest
    one set up, where it shows without counting in that month or its audit pack (e-CP22, PERKESO and KWSP registration,
-   stamping over RM 3,000; CP22A): reminders to check, not legal advice.
+   stamping over RM 3,000; CP22A): reminders to check, not legal advice. The stamping reminder goes by the recurring
+   salary's Gross when it is set, else its usual amount when that is fixed; with neither known (the amount varies or is
+   empty) it is added anyway and says the pay isn't known, so check whether it applies.
    **Payroll check** (Monthly work, before paying salaries) – upload the month's payroll workbook (.xlsx). It is read by
    its headings and checked: each Summary row against its person's payslip (and that every link points at that
    person's own pay row, not another person's sheet, a month of the table or another workbook), the Summary's sums and
@@ -533,7 +535,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test and attention_past_due_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test and stamp_reminder_gross_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

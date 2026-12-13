@@ -953,25 +953,46 @@ def short_name(name):
     return (m.group(1) if m else name).strip()
 
 
+def salary_known(p):
+    """A recurring salary's pay as a reminder that asks for a salary over a figure is judged on (review R13): its gross
+    salary when it is set, else its usual amount when that is fixed; None when neither is known (the amount varies, or
+    is left empty)."""
+    keys = p.keys()
+    gross = p["gross"] if "gross" in keys else None
+    if gross is not None:
+        return gross
+    if p["amount"] is not None and not ("amount_varies" in keys and p["amount_varies"]):
+        return p["amount"]
+    return None
+
+
 def reminders_for(con, p):
     """The joiner and leaver reminders (checklistbook: Setup's, by the month of the date) a payee's start date and last day give: only for a salary,
     on a company that runs Malaysian payroll. {task code: (its fields, the month of the date it comes from)}; its month
     is the one being worked on when it falls due (current_cycle), so a CP22A, due a month before the last day, is in
-    the month before."""
+    the month before. A reminder only for a salary over a figure (the appointment letter's stamp duty) goes by the gross
+    salary, else the fixed usual amount (salary_known); with neither known it is added anyway, saying the pay isn't known
+    (review R13)."""
     if p["category"] != "salary" or not runs_payroll(con, p["entity_id"]):
         return {}
     out = {}
     book = checklistbook.get(con)
+    pay = salary_known(p)
     for r in book.people():
         kind, key = r["kind"], r["key"]
         day = p["start_date"] if kind == "joiner" else p["end_date"]
         t = day and book.people_term(key, day[:7])
-        if not t or (t["salary_over"] is not None and (p["amount"] or 0) <= t["salary_over"]):
+        if not t or (t["salary_over"] is not None and pay is not None and pay <= t["salary_over"]):
             continue
+        detail = checklistbook.fill(t["detail"], date=day_label(day))
+        if t["salary_over"] is not None and pay is None:
+            detail = (detail + " " if detail else "") + (
+                f"The pay isn't known here (no gross salary, and the amount varies), so check whether the salary is over "
+                f"RM {t['salary_over']:,.0f}: this applies only then.")
         on = date.fromisoformat(day) + timedelta(days=t["days"])
         out[f"{kind}-{key}-{p['id']}"] = ({
             "month": current_cycle(on), "title": checklistbook.fill(t["title"], name=short_name(p["name"])),
-            "detail": checklistbook.fill(t["detail"], date=day_label(day)), "due_date": on.isoformat(),
+            "detail": detail, "due_date": on.isoformat(),
             "required_docs": json.dumps(t["docs"])}, day[:7])
     return out
 
