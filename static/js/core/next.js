@@ -19,8 +19,9 @@ const MARKS = {
   due_today_tasks: { task: t => t.flag?.code === "due_today" },
   part_paid: { pay: p => p.direction !== "in" && p.status === "part_paid" },
   "in-part_paid": { pay: p => p.direction === "in" && p.status === "part_paid" },
-  // The Overview's Past due counter: payments not paid yet whose word is red (not on the statement imported, past the legal deadline).
-  past_due: { pay: p => !p.paid_date && p.flag?.tone === "bad" },
+  // The Overview's Past due counter: payments not paid yet past their due date (waiting for a statement or SQL's record too,
+  // review R12) or whose word is red (not on the statement imported, past the legal deadline).
+  past_due: { pay: p => !p.paid_date && (p.flag?.tone === "bad" || (!!p.due_date && p.due_date < dayKey())) },
 };
 // A count of money received has in- in front of its word, so it marks the receipts alone.
 const markFor = key => MARKS[key] || (key.startsWith("in-") ? { pay: p => p.direction === "in" && p.flag?.code === key.slice(3) }

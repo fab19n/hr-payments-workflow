@@ -211,8 +211,10 @@ here = j("get", f"/api/month?entity={EXH}&month={M}")
 # ---------- Needs attention ----------
 a = card("attention", EXA)
 missing = sum(1 for t in month["tasks"] if t["missing"] and not t["waiting"])
-check("Needs attention counts past due (not on the statement, past the legal deadline), part paid, lines to explain, not in SQL",
-      (a["past_due"], a["part_paid"], a["to_explain"], a["not_in_sql"]) == (2, 1, 1, 1), a)
+# review R12: past due is every payment not paid yet past its due date (the water bill not on the statement, the cleaning
+# and the salary still waiting for their record, KWSP past the legal deadline), not only those with a red word
+check("Needs attention counts past due (every payment not paid past its due date), part paid, lines to explain, not in SQL",
+      (a["past_due"], a["part_paid"], a["to_explain"], a["not_in_sql"]) == (4, 1, 1, 1), a)
 check("...and the checklist items whose documents are missing, as the Monthly checklist's Missing documents filter lists them",
       a["docs_missing"] == missing and missing >= 1, (a["docs_missing"], missing))
 h = card("attention", EXH)
@@ -613,8 +615,8 @@ check("Try again reads that card alone, and draws it", o["retried"]["asked"] == 
       and '<span class="ov-over plain">Profit</span><b class="ov-big">RM 1,500</b><span class="ov-lbl ov-gap">EXA · Profit RM 5,600 year to date</span>' in o["retried"]["pl"], o["retried"])
 check("each card was read on its own route", sum(1 for x in o["asked"] if x.startswith("/api/overview/") and "rollover" not in x) == 13, o["asked"])
 att = cards["attention"]["html"]
-check("Needs attention, All companies: a link per counter that is not 0, 'CODE · Past due 2', Not in SQL only for SQL companies, the filed company's note",
-      f'id="ov-ctr-past_due-{EXA}" aria-label="Past due, 2, EXA. Opens its list">EXA · Past due <b class="bad">2</b></a>' in att
+check("Needs attention, All companies: a link per counter that is not 0, 'CODE · Past due 4', Not in SQL only for SQL companies, the filed company's note",
+      f'id="ov-ctr-past_due-{EXA}" aria-label="Past due, 4, EXA. Opens its list">EXA · Past due <b class="bad">4</b></a>' in att
       and f'id="ov-ctr-not_in_sql-{EXA}"' in att and f'id="ov-ctr-not_in_sql-{EXH}"' not in att and f"ov-ctr-past_due-{EXH}" not in att and ">0</b>" not in att
       and f"EXH · Filed {db.short_day(here['closed_at'][:10])}: nothing in it counts as to do" in att, att[:1500])
 due_all = cards["due"]["html"]
@@ -644,7 +646,10 @@ check("one company's Overview: no company rows, and Next up lists only that comp
       and '<span class="ov-chip"><b>EXA</b> · Kept in SQL Account</span>' in X["next"], [re.findall(r'data-next-go="([^"]+)"', x["next"]) for x in (X, N)])
 check("a company with nothing yet: its empty sentences", "No checklist for this month yet" in N["cards"]["checklist"]["html"] and "Tracked from November 2026" in N["cards"]["checklist"]["html"]
       and "Nothing fetched from SQL yet" in N["cards"]["pl"]["html"] and "No statement imported for October 2026" in N["cards"]["bank"]["html"]
-      and "Nothing needs attention" in N["cards"]["attention"]["html"], {k: v["html"][-300:] for k, v in N["cards"].items() if k in ("checklist", "pl", "bank")})
+      # review R12: its November salary is overdue (Due and overdue shows it), so the strip never says Nothing needs attention
+      and "Nothing needs attention" not in N["cards"]["attention"]["html"]
+      and f'id="ov-ctr-past_due_other-{EXN}"' in N["cards"]["attention"]["html"] and "Past due in other months" in N["cards"]["attention"]["html"],
+      {k: v["html"][-300:] for k, v in N["cards"].items() if k in ("checklist", "pl", "bank", "attention")})
 nd = N["cards"]["due"]["html"]
 check("Due and overdue with only pay overdue: the count is the large text, never RM 0 or the pay, with what the amounts leave out",
       '<span class="ov-over">1 overdue</span><b class="ov-big bad">1 payment</b>' in nd and "Amounts leave out 1 pay payment." in nd

@@ -186,6 +186,8 @@ const lastDay = m => { const [y, mm] = m.split("-").map(Number); return `${m}-${
 // ---------- Needs attention: a thin strip, one link per counter that is not 0, each opening its list ----------
 const OV_COUNTERS = [
   ["past_due", "Past due", "bad", c => ovHref("entity", c.entity_id, { tab: "unpaid", mark: "past_due" })],
+  // payments past due in the company's other open months (review R12): the link opens the oldest of those months
+  ["past_due_other", "Past due in other months", "bad", c => ovHref("entity", c.entity_id, { tab: "unpaid", mark: "past_due" }, c.past_due_other_month || state.month)],
   ["part_paid", "Part paid", "warn", c => ovHref("entity", c.entity_id, { tab: "attention", mark: "part_paid" })],
   ["docs_missing", "Documents missing", "warn", c => ovHref("checklist", c.entity_id, { tab: "missing" })],
   ["to_explain", "Lines to explain", "warn", c => ovHref("bank", c.entity_id, { filter: "to_explain" })],
