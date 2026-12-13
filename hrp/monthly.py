@@ -363,7 +363,7 @@ def checklist_save(con, b):
         it = next((x for x in B.items.values() if x["id"] == iid and x["entity_id"] == eid), None) if isinstance(iid, int) else None
         if not it:
             raise Refused("This checklist item has been removed.", 404)
-    elif action not in ("add", "copy"):
+    elif action not in ("add", "copy", "starter"):
         raise Refused("Choose what to do.")
     if action == "delete":
         used = _used(con, eid, it["code"])
@@ -381,7 +381,17 @@ def checklist_save(con, b):
     before_filed = _filed_tasks(con, eid)
     before = masters._statuses(con, eid, m)
     lines, n, done = [], 0, []
-    if action == "copy":
+    if action == "starter":  # an empty checklist given the starter checklist, as a company added in Setup starts with (review R27)
+        if con.execute("SELECT 1 FROM checklist_items WHERE entity_id = ?", (eid,)).fetchone():
+            raise Refused(f"{ent['code']} already has a checklist. Change its items instead.", 409)
+        for code, kind, term in checklistbook.starter_items(con, ent["uses_sql"]):
+            checklistbook.add_item(con, eid, code, kind, 0, term, m, 1)
+            done.append(code)
+        if not done:
+            raise Refused("There is no starter checklist to use.")
+        db.log(con, f"Checklist {ent['code']}: started with the starter checklist ({len(done)} items), from {db.month_label(m)}")
+        item_id = None
+    elif action == "copy":
         src_id = b.get("copy_from")
         src = _ent(con, src_id) if src_id != eid else None
         if not src:

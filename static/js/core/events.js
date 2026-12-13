@@ -137,6 +137,7 @@ document.addEventListener("click", async ev => {
     if (ds.chkNew) return openChecklist("new");
     if (ds.chkOpen) return openChecklist(+ds.chkOpen);
     if (ds.chkCopy) return openChkCopy();
+    if (ds.chkStarter) return await chkStarter(t);
     if (ds.chkAct) return await chkAct(ds.chkAct, t);
     if (ds.remNew) return openReminder("new");
     if (ds.remOpen) return openReminder(+ds.remOpen);

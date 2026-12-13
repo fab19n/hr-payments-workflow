@@ -792,6 +792,8 @@ def load_seed(con, seed):
         eid = cur.lastrowid
         if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'checklist_items'").fetchone():
             checklistbook.seed_company(con, {"id": eid, "code": e["code"]})  # update 21 ran before any company existed
+            # any other company starts with the starter checklist, as one added in Setup does (review R27)
+            checklistbook.seed_company(con, {"id": eid, "code": e["code"], "uses_sql": 1 if e.get("uses_sql", True) else 0}, starter=True)
             checklistbook.seed_filing(con, {r[0] for r in con.execute("SELECT code FROM checklist_items WHERE entity_id = ?", (eid,))})
             if con.execute("PRAGMA user_version").fetchone()[0] >= 30:  # update 30 ran before any company existed
                 checklistbook.add_sql_books(con, dict(con.execute("SELECT * FROM entities WHERE id = ?", (eid,)).fetchone()))

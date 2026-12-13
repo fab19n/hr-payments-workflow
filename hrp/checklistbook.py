@@ -613,9 +613,10 @@ def check(con, b, ents):
     for e in ents:
         for month in ("2026-01", "2027-06"):
             # the SQL books item is update 30's, not one of the code's lists: on records updated past it (update 21 run
-            # again) it is left out here
+            # again) it is left out here, and so are items the app didn't build in (a starter checklist, given to a
+            # company from seed.json too since review R27, or items added in Setup): only the code's lists are judged
             if [{k: t[k] for k in ("code", "due_offset", "due_day", "title", "detail", "docs", "sort")} for t in b.checklist(e, month)
-                    if t["code"] != rules.TASK_BOOKS] != nm(f.checklist(e, month)):
+                    if t["code"] != rules.TASK_BOOKS and (b.items.get((e["id"], t["code"])) or {}).get("system")] != nm(f.checklist(e, month)):
                 stop(f"checklist items of {e['code']}")
     pairs = {(r[0], r[1]) for r in con.execute("SELECT entity_id, code FROM tasks")}
     pairs |= {(e["id"], code) for e in ents for code, *_ in rules.CHECKLIST.get(e["code"], [])}
