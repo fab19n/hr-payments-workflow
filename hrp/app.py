@@ -1589,7 +1589,8 @@ def import_statement():
         return err("This PDF couldn't be read as a Maybank statement.")
     c = con()
     acct = c.execute("SELECT * FROM accounts WHERE id = ?", (acct_id,)).fetchone() or abort(404)
-    if acct["number"] and info["account_number"] and acct["number"].replace(" ", "") != info["account_number"]:
+    # Digits only on both sides: Setup may keep the number as "5140-1234-5678" or "5140 1234 5678" (review R9).
+    if acct["number"] and info["account_number"] and re.sub(r"\D", "", acct["number"]) != re.sub(r"\D", "", info["account_number"]):
         return err(f"This statement is for account {info['account_number']}, not {acct['label']} ({acct['number']}).")
     if not acct["number"] and info["account_number"]:
         c.execute("UPDATE accounts SET number = ? WHERE id = ?", (info["account_number"], acct["id"]))
