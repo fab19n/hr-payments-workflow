@@ -20,7 +20,7 @@ from flask import Flask, abort, g, jsonify, make_response, request, send_file
 
 from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budgetexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
-               sqlimport, statements, statutory, bankrecpdf, formcode)
+               sqlimport, statements, statutory, stmtremove, bankrecpdf, formcode)
 from . import einvoicebook
 from . import events
 from . import undo
@@ -1721,9 +1721,46 @@ def import_statement():
     events.raise_(c, "statement" if info["check_ok"] else "statement_unchecked", e["id"],
                   go={"view": "bank", "entity_id": e["id"], "month": month, "account_id": acct["id"]}, month=db.month_label(month),
                   code=e["code"], account=acct["label"], lines=events.counted(len(info["lines"]), "line"), matched=f"{matched:,}")
+    # Undo straight after (review R31): takes the whole import back, as Remove statement would (undo.py, statement.imported).
+    undo.offer(c, "statement.imported", [{"tbl": "statements", "key": sid, "entity_id": e["id"],
+                                          "name": f"{acct['label']} {db.month_label(month)}"}], e["id"])
     c.commit()
     return jsonify({"id": sid, "lines": len(info["lines"]), "matched": matched, "no_docs": no_docs, "month": month,
-                    "check_ok": info["check_ok"]})
+                    "check_ok": info["check_ok"], **_undo_key(c)})
+
+
+@app.post("/api/statements/<int:sid>/remove")
+def remove_statement(sid):
+    """Remove statement (review R31, stmtremove.py): {entity_id, preview?}. With preview, nothing is kept: the reply is the
+    question naming what would go ({question}), or the refusal. Else the statement is removed, in one entry of the audit
+    trail whose reason says what went, and an Undo is offered."""
+    b = _body()
+    c = con()
+    st = stmtremove.find(c, sid)
+    try:
+        eid = int(b.get("entity_id"))
+    except (TypeError, ValueError):
+        return err("Say which company the statement is for.")
+    if not st or st["entity_id"] != eid:
+        return err("This statement is no longer in the records: reload the page.", 404)
+    preview = b.get("preview") is True
+    try:
+        c.arm("user", f"POST /api/statements/{sid}/remove", route="/api/statements/<int:sid>/remove", entity_id=eid,
+              reason=f"Statement removed: {st['label']}, {db.month_label(st['month'])}")
+        out = stmtremove.remove(c, st)
+        if preview:
+            if c.guard is not None:  # what the commit's lock would refuse is said now, not after the question
+                c.guard.check(c)
+            c.rollback()
+            return jsonify({"question": stmtremove.question(out), "lines": out["lines"]})
+        c.ctx["reason"] = stmtremove.reason(out)  # the History's words, with the count of lines
+        undo.offer(c, "statement.removed", [{"tbl": "statements", "key": sid, "entity_id": eid, "name": out["name"]}], eid)
+        c.commit()
+    except recon.ReconError as ex:
+        c.rollback()
+        undo.forget(c)
+        return err(str(ex), 409)
+    return jsonify({"ok": True, "words": stmtremove.words(out), "month": out["month"], **_undo_key(c)})
 
 
 @app.get("/api/statements")

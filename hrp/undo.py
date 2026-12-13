@@ -21,8 +21,11 @@ How it works:
 - The undo writes an `undo` event naming the entry it reversed (auditread shows "Undone in entry M" and "Undid entry N"), and
   an activity line with no figures and no names.
 
-Not offered (see the build plan's slice 10 note): removals other than Setup deletes, filing, set-up, sign-off, imports,
-backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
+A bank statement imported, and one removed (review R31, stmtremove.py), are offered too: the import is taken back as
+Remove statement would take it (the months it set up stay set up), and a removal is put back row by row from the trail.
+
+Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
+sign-off, imports other than a bank statement's, backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
 documents, paste, Tidy up, printed name, logo). SQL Linked, Created and Ignored keep their own undo routes (/unlink,
 /unignore). The undo route relies on the server running one request at a time (threaded=False): its check and its mark of
 the offer as used are not one statement.
@@ -328,6 +331,37 @@ def _check_lines(c, off, rows):
         raise Refused(f"This payment is no longer in the records. {NOTHING}", 404)
 
 
+def _statement_month(c, off, rows):
+    """The statement's company month is not filed now (its row names its account, not its company)."""
+    for r in rows:
+        if r["tbl"] == "statements":
+            img = _img(r["before"]) or _img(r["after"])
+            ent = img and c.execute("SELECT a.entity_id, e.code FROM accounts a JOIN entities e ON e.id = a.entity_id WHERE a.id = ?",
+                                    (img.get("account_id"),)).fetchone()
+            if ent and img.get("month") and db.closed_at(c, ent[0], img["month"]):
+                raise Refused(f"{db.month_label(img['month'])} is filed for {ent[1]}, so this can't be undone. "
+                              f"Reopen it on the Monthly checklist first. {NOTHING}")
+            return
+
+
+def _not_exact():
+    raise Refused(NOT_EXACT)
+
+
+def _rev_import(c, off, rows):
+    from . import stmtremove
+    sid = int(_ref(off, "statements")["key"])
+
+    def gone():
+        raise Refused(f"This statement is no longer in the records. {NOTHING}", 404)
+    stmtremove.undo_import(c, sid, rows, gone, _not_exact)
+
+
+def _rev_removed(c, off, rows):
+    from . import stmtremove
+    stmtremove.put_back(c, rows, _not_exact)
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -343,6 +377,11 @@ def _k(words, tables, watch, reverse, exact=True, own=False, check=None, setup=F
 SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
 VOUCHER_TABLES = ("voucher_numbers", "voucher_series")
 LINE_TABLES = ("payment_lines",)
+ALL = ("*",)  # a kind that may have written any table: every row it wrote is put back or watched
+
+
+def _has(tables, tbl):
+    return tbl in tables or ("*" in tables and tbl not in NEVER_WATCHED and tbl != "undo")
 KINDS = {
     # (a payment added is given its voucher number in the same save: voucher_numbers and voucher_series, which the Undo cancels, never
     # deletes, so they are not watched. Its account lines, filled or chosen in the same save, are removed with it: watched, so lines
@@ -371,6 +410,9 @@ KINDS = {
                          SETUP_TABLES | set(ENTITY_KIDS) | {"people_task_terms"}, _rev_setup_put_back, own=True, setup=True),
     "statutory.applies": _k("statutory kinds that apply", ("entities",), ("entities",), _rev_applies, own=True, setup=True),
     "settings.saved": _k("general settings saved", ("app_settings",), ("app_settings",), _rev_settings),
+    # A bank statement imported or removed (review R31): every table it wrote ("*"), and every record it wrote watched.
+    "statement.imported": _k("statement imported", ALL, ALL, _rev_import, exact=False, check=_statement_month),
+    "statement.removed": _k("statement removed", ALL, ALL, _rev_removed, check=_statement_month),
 }
 
 
@@ -386,7 +428,7 @@ def _fits(K, rows, refs):
     for r in rows:
         if r["tbl"] in ("activity", "events") or (r["tbl"] == "restore" and r["op"] == "event"):  # a put back's own note
             continue
-        if r["tbl"] not in K["tables"] or r["op"] not in ("insert", "update", "delete"):
+        if not _has(K["tables"], r["tbl"]) or r["op"] not in ("insert", "update", "delete"):
             return False
         if K["own"] and r["tbl"] in own and (r["tbl"], r["row_key"]) not in keys:
             return False
@@ -505,7 +547,8 @@ def _since(c, K, off, rows, top):
     """Refuses when a record the entry changed was changed again since (a later trail row on it), or for a Setup kind
     when its list was changed since for the same company."""
     own = {r["tbl"] for r in off["refs"]}
-    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if r["tbl"] in K["watch"] and r["tbl"] not in NEVER_WATCHED):
+    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if _has(K["watch"], r["tbl"]) and r["tbl"] not in NEVER_WATCHED
+                                  and r["op"] in ("insert", "update", "delete")):
         later = c.execute("SELECT id, token FROM audit_row WHERE tbl = ? AND row_key = ? AND id > ? ORDER BY id LIMIT 1",
                           (tbl, key, top)).fetchone()
         if later:
@@ -530,7 +573,8 @@ def _since(c, K, off, rows, top):
 
 
 def _exact(c, K, rows):
-    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if r["tbl"] in K["watch"]):
+    for tbl, key in dict.fromkeys((r["tbl"], r["row_key"]) for r in rows if _has(K["watch"], r["tbl"])
+                                  and r["op"] in ("insert", "update", "delete")):
         if not _same(_first_before(rows, tbl, key), _now_image(c, tbl, key), K["norm"]):
             raise Refused(NOT_EXACT)
 
@@ -626,6 +670,10 @@ def words(out, entry):
                 if out.get("removed") else "The bank line is waiting to be explained again")
     elif out["kind"] == "lines.saved":
         what = f"The account lines of {out['name'] or 'the payment'} are back as they were"
+    elif out["kind"] == "statement.imported":
+        what = f"The {out['name'] or 'bank'} statement is taken off again"
+    elif out["kind"] == "statement.removed":
+        what = f"The {out['name'] or 'bank'} statement is back, with its lines and links"
     elif out["kind"] == "setup.deleted":
         what = f"{out['name'] or 'The record'} is back"
     elif out["kind"] == "statutory.added" and out["n"] > 1:

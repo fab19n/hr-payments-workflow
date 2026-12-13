@@ -363,6 +363,33 @@ seen.add("statutory.applies")
 undone("statutory.applies", offers, tx)
 check("statutory.applies: HRDF applies again, byte for byte", snap("entities") == before)
 
+# ---------- statement.imported and statement.removed (review R31) ----------
+import io  # noqa: E402
+from hrp import statements  # noqa: E402
+
+TEXT = "\n".join([": 000118822-02", "30/11/26", "BEGINNING BALANCE 500.00", "05/11 SAMPLE STATIONERY HOUSE 40.00- 460.00",
+                  "ENDING BALANCE : 460.00"])
+keep_reader = statements.PdfReader
+statements.PdfReader = lambda f: type("R", (), {"pages": [type("P", (), {"extract_text": lambda self: TEXT})()]})()
+try:
+    before = snap("statements", "statement_lines", "statement_line_payments", "payments", "accounts")
+    r = j("post", "/api/statements", content_type="multipart/form-data",
+          data={"file": (io.BytesIO(b"%PDF-1.4 made-up"), "made-up.pdf"), "account_id": str(ACC["LTR"])})
+finally:
+    statements.PdfReader = keep_reader
+offers, tx = offered("statement.imported", r, "statement.imported", "statements")
+seen.add("statement.imported")
+undone("statement.imported", offers, tx, "The Teratai current November 2026 statement is taken off again")
+check("statement.imported: the statement and its lines are gone, the rest byte for byte as before",
+      snap("statements", "statement_lines", "statement_line_payments", "payments", "accounts") == before)
+before = snap("statements", "statement_lines", "statement_line_payments", "payments", "accounts", "documents")
+r = j("post", f"/api/statements/{sid}/remove", json={"entity_id": KOB})
+offers, tx = offered("statement.removed", r, "statement.removed", "statements")
+seen.add("statement.removed")
+undone("statement.removed", offers, tx, "The Ombak current")
+check("statement.removed: the statement, its lines and their links are back, byte for byte",
+      snap("statements", "statement_lines", "statement_line_payments", "payments", "accounts", "documents") == before)
+
 # ---------- settings.saved ----------
 before = snap("app_settings")
 r = j("patch", "/api/setup/settings", json={"values": {"organisation_name": "Sample Group of Companies"}})

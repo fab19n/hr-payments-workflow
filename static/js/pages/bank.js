@@ -131,6 +131,7 @@ function monthPanel(s) {
       ${st.adds_up ? "" : `<span class="pill bad">Statement doesn't add up</span>`}${s.pairs?.length ? ` · No money moved: <b>${s.pairs.length}</b>${pairsLeft ? ` (${pairsLeft} to confirm)` : ""}` : ""}</div>
       <div class="row">${st.document_id ? `<a class="ghost small" href="/api/documents/${st.document_id}/file" target="_blank" rel="noopener" aria-label="Statement PDF, ${esc(s.label)}">Statement PDF</a>` : ""}
       <a class="ghost small" href="${reconXlsx(s)}" aria-label="Excel of ${esc(s.label)}">${icon("sheet")}Excel</a>
+      <button type="button" class="ghost small" data-rc-remove="${st.id}" aria-label="Remove the ${esc(s.label)} statement (it asks first)">Remove statement</button>
       <button class="btn small" data-rc-review="${st.id}" aria-label="Review lines, ${esc(s.label)}">Review lines</button></div></div>
     <div class="row spread"><h3>Reconciliation statement</h3>
       <button type="button" class="ghost small" data-rc-print="${s.month}" aria-label="Print the reconciliation statement, ${esc(s.account.label)}, ${esc(s.label)}">${icon("printer")}Print the reconciliation statement</button></div>
@@ -583,7 +584,8 @@ function drawReview() {
   const diff = s.difference, open = d.lines.filter(l => l.state === "open").length;
   box.innerHTML = `<div class="card"><div class="row spread"><div><div class="row bk-co"><span class="eyebrow">${esc(s.account.label)}</span><span class="pill grey">${icon(e.uses_sql ? "database" : "books")}${esc(keptLabel(e))}</span></div><h2 id="br-title">${esc(s.label)} statement · review</h2></div>
       <div class="row noprint"><button class="ghost small" data-rv-back="1">← Back to the year</button>${st.document_id ? `<a class="ghost small" href="/api/documents/${st.document_id}/file" target="_blank" rel="noopener">Statement PDF</a>` : ""}
-      <a class="ghost small" href="${reconXlsx(s)}">${icon("sheet")}Excel</a></div></div>
+      <a class="ghost small" href="${reconXlsx(s)}">${icon("sheet")}Excel</a>
+      <button type="button" class="ghost small" data-rc-remove="${st.id}" aria-label="Remove the ${esc(s.label)} statement (it asks first)">Remove statement</button></div></div>
       ${desktopNote("The bank review", "The review sets each statement line beside the payment it is matched to, which needs a wide screen.")}
       ${s.locked ? `<div class="banner grey bk-locked" role="status">${icon("lock")}<div><b>${esc(s.label)} is marked reconciled and locked.</b> <span>Its lines can't be linked, explained, confirmed or undone. Reopen the month to change anything.</span></div>
         <button type="button" class="ghost small" data-rc-reopen="${st.id}" aria-label="Reopen ${esc(s.label)} (it asks for a reason)">Reopen month</button></div>` : ""}
@@ -628,6 +630,24 @@ async function rvApply() {
   Object.assign(V, { sel: {}, keep: {}, checked: false });
   if (RV() === V) drawRvList();
   toast(`Applied ${rows.length} row${rows.length === 1 ? "" : "s"}: ${r.linked} linked, ${r.created} created, ${r.explained} explained, ${r.confirmed} confirmed.`);
+  return afterSaved(again);
+}
+
+// Remove statement (review R31): the server names what goes (a preview that keeps nothing, or its refusal: a month marked
+// reconciled or filed), the person says yes, and it is removed in one entry of the audit trail, with Undo on the message.
+// Once removed, the review of it (if open) closes and the year is read again.
+async function rcRemove(sid) {
+  let p;
+  try { p = await api(`/api/statements/${sid}/remove`, { json: { entity_id: state.entity, preview: true } }); }
+  catch (e) { return toast(changeError(e), true); }
+  if (!await ask(p.question, { title: "Remove this statement?", yes: "Remove statement", no: "Keep it", danger: true,
+    closing: "The statement PDF is kept on record. Undo on the message puts it all back for 2 minutes." })) return;
+  const R = state.recon, again = bankAgain();
+  let r;
+  try { r = await api(`/api/statements/${sid}/remove`, { json: { entity_id: state.entity } }); }
+  catch (e) { toast(changeError(e), true); return afterSaved(again); }
+  if (R.rv && RV()?.sid === sid) R.rv = null;  // its review is gone with it: the year is read again
+  toast(r.words, false, undoOffer(r, () => bankAgain()));
   return afterSaved(again);
 }
 

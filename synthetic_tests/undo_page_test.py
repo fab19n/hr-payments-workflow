@@ -298,8 +298,10 @@ JS = ROOT / "static" / "js"
 src = {p.relative_to(JS).as_posix(): p.read_text(encoding="utf-8") for p in JS.rglob("*.js")}
 OFFERED = {  # file: the messages that pass undoOffer
     "pages/payment.js": ['"Details saved", false, undoOffer(r)', '"Payment added") + onLine, false, undoOffer(r)'],
-    "pages/bank.js": ["`Pair no longer confirmed: ${title}.`, false, undoOffer(r, () => bankAgain(false))", '"Line explained", false, undoOffer(r)'],
-    "core/events.js": ["`Added to ${monthName(month)}`, false, undoOffer(r)"],
+    "pages/bank.js": ["`Pair no longer confirmed: ${title}.`, false, undoOffer(r, () => bankAgain(false))", '"Line explained", false, undoOffer(r)',
+                      "toast(r.words, false, undoOffer(r, () => bankAgain()))"],  # Remove statement (review R31)
+    "core/events.js": ["`Added to ${monthName(month)}`, false, undoOffer(r)",
+                       "bank charges or own transfers.`, false, undoOffer(r)"],  # a bank statement imported (review R31)
     "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)))',
                        "`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind, D.id))", '"In use again", false, undoOffer(r, suUndoAgain(D.kind, D.id))',
                        'toast("Saved", false, undoOffer(r));'],
@@ -315,7 +317,7 @@ for f, wants in OFFERED.items():
     check(f"{f}: its messages pass the server's offer", not missing, missing)
 uses = {f: s.count("undoOffer(") for f, s in src.items() if "undoOffer(" in s}
 want_uses = {**{f: len(w) - (1 if f == "pages/setup-words.js" else 0) for f, w in OFFERED.items()}, "core/saved.js": 2}  # its own, and the one its note names
-check("no other message passes it (a removal, filing, import or a Setup save kept without Undo never does)", uses == want_uses, (uses, want_uses))
+check("no other message passes it (a removal, filing, an import other than a bank statement's or a Setup save kept without Undo never does)", uses == want_uses, (uses, want_uses))
 own = {f: len(re.findall(r"\{\s*undo\s*:", s)) for f, s in src.items() if re.search(r"\{\s*undo\s*:", s)}
 check("the page works out no Undo of its own: only the SQL page's Linked, Created and Ignored keep theirs", own == {"pages/sql.js": 3, "core/saved.js": 1}, own)
 check("...the payment dialog no longer picks the fields to send back, nor removes the payment itself",

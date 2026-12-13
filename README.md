@@ -182,7 +182,7 @@ The message that confirms a change offers **Undo** for 8 seconds (longer while t
 the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
 Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
 in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
-waiting to be explained; a No money moved pair confirmed or no longer confirmed; and in Setup, a record added, saved,
+waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; and in Setup, a record added, saved,
 stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
 statutory accounts added (one Undo for them all), which statutory kinds apply, and General settings. Undo puts the change
 back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
@@ -196,7 +196,7 @@ would change, when a value it would put back is no longer allowed (General setti
 payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
 kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
 Setup, the record's window, when still open, shows the record as the undo left it. The Undo of an SQL voucher linked, created or ignored stays as it was (no
-time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes, filing, set-up and sign-off, imports, backups, Recurring and Budget changes,
+time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes and Remove statement, filing, set-up and sign-off, imports other than a bank statement's, backups, Recurring and Budget changes,
 and Setup's checklist, reminder and required-documents saves have no Undo: change them back by hand.
 
 ## The monthly flow
@@ -288,6 +288,15 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
    MYR."); one that shows no currency is taken as the account's.
+   A statement imported by mistake is taken away again with **Remove statement** (on the month's panel and its review),
+   for any statement whose month is not marked reconciled ("Un-reconcile it first") and not filed ("Reopen it on the
+   Monthly checklist first"), not only the latest. It asks first, naming what goes: its lines, the payments they paid
+   (back to not paid, their paid date worked out again from what is left), its lines' explanations, the payments made
+   from its lines (they stay, unlinked: remove them yourself if they were wrong) and the account number the import filled
+   in (cleared again, unless another statement of the account is left). The PDF is kept, as a removed document is. The
+   audit trail and History keep it as one entry, "Statement removed: Main, December 2026, 42 lines". Undo is offered
+   straight after an import (it takes the whole import back, as Remove would; the months it set up stay set up) and
+   straight after a removal (it puts the statement back exactly as it was).
    A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
    account the bank hasn't covered yet (a bill paid late, a cheque presented months later): the review's list and **More
    options** show those in a group of their own, **Earlier months, not yet through the bank**, never chosen by themselves.
@@ -580,7 +589,7 @@ account are set to the first one).
   journal_bank_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test and tb_first_opening_test.
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statement_remove_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test and tb_first_opening_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.
