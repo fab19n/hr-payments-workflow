@@ -122,7 +122,8 @@ offers("added to a month it set up", r, False)
 check("...that month was set up by it", r.get("opened") is True, r)
 
 # ---------- bank lines ----------
-sid, = write("a made-up statement", ("INSERT INTO statements (account_id, month, imported_at) VALUES (?, ?, ?)", (A1, M, db.now())))
+# on the payment's bank account now (A2, changed above): a line links only to a payment of its own account or none (review R21)
+sid, = write("a made-up statement", ("INSERT INTO statements (account_id, month, imported_at) VALUES (?, ?, ?)", (A2, M, db.now())))
 l1, l2 = write("two made-up lines", *[("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status) "
                                        "VALUES (?, ?, ?, ?, ?, 0, 'unmatched')", (sid, n, day(n + 2), f"SAMPLE LINE {n}", -40)) for n in (1, 2)])
 offers("a line waiting, explained as needing no documents", j("post", f"/api/statement-lines/{l1}", json={"status": "no_docs", "note": "Fee"}), True)

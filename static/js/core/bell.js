@@ -29,7 +29,8 @@ function bellBadge(n) {
 }
 // The number read again: at most once a minute, unless something was saved since it was last read (or force). A failure leaves it as it was.
 function bellEnsure(force) {
-  if (!state.meta || BELL.counting) return;
+  if (!state.meta) return;
+  if (BELL.counting) { if (force) BELL.again = true; return; }  // forced while a read is out: read again once it is back (it may predate a change)
   const wrote = (state.lastWriteAt || 0) > BELL.countAt;
   if (!force && !wrote && BELL.countAt && Date.now() - BELL.countAt < BELL_EVERY) return;
   BELL.counting = true;
@@ -37,7 +38,7 @@ function bellEnsure(force) {
   api("/api/events/count")
     .then(r => { if (n === BELL.seq) bellBadge(r?.unread); })   // a later mark or list read wins over this answer
     .catch(() => {})
-    .finally(() => { BELL.countAt = asked; BELL.counting = false; });
+    .finally(() => { BELL.countAt = asked; BELL.counting = false; if (BELL.again) { BELL.again = false; bellEnsure(true); } });
 }
 
 // ---- drawing ----

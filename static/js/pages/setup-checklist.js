@@ -24,7 +24,8 @@ async function setupChecklist(box) {
     <div class="card">
       <div class="row">${deletedToggle("checklist")}</div>
       <div class="tbl-wrap"><table><thead><tr><th>Item</th><th>Due</th><th>Done when</th><th>Documents</th><th>Status</th></tr></thead><tbody>
-        ${items.map(row).join("") || `<tr><td colspan="5" class="empty">${esc(code)} has no monthly checklist yet. Add an item${copy ? ", or copy another company's checklist" : ""}.</td></tr>`}
+        ${items.map(row).join("") || `<tr><td colspan="5" class="empty">${esc(code)} has no monthly checklist yet. Use the starter checklist, add an item${copy ? " or copy another company's checklist" : ""}.
+          <div class="row"><button class="btn small" type="button" data-chk-starter="1">Use the starter checklist</button></div></td></tr>`}
       </tbody></table></div><div id="setupDeleted"></div></div>`;
   await drawDeleted("checklist");
 }
@@ -198,6 +199,19 @@ async function chkAct(act, btn) {
     used();
     return chkDone(r, O.id, act === "stop" ? "Stopped" : "In use again", { "cl-from": body.from_month }, own);
   });
+}
+
+// An empty checklist given the starter checklist, as a company added in Setup starts with (review R27): from the earliest month
+// not filed, the months already set up brought into line, as any change.
+async function chkStarter(btn) {
+  const d = state.setup.chk;
+  if (!d || (d.items || []).length || (btn && btn.disabled)) return;
+  if (btn) btn.disabled = true;
+  let r;
+  try { r = await api("/api/setup/checklist", { json: { action: "starter", entity_id: d.entity_id ?? state.entity, from_month: d.default_from || state.month } }); }
+  finally { if (btn && btn.isConnected) btn.disabled = false; }
+  toast(`Starter checklist added. ${effectText(r.affected, "checklist item")}`);
+  return afterSaved(async o => { await reloadMeta(); return render(o); });
 }
 
 // Copy another company's checklist, for a company with no item in use.

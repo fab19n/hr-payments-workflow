@@ -35,7 +35,8 @@ def parse_maybank(data):
     raw = [l for l in text.splitlines() if l.strip()]
     lines = [l.strip() for l in raw]
     indented = [l[:1].isspace() for l in raw]
-    info = {"account_number": None, "statement_date": None, "currency": "MYR", "opening": None,
+    # currency: None when the statement shows none, so the import takes it as the account's (review R22)
+    info = {"account_number": None, "statement_date": None, "currency": None, "opening": None,
             "closing": None, "total_debits": None, "total_credits": None, "lines": []}
 
     # A labelled number (": 123456789012") wins over a bare 12-digit one, which may be a biller's reference.

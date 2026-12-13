@@ -311,10 +311,10 @@ check("First run's counts are Move setup's: the preview of the file equals what 
       all(got["holding"][w] == got["preview"][w] for w in got["holding"]) and set(got["holding"]) >= {"companies", "bank accounts", "GL accounts", "statutory accounts",
                                                                                                       "customers and suppliers", "checklist items", "recurring payments"},
       (got["preview"], got["holding"]))
-# A company with no checklist of its own in the file starts with the starter checklist, so the new install holds those rows too (and the
-# preview counts them, above): the first install keeps none of its own for the two companies it never opened a checklist for.
-check("...and, but for the starter checklists the import gives, both are what the first install holds",
-      all(got["holding"][w] == mine[w] for w in mine if w != "checklist items") and got["holding"]["checklist items"] > mine["checklist items"], (got["holding"], mine))
+# Every company in the first install has a checklist (one from seed.json starts with the starter checklist, review R27), so the file
+# holds each company's and the new install holds the same rows, checklist items too.
+check("...and both are what the first install holds, checklist items too",
+      all(got["holding"][w] == mine[w] for w in mine), (got["holding"], mine))
 check("the export of an install holding free-text GL codes holds them as they are", {a["label"]: a["gl_code"] for a in full["accounts"]}.get("Main") == OLD_A
       and {a["label"]: a["gl_code"] for a in full["accounts"]}.get("Current") == OLD_B, [(a["label"], a["gl_code"]) for a in full["accounts"]])
 check("...and imports into a fresh install, which is not refused for their shape: they come in tidied (capitals, no spaces round them), the 30-character one whole, and a hand-made ' bk-310 ' as BK-310",

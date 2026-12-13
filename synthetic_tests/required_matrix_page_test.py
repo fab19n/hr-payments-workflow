@@ -667,7 +667,7 @@ const here = () => ({ view: run(`state.view`), kind: run(`state.setup.kind`), gr
     const answerThree = hold(SAVE);
     const three = submit(); await answered(posts); answer(true); await run(`navigate({ view: "overview", entity: "all", month: ${JSON.stringify(M[0])}, sub: null, id: null, params: {} }, { fresh: true })`); await idle(60);
     NET.sent.length = 0; answerThree(); await three.done; await idle();
-    r.away = { view: run(`state.view`), main: $("#main").innerHTML, toasts: toasts(), reads: NET.sent.filter(x => x[0] === "GET").length, saving: run(`state.setup.reqSaving`), draft: draft() };
+    r.away = { view: run(`state.view`), main: $("#main").innerHTML, toasts: toasts(), reads: NET.sent.filter(x => x[0] === "GET" && !/^\/api\/(next|events\/count)\b/.test(x[1])).length, saving: run(`state.setup.reqSaving`), draft: draft() };
     // left, and it is refused: a message says it wasn't saved
     await open(); await tick("rental", "tst_memo"); await idle(); calm();
     await single("rental", ["bank"], null, M[0]);

@@ -37,7 +37,9 @@ encrypted)** asks first, then makes a plain zip.
 The top of the page says whether you are backed up: the newest backup the audit trail recorded, encrypted or on this PC
 only (today, a few days ago, or older than the reminder set in Setup › General settings), or none yet, and whether it
 was encrypted. When the last one is on this PC only, it also says when the last encrypted one was (or that there is none
-yet), as only an encrypted backup can be kept off this PC. Next up's backup row and the Audit pack's Next step count
+yet), as only an encrypted backup can be kept off this PC. When the newest backup's file is no longer in the backups
+folder on this PC and it was never copied to your backup folder, it says **Your last backup is no longer on this PC**
+instead: "You are backed up" shows only while a backup file is really there. Next up's backup row and the Audit pack's Next step count
 backups the same way, from the same trail entries, so the three always agree; Next up's row adds "on this PC only" when
 the last backup wasn't encrypted. Records whose backups were all made before the trail recorded them (before 12 November
 2026) take the activity log's last "Backup created" line instead, which doesn't say whether it was encrypted, so they
@@ -152,12 +154,16 @@ entries linked to it, nor any entry of such a voucher edited in SQL, whatever it
 found by its other words and never hides other records that match, and notes, account numbers, tax and registration numbers, bank
 details and a recurring payment's amount are never searched. Your recent picks stay in this browser only, without
 amounts. A link, the bell or a recent pick for a payment or checklist item removed since says it is no longer in the records.
+A search for a company that isn't in the records (an old link, a company since deleted) or a month that isn't one
+searches nothing and says so, with **Search all months and companies**: it never widens to every company by itself.
 On a phone-sized window search is an icon and fills the screen.
 
 ## Notifications
 
 The **bell** in the top bar says what has happened since you last looked; what still needs doing stays in **Next up**.
-Its number is how many you haven't read (read again at most once a minute, and soon after you change something). Open it
+Its number is how many you haven't read (read again at most once a minute, and straight after you save a change). The
+numbers on the side menu (the to-dos of Next up) are read again straight after any change saved too (a payment paid,
+added, changed or removed, a line linked, a statement imported, a checklist item ticked), not only once a minute. Open it
 for the list, newest first, each naming its company: a bank statement imported (lines and how many matched), an SQL
 listing imported (its counts), an SQL voucher whose amount changed after it was linked to a payment (told once, with no
 figures; open SQL import to decide), a document uploaded to a payment or checklist item (never the file's name or its
@@ -215,10 +221,15 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    is saved only once you say whether it is as at today or a correction of that day's figure; changing the date alone shows
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
    removed: not counted", until it is linked again or deleted (lines that lost their payment before this was in place are
-   marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); a payment added by hand, from a bank line or from SQL is
+   marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); in a month
+   marked as filed, for every company, the line keeps its amount, words and type and is marked "Payment removed: not
+   counted" too (the one the app linked by itself as well, never put back as a counted line), so money already paid never
+   shows as still to pay and the Overview's bills never become one person's pay; retyping such a payment to a pay type
+   gives its line that pay type, as in any month, which changes no figure of the budget; a payment added by hand, from a bank line or from SQL is
    linked by itself to the one budget line it matches (same description, or same recurring payment when it is that
    recurring payment's one payment of the month; same currency) when that line is on no payment, and undoing the payment
-   puts the line back as it was. **Set up budget** in a month after one with a budget copies its lines: a month in a line's
+   puts the line back as it was. **Set up budget** in a month after one with a budget copies its lines (a line marked "Payment removed: not counted" is
+   left out, and History says so): a month in a line's
    description moves on only where a year sits with it (Oct 2026, Oct'26, Dec-26, 10/2026, 2026-10; December into January
    of the next year), so a name such as May Tan stays as typed; a copied line links to a payment of the same description
    first, and to one of the same recurring payment only when that is its one payment of the month and the line its one
@@ -227,7 +238,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    not paid yet instead of Matched while any is. A month marked as filed locks its budget (lines, balance, date, buffer
    and fund requisition) until it is reopened on the Monthly checklist; Excel and Print still work. No new payment can be
    added to a filed month either (by hand, Add to month, a bank line or SQL; an SQL import holds such vouchers and says why; **A filed month**, below, says what else is locked). History notes each
-   change to the balance, its date, the buffer and the fund requisition. The date box left empty gets its last date back.
+   change to the balance, its date, the buffer and the fund requisition. A line's amount and the bank balance are capped
+   as the other budget figures are (1,000,000,000,000; an overdraft below 0 is still taken), and the balance date must be
+   from the start of the month before to the end of the month after. The date box left empty gets its last date back.
    **Delete budget**, at the foot of the lines, asks first and removes the month's lines, balance and fund requisition (never
    a payment), so **Set up budget** can make it again. The Overview's card **Still to pay, excluding pay** shows only the part of
    that figure that is not pay or zakat (everything except a salary, a director's allowance or a payment named for zakat
@@ -273,14 +286,17 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    first).
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
-   hyphens or spaces.
+   hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
+   MYR."); one that shows no currency is taken as the account's.
    A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
    account the bank hasn't covered yet (a bill paid late, a cheque presented months later): the review's list and **More
    options** show those in a group of their own, **Earlier months, not yet through the bank**, never chosen by themselves.
    Such a payment is offered by its bank lines, not by its paid date: a cheque marked paid by SQL's voucher or a typed
    date when it was written, and a bill an earlier bank line paid only in part, are offered too. Payments of a filed
    month, or of a month before tracking, are left out, as they could never be linked. Linking one keeps the usual rules:
-   a signed-off month is refused, and a payment is never linked past its amount.
+   a signed-off month is refused, and a payment is never linked past its amount. A line is linked only to a payment of the
+   same company, paid from the statement's bank account or from none, and an SQL voucher only to one of its own company's
+   (a page left open across a company switch is refused: "That payment belongs to another company: reload the page.").
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not
    in the tracker are listed so nothing is missed. Re-importing the same export is safe.
@@ -345,7 +361,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    opening kept when that is later, such as a first SQL trial balance printed mid-year; that start is the trial
    balance's own, so the other tabs, opened after it, still run from the financial year's start), the **general ledger** of one
    account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
-   **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
+   **profit and loss** account (one total, or with **Months** ticked a column per month, for up to 24 months at a time: a
+   longer period is refused with the **Months** tick-box kept beside the refusal, so it can be unticked to see the period
+   as one total) and the **balance sheet** (with the previous financial year's end beside it); a company kept
    here with nothing posted says **No books yet**. An account SQL moved that is not in Setup › Chart of accounts (added in
    SQL first) is left out of the profit, as SQL's trial balance doesn't say its type: the profit and loss then says
    **Doesn't reconcile** and names it with its amount, and the Overview's Profit or loss card names it too, until it is
@@ -448,7 +466,9 @@ recurring payment that no longer falls due) cancels its number, which stays on r
 description and why. A refused or previewed change uses none. **Remove this payment** asks first, naming the number that is cancelled for good and
 that its account lines go too, and its message names the number cancelled. A typo in a payment's description, a wrong due
 date or type is put right in the payment dialog's **Details** (refused in a filed month, as any change); its number stays
-as given, even when the due date moves to another month. The highest number of each series is also kept in
+as given, even when the due date moves to another month. The server checks every amount and date it is sent to save a payment, whatever sends it
+(Add payment, the payment dialog, the bulk bar or an Undo): an amount must be a number within 1,000,000,000,000 either way
+and a date a real calendar date written like 2026-10-20; anything else is refused in plain words and nothing is saved. The highest number of each series is also kept in
 `voucher-numbers.json` beside `records.db` (and in the **Backup folder**, when one is set), and each backup holds it as
 `voucher-numbers (from backup).json`, so a records file restored from a backup counts on from there and never gives a
 number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
@@ -471,6 +491,10 @@ account code the company's chart of accounts doesn't have (when it has a chart),
 statutory account; a bank's line already on such a code (saved before) is said in the dialog. A payment moved to a bank
 account with no code (or to none) keeps its bank's line on the old code, and the dialog says which code it is still on. A
 line on another bank account's code (a split filled from a payment paid from another bank) is said too, never changed.
+A payment booked to one account before its bank account's code was changed in Setup keeps its bank's line on the old
+code until it is saved again: the dialog says the code has changed, and **Save** makes the bank's line again on the new
+code, though nothing else was changed. Another bank account chosen in the dialog is not a changed code: the dialog says
+the bank's line will move to that account's code when you save.
 Amounts may be typed with thousands commas (1,250.00). A payment created by any
 route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
 entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
@@ -517,7 +541,9 @@ account are set to the first one).
   that would move an SQL document or a joiner or leaver reminder in or out of a filed month is refused, naming what
   would move (reopen the month first if it really must change).
   A company added in Setup starts with a starter monthly checklist (`rules.STARTER`), its own to change, or replaced
-  by a copy of another company's until a month is set up.
+  by a copy of another company's until a month is set up. So does a company loaded from `seed.json` whose code the
+  program has no checklist of its own for; a company with an empty checklist is offered **Use the starter checklist**
+  (from the earliest month not filed, the months already set up brought into line).
   **Setup › Move setup** (`hrp/setupfile.py`) saves the setup as one file: a template (the rules and a starter
   checklist) or everything (the companies and what belongs to them; recurring payments only when ticked), and imports
   one into a new install, previewed first and all or nothing.
@@ -547,12 +573,12 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_voucher_note_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_months_box_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
-  journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
-  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test and tb_first_opening_test.
+  journal_bank_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_test, meta_pages_test, myinvois_amount_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test and tb_first_opening_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

@@ -92,6 +92,8 @@ def import_child(src, dst):
     """Part 2's new install (no seed.json): previews, refusals, then the import of src; writes what it exports then."""
     data = json.loads(src.read_text(encoding="utf-8"))
     what, full = data["what"], data["what"] == "full"
+    if full:  # EXI (from seed.json) holds the untouched starter checklist (review R27): left out, so the file has a company with
+        data["checklist"] = [x for x in data["checklist"] if x["company"] != "EXI"]  # none, which the import gives the same list again
     tag = f"[{what}] "
     st = j("get", "/api/setup/import")
     check(tag + "a new install holds no company data, so it may import", st["empty"] is True and st["holding"] == [], st)
@@ -258,8 +260,11 @@ if CHILD:
 
 # ---------- 1. what a new install is given ----------
 check("a new install runs every update", q("PRAGMA user_version")[0]["user_version"] == len(db.MIGRATIONS))
-check("companies from seed.json whose code has no list in the code get no checklist, as before",
-      q("SELECT COUNT(*) AS n FROM checklist_items")[0]["n"] == 0)
+_seeded = lambda code: [(r["code"], r["system"]) for r in q("""SELECT i.code, i.system FROM checklist_items i JOIN entities e ON e.id = i.entity_id
+                                                                WHERE e.code = ? ORDER BY i.id""", (code,))]  # noqa: E731
+check("companies from seed.json whose code has no list in the code get the starter checklist, as one added in Setup (review R27)",
+      _seeded("EXH") == [(c, 0) for c, *_ in rules.STARTER]
+      and _seeded("EXI") == [(c, 0) for c, *_ in rules.STARTER if c not in rules.STARTER_SQL_ONLY], (_seeded("EXH"), _seeded("EXI")))
 UTILITY_WORDS = ["ELECTRIC", "WATER", "INTERNET", "BROADBAND", "TELCO", "TELEPHONE"]
 guess = [(r["label"], json.loads(r["words"]), r["payment_type"]) for r in q("SELECT * FROM guess_words ORDER BY sort, id")]
 check("the guess words are the code's own, the utility ones neutral",
@@ -638,6 +643,10 @@ con = db.connect()
 try:
     con.arm("seed", "test: companies from seed.json")
     db.load_seed(con, {"entities": [{"code": x, "name": f"Example {x} Sdn Bhd"} for x in ("EXQ", "EXR", "EXS", "EXK", "EXL")]})
+    # they start with the starter checklist now (review R27); this part is about companies with none, so it is cleared
+    con.execute("""DELETE FROM checklist_terms WHERE item_id IN (SELECT i.id FROM checklist_items i JOIN entities e ON e.id = i.entity_id
+                   WHERE e.code IN ('EXQ', 'EXR', 'EXS', 'EXK', 'EXL'))""")
+    con.execute("DELETE FROM checklist_items WHERE entity_id IN (SELECT id FROM entities WHERE code IN ('EXQ', 'EXR', 'EXS', 'EXK', 'EXL'))")
     con.commit()
 finally:
     con.disarm()

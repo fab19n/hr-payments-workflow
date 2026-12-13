@@ -69,6 +69,10 @@ def S(rm):
 meta = j("get", "/api/meta")
 EXS, ACCT = meta["entities"][0]["id"], meta["entities"][0]["accounts"][0]["id"]
 M = "2026-10"
+# the company keeps no monthly checklist, so only the statutory rows are about KWSP (a company from seed.json now starts
+# with the starter checklist, review R27, whose Submit item would add its own row)
+write("no monthly checklist", ("DELETE FROM checklist_terms WHERE item_id IN (SELECT id FROM checklist_items WHERE entity_id = ?)", (EXS,)),
+      ("DELETE FROM checklist_items WHERE entity_id = ?", (EXS,)))
 j("post", "/api/months/open", json={"entity_id": EXS, "month": M})
 CHART = [("100-0000", "SHARE CAPITAL", "equity", "CP"), ("150-0000", "RETAINED EARNINGS", "equity", "RE"),
          ("310-1000", "BANK-EXAMPLE 0001", "asset", "CA"), ("420-1001", "EPF - PAYABLE", "liability", "CL"),

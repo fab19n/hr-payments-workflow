@@ -26,8 +26,9 @@ Every word typed must match (AND), anywhere in the kind's fields, as LIKE '%word
 that is an amount (1163.2, 1163.20, 1,163.20) also matches the amount (a payment with no amount yet has none to match). Case is
 ignored for every letter, accented and non-Latin ones too (ulower, registered on the connection, folds both sides).
 
-Scope: the company (entity_id, or all) and the month (YYYY-MM, or all). Rows with no month (Recurring, Setup) are in
-every month; global Setup kinds and customers or suppliers of every company are in every company. Stopped companies'
+Scope: the company (entity_id, or all) and the month (YYYY-MM, or all). A company that isn't in the records, or a month
+that isn't one, searches nothing and says so (scope.unknown): it never widens to every company or month. Rows with no
+month (Recurring, Setup) are in every month; global Setup kinds and customers or suppliers of every company are in every company. Stopped companies'
 records are left out (the stopped company's own Setup record is still found, marked Stopped); deleted records are gone
 from their tables and are never found.
 
@@ -138,19 +139,32 @@ class Scope:
         self.con, self.today = con, today
         self.all_ents = {e["id"]: e for e in con.execute("SELECT * FROM entities ORDER BY sort, id")}
         self.live = {i: e for i, e in self.all_ents.items() if e["active"] is None or int(e["active"])}
+        # A company or month asked for that isn't in the records (an old saved search, a company since deleted, a month
+        # that isn't one) searches nothing and says so (unknown), never every company or every month (review R26).
+        self.unknown = None
         eid = None
-        try:
-            eid = int(entity_id) if entity_id not in (None, "", "all") else None
-        except (TypeError, ValueError):
-            eid = None
-        self.entity_id = eid if eid in self.all_ents else None
-        self.ids = [self.entity_id] if self.entity_id in self.live else [] if self.entity_id else list(self.live)
-        self.month = month if isinstance(month, str) and MONTH_RE.match(month) else None
+        if entity_id not in (None, "", "all"):
+            try:
+                eid = int(entity_id)
+            except (TypeError, ValueError):
+                eid = None
+            if eid not in self.all_ents:
+                eid, self.unknown = None, "That company isn't in the records. Reload the page, or search all companies."
+        self.entity_id = eid
+        self.month = None
+        if month not in (None, "", "all"):
+            if isinstance(month, str) and MONTH_RE.match(month):
+                self.month = month
+            elif not self.unknown:
+                self.unknown = "That month isn't a month (months are written like 2026-10). Search all months instead."
+        self.ids = [] if self.unknown else [self.entity_id] if self.entity_id in self.live else [] if self.entity_id else list(self.live)
         self.sql_ids = [i for i in self.ids if int(self.live[i]["uses_sql"] or 0)]
         self.R = rulebook.get(con)
         self.sql_private = {}  # company id -> its SQL entries private through their voucher (_sql_private)
 
     def label(self):
+        if self.unknown:
+            return "nothing: the company or month asked for isn't in the records"
         who = self.all_ents[self.entity_id]["code"] if self.entity_id else "all companies"
         return f"{who} · {db.month_label(self.month) if self.month else 'all months'}"
 
@@ -576,9 +590,9 @@ def search(con, q, entity_id=None, month=None, today=None):
     con.create_function("ulower", 1, ulower, deterministic=True)  # on a query_only connection too: it writes nothing
     sc = Scope(con, entity_id, month, today or date.today())
     text, words = words_of(q)
-    out = {"q": text, "scope": {"entity_id": sc.entity_id, "month": sc.month, "label": sc.label()}, "groups": [],
-           "actions": actions(sc)}
-    if not words:
+    out = {"q": text, "scope": {"entity_id": sc.entity_id, "month": sc.month, "label": sc.label(), "unknown": sc.unknown},
+           "groups": [], "actions": actions(sc)}
+    if not words or sc.unknown:
         return out
     for k in KINDS:
         rows, more = k["rows"](sc, words, text)

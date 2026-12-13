@@ -4,6 +4,7 @@ import functools
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -856,6 +857,42 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "changed")
 
 
+def pay_amount(v):
+    """A payment's amount as sent (review R20): None for empty; else a finite number within the app's usual cap
+    (rules.MOST_BUDGET_FIGURE either way). Anything else is refused (masters.Refused) in plain words, so text such as "abc",
+    "nan" or a slip of extra zeros is never stored."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    try:
+        n = math.nan if isinstance(v, bool) else float(v.strip() if isinstance(v, str) else v)
+    except (TypeError, ValueError, OverflowError):
+        n = math.nan
+    if not math.isfinite(n):
+        raise masters.Refused("Write the amount as a number, like 1250.00.")
+    if abs(n) > rules.MOST_BUDGET_FIGURE:
+        raise masters.Refused(f"That amount is too large: write an amount of up to {rules.MOST_BUDGET_FIGURE:,.0f}.")
+    return n + 0.0  # -0 is 0
+
+
+def real_day(v):
+    """v when it is a real calendar date written YYYY-MM-DD (any year), else None."""
+    try:
+        return date.fromisoformat(v).isoformat() if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v, re.ASCII) else None
+    except ValueError:
+        return None
+
+
+def pay_day(v, words):
+    """A payment's date as sent (review R20): None for empty; else a real calendar date written YYYY-MM-DD (real_day).
+    Anything else ("hello", 31 February) is refused (masters.Refused) with words."""
+    if v is None or v == "":
+        return None
+    day = real_day(v)
+    if not day:
+        raise masters.Refused(words)
+    return day
+
+
 def _new_payment_dates(c, e, month, vdate, b):
     """Add payment's dates (review R5): a paid date in a month marked as filed is refused, and so is, for a company kept
     in SQL Account, the date its voucher number is counted in (the voucher date typed, else the paid date, else the due
@@ -863,10 +900,7 @@ def _new_payment_dates(c, e, month, vdate, b):
     A voucher date more than one month from the payment's month is asked about first (409, ask 'far_date'), and taken
     when the page sends far_date_ok. Returns the reply to give, or None."""
     def day(v):
-        try:
-            return date.fromisoformat(str(v)).isoformat() if v else None
-        except ValueError:
-            return False
+        return (real_day(v) or False) if v else None  # a real date written YYYY-MM-DD only (review R20)
     paid, due = day(b.get("paid_date")), day(b.get("due_date"))
     if paid is False:
         return err("Write the paid date in full, or leave it empty.")
@@ -909,10 +943,13 @@ def create_payment():
     # The voucher date its number (vouchers.py) is counted in, when one is typed: a company kept in SQL Account only.
     vdate = b.get("voucher_date") if e["uses_sql"] else None
     if vdate:
-        try:
-            vdate = date.fromisoformat(str(vdate)).isoformat()
-        except ValueError:
+        vdate = real_day(vdate)
+        if not vdate:
             return err("Write the voucher date in full, or leave it empty.")
+    try:
+        amount = pay_amount(b.get("amount"))  # checked here too, not only on the page (review R20)
+    except masters.Refused as ex:
+        return err(str(ex))
     refused = _new_payment_dates(c, e, month, vdate, b)
     if refused:
         return refused
@@ -920,7 +957,7 @@ def create_payment():
         # A payment paid in a signed-off month would change its books, which are locked until the month is reopened.
         try:
             recon.payment_lock(c, None, {"entity_id": e["id"], "account_id": acct["id"] if acct else None, "paid_date": b.get("paid_date"),
-                                         "currency": acct["currency"] if acct else "MYR", "amount": b.get("amount"), "direction": way,
+                                         "currency": acct["currency"] if acct else "MYR", "amount": amount, "direction": way,
                                          "description": b["description"]},
                                f"a payment paid in it can't be added")
         except recon.ReconError as ex:
@@ -930,7 +967,7 @@ def create_payment():
     entry = None
     if e["uses_sql"] and acctlines.ready(c) and b.get("entry") is not None:
         try:
-            entry = acctlines.build(c, {"entity_id": e["id"], "amount": b.get("amount"), "direction": way,
+            entry = acctlines.build(c, {"entity_id": e["id"], "amount": amount, "direction": way,
                                         "account_id": acct["id"] if acct else None, "currency": acct["currency"] if acct else "MYR"},
                                     b.get("entry"))
         except acctlines.Refused as ex:
@@ -941,8 +978,8 @@ def create_payment():
            paid_source, direction, notes, created_at, amount_from_sql{", voucher_date" if vd else ""})
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0{", ?" if vd else ""})""",
         (e["id"], month, acct["id"] if acct else None, cat, b["description"],
-         b.get("amount"), acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
-         b.get("paid_date"), "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
+         amount, acct["currency"] if acct else "MYR", b.get("due_date") or b.get("paid_date") or date.today().isoformat(),
+         b.get("paid_date") or None, "manual" if b.get("paid_date") else None, way, b.get("notes"), db.now(), *([vdate or None] if vd else [])))
     db.log(c, f"Added payment: {b['description']} ({month})")
     if entry is not None:
         acctlines.write(c, {"id": cur.lastrowid, "entity_id": e["id"]}, entry)
@@ -1083,10 +1120,14 @@ def _update_payment(c, pid, b):
         if not sets["description"]:
             raise masters.Refused("Give the payment a description.")
     if "due_date" in sets:
-        try:
-            sets["due_date"] = date.fromisoformat(str(sets["due_date"] or "")).isoformat()
-        except ValueError:
+        sets["due_date"] = pay_day(sets["due_date"], "Give the due date in full.")
+        if not sets["due_date"]:
             raise masters.Refused("Give the due date in full.")
+    # Every amount and date is checked here, whatever sent it: the dialog, the bulk bar or an Undo (review R20).
+    if "amount" in sets:
+        sets["amount"] = pay_amount(sets["amount"])
+    if "paid_date" in sets:
+        sets["paid_date"] = pay_day(sets["paid_date"], "Write the paid date in full, like 2026-10-20, or leave it empty.")
     if "category" in sets and sets["category"] != p["category"]:
         if not rulebook.get(c).active_type(sets["category"]):
             raise masters.Refused("Choose one of the payment types in use.")
@@ -1646,6 +1687,11 @@ def import_statement():
     # Digits only on both sides: Setup may keep the number as "5140-1234-5678" or "5140 1234 5678" (review R9).
     if acct["number"] and info["account_number"] and re.sub(r"\D", "", acct["number"]) != re.sub(r"\D", "", info["account_number"]):
         return err(f"This statement is for account {info['account_number']}, not {acct['label']} ({acct['number']}).")
+    # A statement in another currency is refused (review R22): its lines would be counted in the account's currency. One
+    # that shows no currency is taken as the account's.
+    have = acct["currency"] or "MYR"
+    if (info.get("currency") or have) != have:
+        return err(f"This is a {info['currency']} statement; {acct['label']} is in {have}.")
     if not acct["number"] and info["account_number"]:
         c.execute("UPDATE accounts SET number = ? WHERE id = ?", (info["account_number"], acct["id"]))
     month = info["statement_date"][:7]
@@ -1754,6 +1800,20 @@ def _link_several(c, l, ids):
               f"({total:,.2f}): " + "; ".join(p["description"] for p in pays))
 
 
+def _refuse_other_payment(c, l, pid):
+    """Refuses (recon.ReconError, nothing changed) linking bank line l to payment pid unless the payment is the same
+    company's and paid from the line's statement's bank account, or from none (review R21): a page left open across a
+    company switch must never mark another company's payment paid."""
+    p = c.execute("SELECT entity_id, account_id FROM payments WHERE id = ?", (pid,)).fetchone()
+    if not p:
+        raise recon.ReconError("That payment has been removed: reload the page.")
+    if p["entity_id"] != l["entity_id"]:
+        raise recon.ReconError("That payment belongs to another company: reload the page.")
+    if p["account_id"] not in (None, l["account_id"]):
+        raise recon.ReconError("That payment is paid from another bank account, so it can't be linked to this bank line: "
+                               "reload the page.")
+
+
 def change_line(c, l, b):
     """Link a bank line to a payment (or to several: payment_ids), create a payment for it, undo it, or mark it as
     needing no documents (what the body b says), logging it. A change to the line's link or explanation clears its
@@ -1800,6 +1860,7 @@ def change_line(c, l, b):
     elif "payment_id" in b:
         if b["payment_id"]:
             pid = int(b["payment_id"])
+            _refuse_other_payment(c, l, pid)
             c.execute("UPDATE statement_lines SET payment_id = ?, status = 'matched' WHERE id = ?", (pid, lid))
             if len(before) > 1:  # a line that paid several payments now stands for this one alone, in whole
                 c.execute("DELETE FROM statement_line_payments WHERE line_id = ? AND payment_id <> ?", (lid, pid))
@@ -3492,6 +3553,16 @@ def sql_entry_update(sid):
     # lock), with everything this request did undone (_recon_refused).
     snap, made = _pays_now(c, [b.get("payment_id"), s["payment_id"]]), []
     filed = _filed_pays(c)
+    if b.get("payment_id"):
+        # Only a payment of the same company (review R21): a page left open across a company switch can send another's.
+        try:
+            want = c.execute("SELECT entity_id FROM payments WHERE id = ?", (int(b["payment_id"]),)).fetchone()
+        except (TypeError, ValueError):
+            want = None
+        if not want:
+            return err("That payment has been removed: reload the page.")
+        if want["entity_id"] != s["entity_id"]:
+            return err("That payment belongs to another company: reload the page.")
     if s["kind"] == "journal" and (b.get("payment_id") or "create_payment" in b):
         try:
             _as_voucher(c, s)
@@ -4045,23 +4116,32 @@ def _folder_name(folder):
     return w.name or w.drive or "chosen"
 
 
+def _backup_on_pc(name):
+    """Whether a backup's file is still in the backups folder on this PC (a name alone, never a path)."""
+    name = name or ""
+    return bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()
+
+
 @app.get("/api/backup/status")
 def backup_status():
     """The Backup page's extras (slice 9b), read from the audit trail's backup events (auditread.backups): the recent backups,
     newest first, each with whether its file is still in the backups folder; the newest backup of either kind (last, with
     whether it was encrypted: any backup counts, as Next up has it, owner 4 December) and the newest encrypted one; how many
     days old the newest is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general
-    settings, or more); the records and backup folders; and how many documents the document check reads. Reads only."""
+    settings, or more), or gone: the newest backup's file is no longer in the backups folder on this PC and it was never
+    copied to a backup folder (last_gone; review R28), so "You are backed up" shows only while a backup file is there; the
+    records and backup folders; and how many documents the document check reads. Reads only."""
     c = con()
     b = auditread.backups(c)
     every = appsettings.get("backup_reminder_days")
     last = b["last"]
     days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
-    state = "never" if last is None else "today" if days <= 0 else "stale" if days >= every else "recent"
     for x in b["recent"]:
-        name = x["file"] or ""
-        x["exists"] = bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()  # a name alone, never a path
-    return jsonify({**b, "state": state, "days": days, "every": every, "data_dir": str(DATA_DIR),
+        x["exists"] = _backup_on_pc(x["file"])
+    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged
+    gone = bool(last and last.get("entry") is not None and not _backup_on_pc(last.get("file")) and not last.get("copied_to"))
+    state = "never" if last is None else "gone" if gone else "today" if days <= 0 else "stale" if days >= every else "recent"
+    return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
                     "voucher_note_missing": vouchers.missing_note(c),
                     "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})

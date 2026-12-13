@@ -403,7 +403,9 @@ async function paySave() {
   }
   const now = payFormValues(), was = state.payLoaded || {}, changed = {};
   for (const k in now) if (now[k] !== was[k]) changed[k] = now[k];
-  if (enDirty()) changed.entry = enPayload(S.entry);   // the account lines, saved after the amount (a two-line entry is made for it)
+  // the account lines, saved after the amount (a two-line entry is made for it); also when only the bank's code changed in
+  // Setup since they were saved, so Save makes the bank's line again on the new code (review R23)
+  if (enDirty() || enBankStale()) changed.entry = enPayload(S.entry);
   if (!Object.keys(changed).length) return toast("Nothing has changed.");
   S.saving = true; S.refused = null; pdBusy(true);
   const here = dialogHere(), name = p.description;

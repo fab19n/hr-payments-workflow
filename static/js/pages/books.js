@@ -125,9 +125,13 @@ async function booksDraw(page, saved) {
     page.check();
     if (saved) { body.innerHTML = errorState({ body: SAVED_NOT_READ, retry: "saved", nothingChanged: false }); return false; }
     if (appStopped(err)) throw err;
-    body.innerHTML = bkFailHtml(err);
+    body.innerHTML = bkFailHtml(err) + bkMonthsKept(B, err);
   }
 }
+// Profit and loss with Months ticked, refused (a period over 24 months): the Months tick-box stays beside the refusal, so
+// it can be unticked to see the period as one total (review R24).
+const bkMonthsKept = (B, err) => B.tab === "pl" && B.months && err && err.status && err.status < 500
+  ? `<div class="row spread bk-h"><label class="row tight"><input type="checkbox" id="bkMonths" checked> Months</label><span class="note">Untick Months to see the period as one total.</span></div>` : "";
 
 // BKDATES-BEGIN
 // The dates a report answered with. Its From is kept apart from the From the person chose (review R33 follow-up): each

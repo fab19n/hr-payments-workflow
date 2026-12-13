@@ -185,7 +185,7 @@ async function settle(until = Infinity) {
 
 /* ---- the stand-in page ---- */
 let written = 0;   // every write into the page's content (the menu and the top bar, the shell's own, aside), also into a node no longer on show
-const SHELL = new Set(["nav", "orgName", "pageTitle", "tbCompany", "tbUser", "monthLabel", "thisMonth", "prevMonth", "nextMonth"]);
+const SHELL = new Set(["nav", "orgName", "pageTitle", "tbCompany", "tbUser", "monthLabel", "thisMonth", "prevMonth", "nextMonth", "tb-bell", "tb-bell-n"]);  // the bell's number is the top bar's (read again after a save, review R25)
 const FOCUSED = [];   // what was given the focus, by id
 const unesc = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const listeners = {};
@@ -503,7 +503,7 @@ const tryit = async (name, fn) => { try { out[name] = await fn(); } catch (e) { 
     run(`state.day = dayKey()`);                 // the months are set up meanwhile; the next page doesn't wait
     go("audit"); await settle(now + 200);
     const before = snapshot(), reads = NET.reads.length; await settle();
-    return { held: !first, changed: differs(before, snapshot()), read: NET.reads.slice(reads).filter(p => !p.startsWith("/api/next")), audit: /Audit pack/.test(shown()) };
+    return { held: !first, changed: differs(before, snapshot()), read: NET.reads.slice(reads).filter(p => !p.startsWith("/api/next") && !p.startsWith("/api/events/count")), audit: /Audit pack/.test(shown()) };
   });
   // a page the company doesn't use, opened while a slow page is read: its card stays
   await tryit("unused", async () => {

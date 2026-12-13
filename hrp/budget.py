@@ -693,7 +693,8 @@ def keep_pay_type(con, pid):
     line on it has none (the line was made while the payment was another type), the line takes the payment's type. A pay amount
     then never sits on a type that is not pay, so it stays out of the Overview's figures when the payment is removed or the
     line is copied on (budget.is_pay_row goes by the line's stored type once there is no payment). The other way round the
-    line keeps its pay type (_linked_category)."""
+    line keeps its pay type (_linked_category). This is done in a filed month too (review R17 follow-up): it is for privacy
+    and changes no figure of the budget."""
     p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
     if not (p and ln and p["category"]):
@@ -725,13 +726,15 @@ def delete_payments(con, pids, why=None):
 def _mark_payment_gone(con, pid):
     """Before payment pid is deleted: its line is marked payment_removed (it stays, counting nothing, and says so), except
     a line the app linked to it by itself (linked_auto, link_payment), which goes back to how it was before: unlinked and
-    counted, as the Undo of a payment added by hand expects."""
+    counted, as the Undo of a payment added by hand expects. In a month marked as filed (review R17), for any company, every
+    line is marked payment_removed, the one the app linked too, and keeps its amount, words and type: a filed budget never
+    shows a payment that is gone as still to pay, so a paid line still counts nothing and its figures stay as they were."""
     if not marks(con):
         return
     ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
     if not ln:
         return
-    if ln["linked_auto"] == pid:
+    if ln["linked_auto"] == pid and not filed(con, ln["entity_id"], ln["month"]):
         # Its type and recurring payment as they were before the link; but a pay type it has now stays (keep_pay_type, just
         # run, may have given it the payment's): its amount is then never shown as a bill's.
         was = json.loads(ln["linked_auto_was"] or "{}")
@@ -829,8 +832,16 @@ def _copy(con, eid, month, prev):
     payment (the matched payment's; the line's own when there is none or it was added by hand) when that has either, else
     the previous line's (_own_figures: not when they are another recurring payment's), and keeps the line's own budget
     section. A line whose recurring payment now pays in another currency follows it: in that currency, linked to it, and
-    budgeted at what it is to pay (its old amount was in the other currency), as History says."""
-    old = lines(con, eid, prev)
+    budgeted at what it is to pay (its old amount was in the other currency), as History says. A line whose payment was
+    removed ("Payment removed: not counted") is left out (review R18): it counts nothing, and its warning is the month
+    before's alone.
+    Returns how many lines were copied."""
+    every = lines(con, eid, prev)
+    old = [ln for ln in every if ln["payment_id"] or not removed(ln)]
+    if len(old) < len(every):
+        n = len(every) - len(old)
+        db.log(con, f"Budget {db.month_label(month)}: {n} line{'s' if n > 1 else ''} of {db.month_label(prev)} whose payment was "
+                    f"removed {'were' if n > 1 else 'was'} not copied")
     month_pays = _out_payments(con, eid, month)
     free = list(month_pays)
     match = _match(old, free, lambda ln: next_month_text(ln["description"]).strip().lower(), month_pays)
@@ -850,8 +861,6 @@ def _copy(con, eid, month, prev):
             db.log(con, f"Budget {db.month_label(month)}: {ln['description'] or 'a line'} follows its payment into {currency}, "
                         f"budgeted at {'no amount yet' if amount is None else db.money(amount, currency)} "
                         f"(it was {'no amount' if ln['amount'] is None else db.money(ln['amount'], ln['currency'])} in {db.month_label(prev)})")
-        if not pay and removed(ln):  # its payment was removed and none matches now: it still counts nothing
-            con.execute("UPDATE budget_lines SET payment_removed = ? WHERE id = ?", (ln["payment_removed"], lid))
     return len(old)
 
 
@@ -965,6 +974,8 @@ def _amount(v):
         raise ValueError("That amount isn't a number.")
     if not math.isfinite(n) or n < 0:
         raise ValueError("Enter an amount of 0 or more.")
+    if n > rules.MOST_BUDGET_FIGURE:  # a slip of extra zeros (review R19), as the other budget figures are capped
+        raise ValueError(f"That amount is too large: enter an amount of 0 or more, up to {rules.MOST_BUDGET_FIGURE:,.0f}.")
     return round(n, 2)
 
 
@@ -1093,7 +1104,9 @@ def delete_lines(con, ids):
 
 def update_header(con, eid, month, fields):
     """Saves the bank balance, its date, the buffer and the fund requisition sent (fields), and notes in History what each
-    was and is now. A date is never cleared: an empty one is refused, so the balance keeps the date it is for."""
+    was and is now. A date is never cleared: an empty one is refused, so the balance keeps the date it is for. The balance
+    is capped as the other figures are, and its date is from the start of the month before to the end of the month after
+    (review R19)."""
     _open(con, eid, month)
     was = header(con, eid, month)
     if not was:
@@ -1104,7 +1117,7 @@ def update_header(con, eid, month, fields):
     if "as_at" in fields:
         if not fields["as_at"]:
             raise ValueError("A date is needed: the balance keeps the date it is for.")
-        sets["as_at"] = fields["as_at"]
+        sets["as_at"] = _balance_date(fields["as_at"], month)
     if ready(con):
         if "buffer_pct" in fields:
             sets["buffer_pct"] = _kept_as_typed(fields["buffer_pct"], 100,
@@ -1173,4 +1186,30 @@ def _balance(v):
         raise ValueError("That balance isn't a number.")
     if not math.isfinite(n):
         raise ValueError("That balance isn't a number.")
+    if abs(n) > rules.MOST_BUDGET_FIGURE:  # a slip of extra zeros (review R19); an overdraft, below 0, is still taken
+        raise ValueError(f"That balance is too large: enter a balance of up to {rules.MOST_BUDGET_FIGURE:,.0f} "
+                         "(below 0 for an overdraft).")
     return round(n, 2)
+
+
+def balance_dates(month):
+    """The first and last day a budget's balance date may be (review R19): from the start of the month before to the end of
+    the month after, as the Budget page's date box allows."""
+    after = db.shift_month(month, 1)
+    y, m = int(after[:4]), int(after[5:7])
+    return f"{db.shift_month(month, -1)}-01", f"{after}-{calendar.monthrange(y, m)[1]:02d}"
+
+
+def _balance_date(v, month):
+    """A balance date sent for the budget of month: a real date, YYYY-MM-DD, within balance_dates; else refused."""
+    try:
+        day = date.fromisoformat(v).isoformat() if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else None
+    except ValueError:
+        day = None
+    if not day:
+        raise ValueError("That isn't a date. Dates are written like 2026-10-20.")
+    first, last = balance_dates(month)
+    if not first <= day <= last:
+        raise ValueError(f"Choose a balance date between {db.day_label(first)} and {db.day_label(last)}, "
+                         f"near {db.month_label(month)}.")
+    return day

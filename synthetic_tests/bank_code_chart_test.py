@@ -133,7 +133,7 @@ check("for a company with no chart, none", chn.get("off_chart") == [], chn)
 APP = app_source()
 grab = lambda pat: re.search(pat, APP, re.S | re.M).group(0)  # noqa: E731
 src = "\n".join([grab(r"^const enCode = .*?;$"), grab(r"^const enName = .*?;$"), grab(r"^const enShow = .*?;$"), grab(r"^function enTwo\(.*?^\}$"),
-                 grab(r"^const enMoney = .*?;$"), grab(r"^function enSum\(C\) \{.*?^\}$"), grab(r"^function enNote\(.*?^\}$")])
+                 grab(r"^const enMoney = .*?;$"), grab(r"^function enStale\(C\) \{.*?^\}$"), grab(r"^function enMoved\(C\) \{.*?^\}$"), grab(r"^function enSum\(C\) \{.*?^\}$"), grab(r"^function enNote\(.*?^\}$")])
 probe = tmp / "page.js"
 probe.write_text(f"""
 const state = {{ meta: {{ entities: [] }} }}, esc = s => String(s), icon = () => "", addrOf = () => "#/setup", enDirty = () => false;
