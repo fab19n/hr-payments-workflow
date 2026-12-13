@@ -368,8 +368,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    paid to a payee named for it (the word zakat, or a collector's name, whole words in any case: PPZ, LZS, MAIWP, Pusat
    Pungutan, Baitulmal, Lembaga Zakat), or made from a recurring payment whose drawer marks it **Zakat: Yes** (update 52,
    for one named some other way; the mark goes into the audit trail and setup files), keeps its name in Next up's payment rows (not on the statement, past the legal deadline,
-   to pay, part paid) but shows no amount and is left out of every total there; Statutory payables and the Budget page
-   keep the amounts. A month
+   to pay, part paid) but shows no amount and is left out of every total there; while it is unpaid it stands for its
+   month's zakat, so the statutory payables check adds no second row for it (the one-row rule); Statutory payables and
+   the Budget page keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
    payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
    account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay

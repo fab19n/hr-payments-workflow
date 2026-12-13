@@ -6,7 +6,9 @@ known by the word "zakat": a payment called "PPZ-MAIWP - Dec" showed its amount.
     payment zakat, by its description or its payee's name; a word that only holds one of them (PPZA, Baitulmalam) doesn't;
   - a recurring payment marked as zakat in its drawer (update 52) makes its payments zakat whatever they are named, and the
     mark is saved, checked (yes or no only), kept in the setup file and named in History;
-  - Next up and the Due and overdue card give none of those amounts.
+  - Next up and the Due and overdue card give none of those amounts;
+  - Next up's one-row rule: an unpaid statutory payment of a recurring payment marked as zakat, named for no collector,
+    stands for zakat, so rule 14 adds no second zakat row beside its own (review R11 follow-up).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.zakat_collectors_test
 """
@@ -120,6 +122,19 @@ check("Due and overdue counts them apart, with only the bill in its amounts",
 j("post", "/api/payees", json={"id": y, "entity_id": QZA, "name": "Majlis Sample - sample", "category": "utility", "zakat": 0})
 check("unmarked, the recurring payment's payment is no longer zakat", not budget.is_zakat_payment(con, P(z3)))
 j("post", "/api/payees", json={"id": y, "entity_id": QZA, "name": "Majlis Sample - sample", "category": "utility", "zakat": 1})
+con.close()
+
+# ---- Next up's one-row rule goes by the mark too ----
+con = db.connect()
+con.arm("user", "test: the marked recurring payment's payment is a statutory one")
+con.execute("UPDATE payments SET category = 'statutory' WHERE id = ?", (z3,))
+con.commit()
+con.disarm()
+e = con.execute("SELECT * FROM entities WHERE id = ?", (QZA,)).fetchone()
+check("the marked payment, named for no collector, has a legal due date", db.legal_due(P(z3), None) is not None
+      and not statutory.kinds_of_name(P(z3)["description"]))
+covered = nextup._unpaid_statutory(con, e)
+check("unpaid, it stands for zakat of its month, so rule 14 adds no second zakat row", ("zakat", M) in covered, covered)
 con.close()
 
 # ---- the setup file keeps it; History names it ----
