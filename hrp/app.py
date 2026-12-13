@@ -1762,8 +1762,11 @@ def import_statement():
                   go={"view": "bank", "entity_id": e["id"], "month": month, "account_id": acct["id"]}, month=db.month_label(month),
                   code=e["code"], account=acct["label"], lines=events.counted(len(info["lines"]), "line"), matched=f"{matched:,}")
     # Undo straight after (review R31): takes the whole import back, as Remove statement would (undo.py, statement.imported).
-    undo.offer(c, "statement.imported", [{"tbl": "statements", "key": sid, "entity_id": e["id"],
-                                          "name": f"{acct['label']} {db.month_label(month)}"}], e["id"])
+    # Not offered when the import changed a filed month's payment (an earlier month's bill its line paid): that Undo would
+    # be refused at once.
+    if not undo.touches_filed(c):
+        undo.offer(c, "statement.imported", [{"tbl": "statements", "key": sid, "entity_id": e["id"],
+                                              "name": f"{acct['label']} {db.month_label(month)}"}], e["id"])
     c.commit()
     return jsonify({"id": sid, "lines": len(info["lines"]), "matched": matched, "no_docs": no_docs, "month": month,
                     "check_ok": info["check_ok"], **_undo_key(c)})

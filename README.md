@@ -294,14 +294,17 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
    MYR."); one that shows no currency is taken as the account's.
    A statement imported by mistake is taken away again with **Remove statement** (on the month's panel and its review),
-   for any statement whose month is not marked reconciled ("Un-reconcile it first") and not filed ("Reopen it on the
-   Monthly checklist first"), not only the latest. It asks first, naming what goes: its lines, the payments they paid
-   (back to not paid, their paid date worked out again from what is left), its lines' explanations, the payments made
-   from its lines (they stay, unlinked: remove them yourself if they were wrong) and the account number the import filled
-   in (cleared again, unless another statement of the account is left). The PDF is kept, as a removed document is. The
+   for any statement whose month is not marked reconciled ("Un-reconcile it first") and not filed, and whose lines paid
+   no payment of a filed month ("Reopen it on the Monthly checklist first"), not only the latest. It asks first, naming
+   what goes: its lines, the payments they paid (back to not paid, their paid date worked out again from what is left),
+   its lines' explanations, the payments made from its lines (they stay as they are, with their amount and paid date,
+   only unlinked: remove them yourself if they were wrong) and the account number the import filled in (cleared again,
+   unless another statement of the account is left). Another account's own-account transfer that named this statement's
+   line reads "other account's statement not imported yet" again. The PDF is kept, as a removed document is. The
    audit trail and History keep it as one entry, "Statement removed: Main, December 2026, 42 lines". Undo is offered
-   straight after an import (it takes the whole import back, as Remove would; the months it set up stay set up) and
-   straight after a removal (it puts the statement back exactly as it was).
+   straight after an import (it takes the whole import back, as Remove would; the months it set up stay set up; not
+   offered when the import paid a filed month's payment) and straight after a removal (it puts the statement back
+   exactly as it was; refused once a statement of the same account and month has been imported since).
    A line can be linked to a payment of the statement's month or the month before, and also to an older payment of the
    account the bank hasn't covered yet (a bill paid late, a cheque presented months later): the review's list and **More
    options** show those in a group of their own, **Earlier months, not yet through the bank**, never chosen by themselves.

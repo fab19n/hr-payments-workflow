@@ -7,16 +7,22 @@ Checks:
   record marked removed and the file still on disk; the months it set up stay set up;
 - Remove asks first (a preview that keeps nothing and seals no entry), naming only what applies: its lines, the payments
   they paid going back to not paid, a line explained as a bank charge, a payment made from its lines that stays, the
-  account number it filled in;
+  account number it filled in; in words that fit one line and one payment ("Its 1 line goes, and the 1 payment it
+  paid goes back to not paid");
 - removing takes away the statement, its lines, their links and explanations; a payment a line paid goes back to not
-  paid; a payment made from its lines stays, unlinked; the account number the import set is cleared; the PDF is kept
+  paid; a payment made from its lines stays, unlinked, with its amount and paid date; the account number the import set is cleared; the PDF is kept
   (marked removed, file on disk); one entry in the audit trail with the reason "Statement removed: <account>, <month>,
   N lines" and the activity log says so;
 - Undo of the removal puts everything back exactly as it was (statement, lines, links, explanations, payments' paid
   state, the account, the PDF's record), as one entry of its own;
 - refused, with nothing changed: a month marked reconciled ("Un-reconcile it first"), a filed month ("Reopen it on the
   Monthly checklist first"), another company's statement; Undo of a removal refused when a payment it changed was
-  changed again since;
+  changed again since, and when a statement of the same account and month was imported since (no two for one month);
+- a statement whose line paid an earlier month's payment, that month filed, for a company kept here: Remove refused
+  ("Reopen it on the Monthly checklist first"), with nothing changed; its import offers no Undo (it would be refused at
+  once); an import whose earlier month is filed after it has its Undo refused;
+- another account's line whose note named one of the statement's lines as the other side of an own-account transfer
+  reads "other account's statement not imported yet" again after the removal, and as before after its Undo;
 - not only the latest statement can be removed; it works for a company kept here and one kept in SQL Account alike;
 - the audit trail's hash chain checks out and every record agrees with the trail; the page has the button and the
   import's message offers Undo; the README lists this test.
@@ -44,6 +50,9 @@ config.SETTINGS_FILE = tmp / "settings.json"
         {"label": "Umber main", "bank": "Sample Bank", "number": ""}]},
     {"code": "VRL", "name": "Vireo Lantern Sdn Bhd", "uses_sql": True, "accounts": [
         {"label": "Lantern current", "bank": "Sample Bank", "number": "514000000077"}]},
+    {"code": "PWX", "name": "Pewterix Sample Sdn Bhd", "uses_sql": False, "accounts": [
+        {"label": "Pewter main", "bank": "Sample Bank", "number": ""},
+        {"label": "Pewter FCA", "bank": "Sample Bank", "number": ""}]},
 ]}), encoding="utf-8")
 
 failures = []
@@ -77,6 +86,9 @@ def write(why, *stmts):
 
 
 db.init()
+_c = db.connect()
+LINKS = db.line_links(_c)  # where a bank line's links to payments are read
+_c.close()
 client = app.test_client()
 BASE, H = f"http://127.0.0.1:{config.SETTINGS['port']}", {"X-HRP": "1"}
 assert config.SETTINGS["port"] != 8626
@@ -89,8 +101,9 @@ def call(method, path, **kw):
 
 ENT = {r["code"]: r["id"] for r in q("SELECT id, code FROM entities")}
 ACC = {r["label"]: r for r in q("SELECT * FROM accounts")}
-QCU, VRL = ENT["QCU"], ENT["VRL"]
+QCU, VRL, PWX = ENT["QCU"], ENT["VRL"], ENT["PWX"]
 UM, LC = ACC["Umber main"]["id"], ACC["Lantern current"]["id"]
+PM, PF = ACC["Pewter main"]["id"], ACC["Pewter FCA"]["id"]
 
 
 class Page:
@@ -102,12 +115,13 @@ class Page:
 
 
 def statement(number, day, lines, opening=10000.00):
-    """Made-up statement text as the PDF reader would give it. lines: [(day of month, description, amount out)]."""
+    """Made-up statement text as the PDF reader would give it. lines: [(day of month, description, amount out; below 0
+    for money in)]."""
     d, m, y = day[8:10], day[5:7], day[2:4]
     out, bal = [f": {number}", f"{d}/{m}/{y}", f"BEGINNING BALANCE {opening:.2f}"], opening
     for dd, desc, amt in lines:
         bal = round(bal - amt, 2)
-        out.append(f"{dd:02d}/{m} {desc} {amt:.2f}- {bal:.2f}")
+        out.append(f"{dd:02d}/{m} {desc} {abs(amt):.2f}{'-' if amt > 0 else '+'} {bal:.2f}")
     out.append(f"ENDING BALANCE : {bal:.2f}")
     return "\n".join(out)
 
@@ -192,8 +206,9 @@ try:
     code, p = call("post", f"/api/statements/{SID}/remove", json={"entity_id": QCU, "preview": True})
     qn = p.get("question", "")
     check("the question names what goes", code == 200 and qn.startswith("Remove Umber main's October 2026 statement? Its 4 lines go, and the 1 payment they paid goes back to not paid."), (code, p))
-    check("...the line explained as a bank charge", "1 line explained as a bank charge or needing no documents goes with it." in qn, qn)
-    check("...the payment made from its lines, which stays", "1 payment made from its lines stays: remove it yourself if it was wrong." in qn, qn)
+    check("...the line explained as a bank charge", "The explanation on 1 line (a bank charge or no documents needed) goes too." in qn, qn)
+    check("...the payment made from its lines, which stays", "1 payment made from its lines stays as it is, with its amount and paid date: "
+          "remove it yourself if it was wrong." in qn, qn)
     check("...and the account number it filled in", "The account number it filled in (514000000001) is cleared from Umber main again." in qn, qn)
     check("the question changed nothing and sealed no entry", snap() == before and last_tx()["id"] == n_tx)
 
@@ -207,7 +222,10 @@ try:
           and not now["statement_lines"] and not now["statement_line_payments"])
     p1n = q("SELECT * FROM payments WHERE id = ?", (P1,))[0]
     check("...the payment line 1 paid is back to not paid", p1n["paid_date"] is None and p1n["paid_source"] is None, p1n)
-    check("...the payment made from line 2 stays, unlinked", bool(q("SELECT 1 FROM payments WHERE id = ?", (P2,))))
+    p2n = q("SELECT * FROM payments WHERE id = ?", (P2,))
+    check("...the payment made from line 2 stays, unlinked, with its amount and paid date as the question says", bool(p2n)
+          and p2n[0]["amount"] == 35.0 and p2n[0]["paid_date"] == f"{M}-09"
+          and not q(f"SELECT 1 FROM {LINKS} WHERE payment_id = ?", (P2,)), p2n)
     check("...the account number the import filled in is cleared", not q("SELECT number FROM accounts WHERE id = ?", (UM,))[0]["number"])
     d = q("SELECT * FROM documents WHERE id = ?", (DOC,))[0]
     check("...the PDF is kept: its record marked removed, the file on disk", bool(d["removed_at"]) and (config.DOCS_DIR / d["stored_path"]).exists(), d)
@@ -270,6 +288,70 @@ try:
           and "account number" not in x.get("words", ""), (code, x))
     code, u = undo(x["undo"]["offers"])
     check("...and its Undo puts it back exactly", code == 200 and snap() == before, (code, u))
+
+    # ---------- a line that paid a filed earlier month's payment (a company kept here) ----------
+    for mm in ("2026-09", M):
+        call("post", "/api/months/open", json={"entity_id": PWX, "month": mm})
+    code, pl = call("post", "/api/payments", json={"entity_id": PWX, "month": "2026-09", "description": "Sample Pewter Levy",
+                                                   "category": "utility", "amount": 60, "account_id": PM, "due_date": f"{M}-06"})
+    PL = pl.get("id")
+    write("a made-up filing of September", ("UPDATE months SET closed_at = ? WHERE entity_id = ? AND month = '2026-09'", (db.now(), PWX)))
+    code, r5 = upload(PM, "514000000301", f"{M}-31", [(6, "SAMPLE PEWTER LEVY", 60.00)])
+    check("an October line pays the filed September payment", code == 200
+          and q("SELECT paid_date FROM payments WHERE id = ?", (PL,))[0]["paid_date"] == f"{M}-06", (code, r5))
+    check("...and the import offers no Undo, which would be refused at once", not r5.get("undo"), r5)
+    mid = snap()
+    FILED = ("September 2026 is filed for PWX, and a line of the Pewter main statement paid Sample Pewter Levy there, so the "
+             "statement can't be removed. Reopen September 2026 on the Monthly checklist first.")
+    code, x = call("post", f"/api/statements/{r5['id']}/remove", json={"entity_id": PWX, "preview": True})
+    check("...Remove is refused before the question: Reopen it on the Monthly checklist first", code == 409 and x.get("error") == FILED, (code, x))
+    code, x = call("post", f"/api/statements/{r5['id']}/remove", json={"entity_id": PWX})
+    check("...and removing it is refused, with nothing changed", code == 409 and x.get("error") == FILED and snap() == mid, (code, x))
+    write("September reopened", ("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = '2026-09'", (PWX,)))
+    code, p = call("post", f"/api/statements/{r5['id']}/remove", json={"entity_id": PWX, "preview": True})
+    check("once reopened, the question fits one line and one payment", code == 200 and p.get("question", "").startswith(
+        "Remove Pewter main's October 2026 statement? Its 1 line goes, and the 1 payment it paid goes back to not paid."), (code, p))
+    code, x = call("post", f"/api/statements/{r5['id']}/remove", json={"entity_id": PWX})
+    check("...and it is removed", code == 200, (code, x))
+    code, r5 = upload(PM, "514000000301", f"{M}-31", [(6, "SAMPLE PEWTER LEVY", 60.00)])
+    check("imported again with September open, Undo is offered", code == 200 and bool((r5.get("undo") or {}).get("offers")), r5)
+    write("September filed after the import", ("UPDATE months SET closed_at = ? WHERE entity_id = ? AND month = '2026-09'", (db.now(), PWX)))
+    mid = snap()
+    code, u = undo(r5["undo"]["offers"])
+    check("...and once September is filed its Undo is refused, with nothing changed", code == 409
+          and u.get("error", "").startswith("September 2026 is filed for PWX, so this can't be undone.") and snap() == mid, (code, u))
+    write("September reopened again", ("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = '2026-09'", (PWX,)))
+
+    # ---------- the other account's own-transfer note ----------
+    N = "2026-11"
+    code, r6 = upload(PM, "514000000301", f"{N}-30", [(5, "FUND XFER TO FCA", 250.00)], opening=9940.00)
+    XL = q("SELECT id FROM statement_lines WHERE statement_id = ?", (r6.get("id"),))[0]["id"]
+    WAIT = "Own-account transfer (other account's statement not imported yet)"
+    NAMED = "Own-account transfer to Pewter FCA (MYR 250.00)"
+
+    def note():
+        return q("SELECT note FROM statement_lines WHERE id = ?", (XL,))[0]["note"]
+    check("a transfer to the FCA waits for the other account's statement", code == 200 and note() == WAIT, (code, r6, note()))
+    code, r7 = upload(PF, "514000000302", f"{N}-30", [(5, "FUND XFER FROM FCA", -250.00)], opening=1000.00)
+    check("...and once the FCA statement is imported it names it", code == 200 and note() == NAMED, (code, r7, note()))
+    code, p = call("post", f"/api/statements/{r7['id']}/remove", json={"entity_id": PWX, "preview": True})
+    check("a one-line statement's question reads 'Its 1 line goes.'", code == 200
+          and p.get("question", "").startswith("Remove Pewter FCA's November 2026 statement? Its 1 line goes."), (code, p))
+    code, x = call("post", f"/api/statements/{r7['id']}/remove", json={"entity_id": PWX})
+    check("...removed, the main account's line waits for the other account's statement again", code == 200 and note() == WAIT, (code, x, note()))
+    code, u = undo(x["undo"]["offers"])
+    check("...and the Undo names the FCA again", code == 200 and note() == NAMED, (code, u, note()))
+
+    # ---------- Undo of a removal refused when the same month was imported again since (later records with keys above its own) ----------
+    code, x = call("post", f"/api/statements/{r3['id']}/remove", json={"entity_id": VRL})
+    code, r4 = upload(LC, "514000000077", f"{M}-31", [(6, "SAMPLE LANTERN SUPPLIES", 80.00)])
+    check("removed, and the same October statement imported again", code == 200 and r4.get("id"), r4)
+    mid = snap()
+    code, u = undo(x["undo"]["offers"])
+    check("...Undo of the removal is refused (no two statements for one month), and nothing changes", code == 409
+          and u.get("error", "").startswith("A Lantern current October 2026 statement was imported since, so this one can't be put back beside it. "
+                                            "Remove that one first.") and snap() == mid
+          and len(q("SELECT 1 FROM statements WHERE account_id = ? AND month = ?", (LC, M))) == 1, (code, u))
 finally:
     statements.PdfReader = keep_reader
 

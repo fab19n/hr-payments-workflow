@@ -360,6 +360,14 @@ def _rev_import(c, off, rows):
 
 def _rev_removed(c, off, rows):
     from . import stmtremove
+    # A statement of the same account and month imported since (with keys of its own, so nothing watched moved): put
+    # back beside it there would be two for one month, which the import itself refuses.
+    for r in rows:
+        img = _img(r["before"]) if r["tbl"] == "statements" and r["op"] == "delete" else None
+        if img and c.execute("SELECT 1 FROM statements WHERE account_id = ? AND month = ?", (img.get("account_id"), img.get("month"))).fetchone():
+            label = c.execute("SELECT label FROM accounts WHERE id = ?", (img.get("account_id"),)).fetchone()
+            raise Refused(f"A {label[0] if label else 'bank'} {db.month_label(img['month'])} statement was imported since, so this "
+                          f"one can't be put back beside it. Remove that one first. {NOTHING}")
     stmtremove.put_back(c, rows, _not_exact)
 
 
@@ -538,6 +546,17 @@ def _filed(c, rows):
             code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
             raise Refused(f"{db.month_label(month)} is filed for {code[0] if code else 'this company'}, so this can't be undone. "
                           f"Reopen it on the Monthly checklist first. {NOTHING}")
+
+
+def touches_filed(c):
+    """True when what this request wrote so far touches a filed month (_filed would refuse its Undo at once)."""
+    if not c.ctx or not c.audited() or not ready(c):
+        return False
+    try:
+        _filed(c, _rows(c, c.ctx.get("token")))
+    except Refused:
+        return True
+    return False
 
 
 OTHER_WORDS = {"payments": "The payment it was explained with", "budget_lines": "The budget line linked with it",

@@ -5,25 +5,28 @@ remove(c, st) takes away the statement, its lines, every link from its lines to 
 those payments) and every explanation on its lines (bank charge, no documents needed), and the notes of its reopenings.
 A payment a removed line paid goes back to how it would be without that line: its paid date and amount are worked out
 again from what is left, as the Undo of a link does (app._after_unlink). A payment made from its lines is not removed
-(the person made it): it is unlinked like the others, and the question says so. What the import filled in on the bank
+(the person made it): only its links go, it keeps its amount and paid date, and the question says so. Another account's
+line whose note named one of its lines as the other side of an own-account transfer is set back to "other account's
+statement not imported yet", as classify left it before. What the import filled in on the bank
 account (its number, or anything else the import's entry in the audit trail set there) is put back as it was before that
 import, when it still is what the import set and no other statement of the account is left (one imported since was
 checked against it). The statement's PDF is kept as the app keeps a removed document: its record
 is marked removed and the file stays on disk, so Undo can put it back. Any statement not marked reconciled whose company
 month is not filed may be removed, not only the latest; the next statement's opening check simply works on what is left.
-Refused (recon.Locked) for a month marked reconciled ("Un-reconcile it first") or filed ("Reopen it on the Monthly
-checklist first"), and by the same locks as unlinking by hand (a payment counted in a signed-off month's books; a filed
+Refused (recon.Locked) for a month marked reconciled ("Un-reconcile it first") or filed, or whose lines paid a payment of
+a filed month ("Reopen it on the Monthly checklist first"), and by the same locks as unlinking by hand (a payment counted in a signed-off month's books; a filed
 month's payment of a company kept in SQL Account). The caller arms the request (its reason is the History's words) and
 commits.
 
 The Undo kinds are in undo.py: statement.imported (undo_import: the import taken back as Remove would, and what the
 import changed elsewhere, other statements' lines it marked and payments it marked paid, put back as they were before
-it) and statement.removed (put_back: every row the removal wrote put back from its before image in the trail).
+it) and statement.removed (put_back: every row the removal wrote put back from its before image in the trail; refused
+when a statement of the same account and month was imported since, as the import itself refuses a second one).
 Works for any company kind and any bank; nothing names a company, bank or account.
 """
 import json
 
-from . import audit, db, recon
+from . import audit, db, recon, statements
 
 
 def _web():
@@ -43,13 +46,22 @@ def name(st):
 
 
 def refuse(c, st):
-    """Refuses (recon.Locked) removing a statement whose month is marked reconciled or whose company month is filed."""
+    """Refuses (recon.Locked) removing a statement whose month is marked reconciled or whose company month is filed, or
+    one whose lines are linked to a payment of a filed month (an earlier month's bill its line paid, say): its Undo
+    would be refused at once (undo._filed), so it is refused here too, for a company kept here as for one kept in SQL."""
     if st["reconciled_at"]:
         raise recon.Locked(f"{name(st)} is marked reconciled, so its statement can't be removed. Un-reconcile it first: "
                            "Reopen month, with a reason.")
     if db.closed_at(c, st["entity_id"], st["month"]):
         raise recon.Locked(f"{db.month_label(st['month'])} is filed for {st['code']}, so the {st['label']} statement can't be "
                            "removed. Reopen it on the Monthly checklist first.")
+    for p in c.execute(f"""SELECT DISTINCT p.entity_id, p.month, p.description, e.code FROM {db.line_links(c)} k
+                           JOIN payments p ON p.id = k.payment_id JOIN entities e ON e.id = p.entity_id
+                           WHERE k.statement_id = ? ORDER BY p.month, p.id""", (st["id"],)).fetchall():
+        if db.closed_at(c, p["entity_id"], p["month"]):
+            raise recon.Locked(f"{db.month_label(p['month'])} is filed for {p['code']}, and a line of the {st['label']} statement "
+                               f"paid {p['description']} there, so the statement can't be removed. Reopen "
+                               f"{db.month_label(p['month'])} on the Monthly checklist first.")
 
 
 def _img(text):
@@ -92,6 +104,25 @@ def made_from_lines(st, p, dates):
             and (p["created_at"] or "") >= (st["imported_at"] or ""))
 
 
+def _own_transfer_notes(c, st, lines):
+    """Other statements' lines whose note classify wrote naming one of these lines as the other side of an own-account
+    transfer ("Own-account transfer to <this account> (MYR 250.00)") are set back to the words classify uses before the
+    other account's statement is imported, while still as classify set them and their month is not marked reconciled."""
+    cur = c.execute("SELECT label, currency FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()
+    for l in lines:
+        if not statements.OWN_TRANSFER.search(l["description"]):
+            continue
+        for o in c.execute("""SELECT l2.id, l2.amount FROM statement_lines l2 JOIN statements s2 ON s2.id = l2.statement_id
+                              JOIN accounts a ON a.id = s2.account_id
+                              WHERE a.entity_id = ? AND s2.account_id <> ? AND s2.reconciled_at IS NULL AND l2.txn_date = ?
+                              AND (l2.amount > 0) <> ? AND l2.status = 'no_docs' AND l2.payment_id IS NULL""",
+                           (st["entity_id"], st["account_id"], l["txn_date"], l["amount"] > 0)).fetchall():
+            said = (f"Own-account transfer {'from' if o['amount'] > 0 else 'to'} {cur['label']}"
+                    f" ({cur['currency']} {abs(l['amount']):,.2f})")
+            c.execute("UPDATE statement_lines SET note = ? WHERE id = ? AND note = ?",
+                      ("Own-account transfer (other account's statement not imported yet)", o["id"], said))
+
+
 def remove(c, st):
     """Removes the statement st (find) as the module's notes say. Returns {name, lines, paid_back, still_paid, made,
     explained, linked, account}: the counts the question and the message use."""
@@ -106,6 +137,7 @@ def remove(c, st):
     dates = {l["txn_date"] for l in lines}
     made = [p for p in snap.values() if made_from_lines(st, p, dates)]
     explained = sum(1 for l in lines if l["status"] == "no_docs" and not l["payment_id"])
+    _own_transfer_notes(c, st, lines)
     if db.has_line_links(c):
         c.execute("DELETE FROM statement_line_payments WHERE line_id IN (SELECT id FROM statement_lines WHERE statement_id = ?)", (sid,))
     c.execute("DELETE FROM statement_lines WHERE statement_id = ?", (sid,))
@@ -116,8 +148,10 @@ def remove(c, st):
     c.execute("""UPDATE documents SET removed_at = COALESCE(removed_at, ?), statement_id = NULL,
                  note = COALESCE(note || '; ', '') || ? WHERE statement_id = ? OR id = ?""",
               (db.now(), f"Statement removed {db.now()[:10]}: {name(st)}", sid, st["document_id"]))
+    made_ids = {p["id"] for p in made}
     for pid in pids:
-        if pid in snap:
+        # A payment made from its lines stays as the person made it (its amount and paid date): only its links go.
+        if pid in snap and pid not in made_ids:
             web._after_unlink(c, pid)
     for pid, was in snap.items():
         recon.payment_lock(c, was, c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone(),
@@ -127,7 +161,6 @@ def remove(c, st):
     if account:
         c.execute(f"UPDATE accounts SET {', '.join(f'{audit._q(k)} = ?' for k in account)} WHERE id = ?",
                   (*(was for was, _ in account.values()), st["account_id"]))
-    made_ids = {p["id"] for p in made}
     paid_back = still = 0
     for pid, was in snap.items():
         if pid in made_ids:
@@ -152,17 +185,21 @@ def _n(n, one, many=None):
 
 def question(out):
     """The question asked before removing, naming only what applies."""
-    s = f"Remove {out['label']}'s {db.month_label(out['month'])} statement? Its {_n(out['lines'], 'line')} go"
+    one = out["lines"] == 1
+    s = f"Remove {out['label']}'s {db.month_label(out['month'])} statement? Its {_n(out['lines'], 'line')} go{'es' if one else ''}"
     if out["paid_back"]:
-        s += f", and the {_n(out['paid_back'], 'payment')} they paid go{'es' if out['paid_back'] == 1 else ''} back to not paid"
+        s += (f", and the {_n(out['paid_back'], 'payment')} {'it' if one else 'they'} paid go{'es' if out['paid_back'] == 1 else ''}"
+              " back to not paid")
     s += "."
     if out["still_paid"]:
         s += (f" {_n(out['still_paid'], 'other payment')} linked to its lines {'is' if out['still_paid'] == 1 else 'are'} unlinked, and "
               f"{'keeps its' if out['still_paid'] == 1 else 'keep their'} paid date from another line, an SQL voucher or a date typed in.")
     if out["explained"]:
-        s += f" {_n(out['explained'], 'line')} explained as a bank charge or needing no documents go{'es' if out['explained'] == 1 else ''} with it."
+        s += (f" The explanation{'s' if out['explained'] != 1 else ''} on {_n(out['explained'], 'line')} (a bank charge or no "
+              f"documents needed) go{'es' if out['explained'] == 1 else ''} too.")
     if out["made"]:
-        s += (f" {_n(out['made'], 'payment')} made from its lines stay{'s' if out['made'] == 1 else ''}: remove "
+        s += (f" {_n(out['made'], 'payment')} made from its lines stay{'s' if out['made'] == 1 else ''} as "
+              f"{'it is' if out['made'] == 1 else 'they are'}, with {'its' if out['made'] == 1 else 'their'} amount and paid date: remove "
               f"{'it' if out['made'] == 1 else 'them'} yourself if {'it was' if out['made'] == 1 else 'they were'} wrong.")
     acct = out["account"]
     if "number" in acct:
