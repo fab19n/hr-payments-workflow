@@ -638,20 +638,83 @@ def _suggest_ok(ent, r, month, due):
     return bool(due) and abs((date.fromisoformat(due) - date.fromisoformat(r["date"])).days) <= SUGGEST_ACROSS_DAYS
 
 
+def _open_pays(con, entity_id):
+    """The payments a voucher may be matched to: with an amount, and no voucher or journal linked yet."""
+    return con.execute(
+        """SELECT p.*, py.name AS payee_name, py.match_words FROM payments p LEFT JOIN payees py ON py.id = p.payee_id
+           WHERE p.entity_id = ? AND p.amount IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM sql_entries s WHERE s.payment_id = p.id AND COALESCE(s.kind, 'payment') IN ('payment', 'journal'))
+           ORDER BY p.amount_is_estimate, p.due_date""", (entity_id,)).fetchall()
+
+
+def _pinfo(p):
+    return (date.fromisoformat(p["paid_date"] or p["due_date"]),
+            _words(" ".join(filter(None, [p["description"], p["payee_name"], p["match_words"]]))))
+
+
+def _exact_pairs(pays, open_recs, codes, ok):
+    """Step 1's pairs: a voucher with exactly a payment's amount, the same way round, within 15 days of its date, or up
+    to 31 days late (a leaver's final pay) only with the name. [(gap, not named, estimate, payment id, row, p, r)]."""
+    from . import partybook
+    pairs = []
+    for p in pays:
+        pd, pwords = _pinfo(p)
+        for r in open_recs:
+            if (r.get("direction") and p["direction"] != r["direction"]) or abs(r["amount"] - p["amount"]) >= 0.005 or not ok(r, p):
+                continue
+            gap = abs((date.fromisoformat(r["date"]) - pd).days)
+            named = bool(pwords & _words(r["description"] + " " + r["payee"])) or partybook.coded(codes, p, r)
+            if gap <= 15 or (named and gap <= 31):
+                pairs.append((gap, not named, p["amount_is_estimate"], p["id"], r["row"], p, r))
+    return pairs
+
+
+def match_entries(con, entity_id, entries):
+    """For Create payments for all (review R2): the payment each SQL voucher not linked yet records, by the import
+    preview's own matching (propose's steps 1 to 3), so a voucher for a payment already in the tracker is linked to it,
+    never added a second time. Returns {entry id: (payment id to link it to, or None, the payments it could be)}: a
+    payment id when exactly one payment could be it; None when more than one could, or its one payment is matched to
+    another voucher (a person chooses). An entry no payment matches is left out (a payment is made from it)."""
+    from . import checklistbook, partybook
+    ent = con.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    ok = (lambda r, p: _suggest_ok(ent, r, p["month"], p["paid_date"] or p["due_date"])) if ent else (lambda r, p: True)
+    recs = [{"row": s["id"], "doc_no": s["doc_no"], "date": s["doc_date"], "amount": s["amount"], "direction": s["direction"],
+             "description": s["description"] or "", "payee": s["payee"] or "", "kind": "payment", "payment_id": None,
+             "code": (s["code"] if "code" in s.keys() else None) or ""} for s in entries]
+    _match_vouchers(con, entity_id, recs, ok)
+    pays, codes = _open_pays(con, entity_id), partybook.payee_codes(con, entity_id)
+    could = {}
+    for pair in _exact_pairs(pays, recs, codes, ok):
+        could.setdefault(pair[4], set()).add(pair[3])
+    # A voucher placed by step 2 (an estimate within ±50%, or vouchers adding up) is checked against every estimate
+    # payment it would fit as well: two water bills it could equally be leave it for a person, never one picked.
+    typed = set(payments_by_ref(con, entity_id))
+    hints = checklistbook.get(con).hints
+    for r in recs:
+        if not r["payment_id"] or r["row"] in could or r["doc_no"].upper() in typed:
+            continue
+        for p in pays:
+            if (p["amount_is_estimate"] and p["amount"] and 0.5 <= _signed(r, p) / p["amount"] <= 1.5
+                    and _step2_near(p, r, codes, ok, _pinfo(p))
+                    and (not hints.get(p["category"])
+                         or any(h in (r["description"] + " " + r["payee"]).upper() for h in hints[p["category"]]))):
+                could.setdefault(r["row"], set()).add(p["id"])
+    out = {}
+    for r in recs:
+        ids = could.get(r["row"], set()) | ({r["payment_id"]} if r["payment_id"] else set())
+        if ids:
+            out[r["row"]] = (r["payment_id"] if ids == {r["payment_id"]} else None, sorted(ids))
+    return out
+
+
 def _match_vouchers(con, entity_id, open_recs, ok):
     """The payment matching of propose (its steps 1-3), on the vouchers given; ok(voucher, payment) says whether that
     pair may be suggested at all."""
     from . import checklistbook, partybook
     book = checklistbook.get(con)
     codes = partybook.payee_codes(con, entity_id)  # a supplier's or customer's SQL code names its recurring payments' payments
-    pays = con.execute(
-        """SELECT p.*, py.name AS payee_name, py.match_words FROM payments p LEFT JOIN payees py ON py.id = p.payee_id
-           WHERE p.entity_id = ? AND p.amount IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM sql_entries s WHERE s.payment_id = p.id AND COALESCE(s.kind, 'payment') IN ('payment', 'journal'))
-           ORDER BY p.amount_is_estimate, p.due_date""", (entity_id,)).fetchall()
-    def pinfo(p):
-        return (date.fromisoformat(p["paid_date"] or p["due_date"]),
-                _words(" ".join(filter(None, [p["description"], p["payee_name"], p["match_words"]]))))
+    pays = _open_pays(con, entity_id)
+    pinfo = _pinfo
 
     def assign(p, chosen):
         done.add(p["id"])
@@ -668,16 +731,7 @@ def _match_vouchers(con, entity_id, open_recs, ok):
             typed.setdefault(p["id"], []).append(r)
     # Pass 1: single vouchers with the exact amount, closest date first across all payments, so September's
     # salary voucher goes to September's salary even though August's has the same amount.
-    pairs = []
-    for p in pays:
-        pd, pwords = pinfo(p)
-        for r in open_recs:
-            if (r.get("direction") and p["direction"] != r["direction"]) or abs(r["amount"] - p["amount"]) >= 0.005 or not ok(r, p):
-                continue
-            gap = abs((date.fromisoformat(r["date"]) - pd).days)
-            named = bool(pwords & _words(r["description"] + " " + r["payee"])) or partybook.coded(codes, p, r)
-            if gap <= 15 or (named and gap <= 31):  # up to 31 days late (a leaver's final pay) only with the name
-                pairs.append((gap, not named, p["amount_is_estimate"], p["id"], r["row"], p, r))
+    pairs = _exact_pairs(pays, open_recs, codes, ok)
     for gap, _, _, pid, row, p, r in sorted(pairs, key=lambda x: x[:5]):
         if pid not in done and row not in taken:
             assign(p, [r])
@@ -690,18 +744,25 @@ def _match_vouchers(con, entity_id, open_recs, ok):
         base = round(sum(_signed(r, p) for r in have), 2) if have else None
         if have and abs(base - p["amount"]) < 0.005:
             continue
-        pd, pwords = pinfo(p)
+        info = pinfo(p)
         hints = book.hints.get(p["category"])
-        near = [r for r in open_recs if r["row"] not in taken and ok(r, p)
-                and not (r.get("direction") and p["direction"] != r["direction"])
-                and abs((date.fromisoformat(r["date"]) - pd).days) <= 15
-                and (pwords & _words(r["description"] + " " + r["payee"]) or partybook.coded(codes, p, r))]
+        near = [r for r in open_recs if r["row"] not in taken and _step2_near(p, r, codes, ok, info)]
         chosen = _sum_to(near, p["amount"], exact=True, base=base)
         if not chosen and p["amount_is_estimate"]:
             text_ok = [r for r in near if not hints or any(h in (r["description"] + " " + r["payee"]).upper() for h in hints)]
             chosen = _sum_to(text_ok, p["amount"], exact=False, base=base)
         if chosen:
             assign(p, chosen)
+
+
+def _step2_near(p, r, codes, ok, info):
+    """Step 2's test of a voucher for a payment: the same way round, within 15 days of its date, and named by its words
+    or its supplier's or customer's SQL code. info: _pinfo(p)."""
+    from . import partybook
+    pd, pwords = info
+    return (ok(r, p) and not (r.get("direction") and p["direction"] != r["direction"])
+            and abs((date.fromisoformat(r["date"]) - pd).days) <= 15
+            and bool(pwords & _words(r["description"] + " " + r["payee"]) or partybook.coded(codes, p, r)))
 
 
 def _signed(r, p):

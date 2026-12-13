@@ -184,7 +184,8 @@ got = {}
 pays, nums = route("Add payment", lambda: got.update(add("Stationery for January", f"{M}-08")))
 check("...given when it is saved, said in the reply", got.get("voucher_no") == f"PV{Y}-001" == nums[0]["voucher_no"], got)
 check("...with its voucher date: the due date", nums[0]["voucher_date"] == f"{M}-08")
-pays, nums = route("Add payment with a voucher date typed in", lambda: got.update(add("Printer toner", f"{M}-20", voucher_date="2026-12-30")))
+pays, nums = route("Add payment with a voucher date typed in", lambda: got.update(add("Printer toner", f"{M}-20", voucher_date="2026-12-30",
+                                                                                                      far_date_ok=True)))  # months away: asked first (review R5)
 check("...counted in the month of the voucher date typed, not the due date's", got["voucher_no"].startswith("PV2612-")
       and nums[0]["voucher_date"] == "2026-12-30" and nums[0]["period"] == "2612", nums[0])
 pays, nums = route("Add payment, paid already", lambda: got.update(add("Courier, paid", f"{M}-25", paid_date=f"{M}-09", amount=35)))

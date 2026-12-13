@@ -855,6 +855,41 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "changed")
 
 
+def _new_payment_dates(c, e, month, vdate, b):
+    """Add payment's dates (review R5): a paid date in a month marked as filed is refused, and so is, for a company kept
+    in SQL Account, the date its voucher number is counted in (the voucher date typed, else the paid date, else the due
+    date) when that month is filed: the number would join the filed month's series and change its Voucher numbers sheet.
+    A voucher date more than one month from the payment's month is asked about first (409, ask 'far_date'), and taken
+    when the page sends far_date_ok. Returns the reply to give, or None."""
+    def day(v):
+        try:
+            return date.fromisoformat(str(v)).isoformat() if v else None
+        except ValueError:
+            return False
+    paid, due = day(b.get("paid_date")), day(b.get("due_date"))
+    if paid is False:
+        return err("Write the paid date in full, or leave it empty.")
+    if due is False:
+        return err("Write the due date in full, or leave it empty.")
+    code = e["code"]
+    if paid and db.closed_at(c, e["id"], paid[:7]):
+        return err(f"The paid date, {db.day_label(paid)}, is in {db.month_label(paid[:7])}, which is filed for {code}, so the payment "
+                   "can't be added with it. Reopen that month on the Monthly checklist first, or change the date.")
+    if not (e["uses_sql"] and vouchers.ready(c)):
+        return None
+    vday = vdate or paid or due or date.today().isoformat()
+    if db.closed_at(c, e["id"], vday[:7]):
+        what = "voucher date" if vdate else "paid date" if paid else "due date"
+        return err(f"The {what}, {db.day_label(vday)}, is in {db.month_label(vday[:7])}, which is filed for {code}, so no voucher "
+                   "number can be given in it. Reopen that month on the Monthly checklist first, or change the date.")
+    gap = abs((int(vday[:4]) * 12 + int(vday[5:7])) - (int(month[:4]) * 12 + int(month[5:7])))
+    if vdate and gap > 1 and b.get("far_date_ok") is not True:
+        return jsonify({"error": f"The voucher date, {db.day_label(vdate)}, is {gap} months from {db.month_label(month)}, the payment's "
+                                 f"month, so its number would be counted in {db.month_label(vdate[:7])}. If that is the right date, "
+                                 "press Add payment again; else change the voucher date.", "ask": "far_date"}), 409
+    return None
+
+
 @app.post("/api/payments")
 def create_payment():
     b = request.get_json()
@@ -877,6 +912,9 @@ def create_payment():
             vdate = date.fromisoformat(str(vdate)).isoformat()
         except ValueError:
             return err("Write the voucher date in full, or leave it empty.")
+    refused = _new_payment_dates(c, e, month, vdate, b)
+    if refused:
+        return refused
     if b.get("paid_date"):
         # A payment paid in a signed-off month would change its books, which are locked until the month is reopened.
         try:
@@ -1035,6 +1073,17 @@ def _update_payment(c, pid, b):
         raise masters.Refused("This payment has been removed.", 404)
     refuse_filed_payment(c, p, "changed")
     sets = {k: (v if v != "" else None) for k, v in b.items() if k in PAY_FIELDS}
+    # Description, due date and type can be put right in the dialog's Details (review R29); the voucher number stays as
+    # given (voucher_fixed), even when the due date moves to another month.
+    if "description" in sets:
+        sets["description"] = str(sets["description"] or "").strip()
+        if not sets["description"]:
+            raise masters.Refused("Give the payment a description.")
+    if "due_date" in sets:
+        try:
+            sets["due_date"] = date.fromisoformat(str(sets["due_date"] or "")).isoformat()
+        except ValueError:
+            raise masters.Refused("Give the due date in full.")
     if "category" in sets and sets["category"] != p["category"]:
         if not rulebook.get(c).active_type(sets["category"]):
             raise masters.Refused("Choose one of the payment types in use.")
@@ -1181,7 +1230,8 @@ def delete_payment(pid):
 def _delete_payment(c, pid, why="Removed: Remove this payment"):
     """Removes payment pid as Remove this payment does (the caller commits): refused (masters.Refused) when it is gone or
     has documents on it, and (recon.ReconError) when a signed-off month's lock holds it. Returns {unlinked, before_tracking,
-    lines}. Used by the route and by the Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
+    lines, cancelled: the voucher number of ours it had, now cancelled for good, or None}. Used by the route and by the
+    Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
@@ -1190,7 +1240,7 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
         raise masters.Refused("This payment has documents attached, so it can't be removed. If it was added by mistake, remove its "
                               "documents first; the files are kept on this PC.")
     on_it = c.execute("SELECT doc_no, description, doc_date, kind FROM sql_entries WHERE payment_id = ? ORDER BY doc_no", (pid,)).fetchall()
-    vouchers = [r["doc_no"] for r in on_it]
+    sql_docs = [r["doc_no"] for r in on_it]
     # The vouchers that go back under Before tracking on the SQL page, not under SQL entries not linked (the toast says so).
     ent = entity(c, p["entity_id"])
     before = [r["doc_no"] for r in on_it if r["kind"] not in ("invoice", "journal")
@@ -1200,6 +1250,7 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
     # Its bank lines go back to the lines waiting to be explained, marked so matching again doesn't give them to
     # another payment, and its SQL vouchers back under 'not linked'. Documents taken off it or replaced stay on
     # record, noting the payment they were filed on. A line paying several payments keeps the others.
+    ours = vouchers.number_of(c, pid)  # our voucher number, cancelled for good with it (named in the reply: review R44)
     freed = [r[0] for r in c.execute(f"SELECT line_id FROM {db.line_links(c)} WHERE payment_id = ?", (pid,))]
     shared = [lid for lid in freed if db.has_line_links(c) and c.execute(
         "SELECT COUNT(*) FROM statement_line_payments WHERE line_id = ?", (lid,)).fetchone()[0] > 1]
@@ -1215,10 +1266,10 @@ def _delete_payment(c, pid, why="Removed: Remove this payment"):
                      (f"Filed on payment {p['description']} ({p['month']}), removed {db.now()[:10]}", pid)).rowcount
     stored.delete_payments(c, [pid], why)
     db.log(c, f"Removed payment: {p['description']} ({p['month']})"
-              + (f"; SQL {', '.join(vouchers)} now not linked" if vouchers else "")
+              + (f"; SQL {', '.join(sql_docs)} now not linked" if sql_docs else "")
               + (f"; {lines} bank line{'s' if lines > 1 else ''} back to explain" if lines else "")
               + (f"; the {kept} document{'s' if kept > 1 else ''} taken off it kept on record" if kept else ""))
-    return {"unlinked": vouchers, "before_tracking": before, "lines": lines}
+    return {"unlinked": sql_docs, "before_tracking": before, "lines": lines, "cancelled": ours}
 
 
 @app.post("/api/upload")
@@ -1589,7 +1640,8 @@ def import_statement():
         return err("This PDF couldn't be read as a Maybank statement.")
     c = con()
     acct = c.execute("SELECT * FROM accounts WHERE id = ?", (acct_id,)).fetchone() or abort(404)
-    if acct["number"] and info["account_number"] and acct["number"].replace(" ", "") != info["account_number"]:
+    # Digits only on both sides: Setup may keep the number as "5140-1234-5678" or "5140 1234 5678" (review R9).
+    if acct["number"] and info["account_number"] and re.sub(r"\D", "", acct["number"]) != re.sub(r"\D", "", info["account_number"]):
         return err(f"This statement is for account {info['account_number']}, not {acct['label']} ({acct['number']}).")
     if not acct["number"] and info["account_number"]:
         c.execute("UPDATE accounts SET number = ? WHERE id = ?", (info["account_number"], acct["id"]))
@@ -2984,7 +3036,8 @@ def payroll_check():
 def payroll_check_upload():
     """Checks the month's payroll workbook (file=, entity_id=, month=) and keeps it: the workbook is filed as the
     month's payroll document (replacing the one an earlier check filed) and the report is kept with the earlier ones.
-    A file that can't be checked is refused and nothing is kept."""
+    A file that can't be checked is refused and nothing is kept; so is a workbook for another month than the page's,
+    and any workbook while the month is filed (its payroll document is never replaced then; review R3)."""
     f = request.files.get("file")
     if not f or not f.filename:
         return err("Choose the month's payroll workbook (.xlsx) to check.")
@@ -2993,9 +3046,17 @@ def payroll_check_upload():
     month = month_from(request.form.get("month"))
     if not payrollcheck.ready(c):
         return err("The records need update 38 for the payroll check. Restart the app.")
+    if db.closed_at(c, e["id"], month):
+        return err(f"{db.month_label(month)} is filed for {e['code']}, so its payroll workbook can't be checked again or "
+                   "replaced. Reopen it on the Monthly checklist first.")
     data = f.read(payrollcheck.MAX_BYTES + 1)
     try:
         report = payrollcheck.check(data, month, f.filename)
+        wb = report.get("workbook_month")
+        if wb and wb != month:
+            raise payrollcheck.Refused(f"This workbook is for {db.month_label(wb)}, but this is the check for "
+                                       f"{db.month_label(month)}, so it wasn't checked or kept. Upload "
+                                       f"{db.month_label(month)}'s workbook, or choose {db.month_label(wb)} at the top of the page.")
         cid = payrollcheck.save(c, e, month, f.filename, data, report)
     except ValueError as ex:  # payrollcheck.Refused, or a file type docstore doesn't take
         c.rollback()
@@ -3221,8 +3282,20 @@ def sql_create_all():
                 if not db.entry_before_tracking(e, s["description"], s["doc_date"])]
     by_ref, done = sqlimport.payments_by_ref(c, eid), set(sqlimport.linked_vouchers(c, eid))
     corrections = sqlimport.corrections(c, eid)
+    # The import preview's own matching, on the vouchers this would add: one that matches exactly one payment already in
+    # the tracker is linked to it, never added again; one more than one payment could be is left for a person (R2).
+    matches = sqlimport.match_entries(c, eid, [s for s in unlinked if s["doc_no"].upper() not in done
+                                               and (s["doc_no"].upper() in by_ref or s["id"] not in corrections)])
     created = linked = left = 0
-    skipped, held = [], []
+    skipped, held, choose = [], [], []
+    filed = _filed_pays(c)  # a payment of a filed month is read only: its link is held, as Link by hand refuses it
+
+    def link(s, pid):
+        def run():
+            _link_entry(c, s, pid)
+            _refuse_filed_changes(c, {pid: filed[pid]} if pid in filed else {})
+        return _held_by_lock(c, run, [pid])
+
     for s in unlinked:
         no = s["doc_no"].upper()
         if no in done:
@@ -3231,7 +3304,7 @@ def sql_create_all():
         # A voucher already named on a payment (its number typed in the SQL ref box) is linked, not added again. One
         # whose link or new payment would change a signed-off month's books is left for a person (the lock), and said.
         if no in by_ref:
-            _, why = _held_by_lock(c, lambda: _link_entry(c, s, by_ref[no]["id"]), [by_ref[no]["id"]])
+            _, why = link(s, by_ref[no]["id"])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
                 continue
@@ -3239,6 +3312,17 @@ def sql_create_all():
         elif s["id"] in corrections:
             skipped.append(s["doc_no"])  # probably a correction (no money moved): for a person to ignore
             continue
+        elif s["id"] in matches and matches[s["id"]][0] is None:
+            choose.append({"doc_no": s["doc_no"], "payments": matches[s["id"]][1],
+                           "why": "more than one payment, or more than one voucher, could be this one: choose its payment with Link"})
+            continue
+        elif s["id"] in matches:
+            pid = matches[s["id"]][0]
+            _, why = link(s, pid)
+            if why:
+                held.append({"doc_no": s["doc_no"], "why": why})
+                continue
+            linked += 1
         else:
             _, why = _held_by_lock(c, lambda: [_payment_from_entry(c, s)], [])
             if why:
@@ -3248,10 +3332,12 @@ def sql_create_all():
         done.add(no)
     for h in held:
         db.log(c, f"Left SQL entry {h['doc_no']} not linked: {h['why']}")
+    if choose:
+        db.log(c, f"Left SQL entries for a person to choose their payment: {', '.join(x['doc_no'] for x in choose)}")
     matched = _rematch(c, eid)  # the new payments can now explain bank lines imported earlier
     c.commit()
     return jsonify({"created": created, "linked": linked, "left": left, "corrections": skipped, "bank_lines_matched": matched,
-                    **({"held": held} if held else {})})
+                    "choose": choose, **({"held": held} if held else {})})
 
 
 @app.post("/api/sql/entries/ignore")
@@ -3786,8 +3872,11 @@ def _write_backup(zf, snap):
     s = sqlite3.connect(snap)
     try:
         last = s.execute("SELECT id, hash, at FROM audit_tx ORDER BY id DESC LIMIT 1").fetchone() if audit.present(s) else None
+        note = vouchers.backup_note(s)
     finally:
         s.close()
+    # the highest voucher number of each series (review R6): put back beside records.db, start-up counts on from it
+    zf.writestr(vouchers.BACKUP_NAME, note)
     zf.writestr("manifest.json", json.dumps({"made": datetime.now().isoformat(timespec="seconds"), "records_sha256": audit.file_sha256(snap),
                                              "audit_trail": {"last_entry": last[0], "hash": last[1], "at": last[2]} if last else None}, indent=2))
     # the documents, and the logos and signatures printed on invoices (company-assets), at their places in the records folder
@@ -3908,7 +3997,8 @@ def backup_status():
         name = x["file"] or ""
         x["exists"] = bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()  # a name alone, never a path
     return jsonify({**b, "state": state, "days": days, "every": every, "data_dir": str(DATA_DIR),
-                    "backup_dir": SETTINGS.get("backup_dir") or "",
+                    "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
+                    "voucher_note_missing": vouchers.missing_note(c),
                     "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})
 
 
@@ -3939,6 +4029,10 @@ def set_backup_dir():
     SETTINGS["backup_dir"] = path
     c = con()
     db.log(c, f"Backup folder set to {path}" if path else "Backup folder cleared")
+    if path:  # the voucher numbers' note is kept there too, and a newer one found there is counted on from (review R6)
+        raised = vouchers.folder_set(c)
+        if raised:
+            db.log(c, f"Voucher numbers: {len(raised)} series count on from the note in the backup folder, so no number is given twice")
     audit.event(c, "settings", "backup_dir", {"before": before, "after": path})
     c.commit()
     return jsonify({"backup_dir": path})

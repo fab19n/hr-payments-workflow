@@ -64,10 +64,13 @@ the backup goes to OneDrive.
 1. Close HR Payments.
 2. Open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password. Without the password the backup
    cannot be opened.
-3. Copy `records.db`, the `documents` folder and the `company-assets` folder (the logos and signatures printed on
-   invoices) from the zip into the records folder (`C:\HR-Records`), replacing what is there (keep a copy of the old
-   folder first).
-4. Start HR Payments again.
+3. Copy `records.db`, the `documents` folder, the `company-assets` folder (the logos and signatures printed on
+   invoices) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
+   what is there (keep a copy of the old folder first). Leave the folder's own `voucher-numbers.json` where it is.
+4. Start HR Payments again. It takes the higher voucher number of each series from the backup's note, the folder's own
+   `voucher-numbers.json` and the copy in the **Backup folder** (when one is set), so no voucher number is given twice.
+   On a new PC, set the same **Backup folder** as before (it holds the numbers given since the backup too). When
+   `voucher-numbers.json` is missing though numbers have been given, the start-up log and the Backup page say so.
 
 ## The Overview and what to do next
 
@@ -195,7 +198,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    balance taken before it went out, such a line counts what the payment still had to pay then (900 of a 1,000 line), never
    more than the line. A payment whose
    amount is only what its bank lines add up to, under its line's, offers the same Confirm tick in its window, which ends the
-   rest of the line. A new balance typed while the one kept is for an earlier day
+   rest of the line. A line whose own amount is blank (a bill not known on the 20th) counts what its payment still has to
+   pay once the payment has an amount; the page names such lines above the table and under each one, and the Excel and
+   the print add "no budget amount: its payment's amount still to pay is counted" to their description. A new balance typed while the one kept is for an earlier day
    is saved only once you say whether it is as at today or a correction of that day's figure; changing the date alone shows
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
    removed: not counted", until it is linked again or deleted (lines that lost their payment before this was in place are
@@ -248,7 +253,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    the month's amounts to pay per person and per authority; **Excel report** exports it. The workbook is filed as the
    month's payroll summary on the checklist; **Check again** with a corrected file keeps the earlier checks listed. IC
    numbers show only their last 4 characters. While the latest check has things to fix, Next up says so in one line.
+   A workbook whose Summary is for another month than the page's is refused with a sentence, and nothing is kept; in a
+   month marked as filed no workbook is checked or kept, so the filed payroll summary is never replaced (reopen the month
+   first).
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
+   The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
+   hyphens or spaces.
 5. **SQL import** (AISB) – sign in to SQL Account yourself, export the PV / JV / Cash Book listing to Excel, and import it here.
    Each entry's doc no. is saved on the payment it records; estimated bills take SQL's actual amount. Entries in SQL but not
    in the tracker are listed so nothing is missed. Re-importing the same export is safe.
@@ -287,6 +297,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    **Accounting › e-Invoices** page (`hrp/einvoicebook.py`), with the Issued, Received and Self-billed tabs for a month and
    their Excel.
    e-Invoice details can still come from copy and paste of SQL's invoice grid.
+   **Create payments for all** on the SQL page uses the import preview's own matching first: a voucher whose number is
+   typed on a payment, or that matches exactly one payment already in the tracker, is linked to that payment, never added
+   a second time; one that more than one payment could be (two estimates it fits as well as one another included, or
+   whose payment another voucher matches) makes nothing and is named for you to choose its payment with **Link**; one
+   whose payment is in a filed month is held, as **Link** refuses it there; the rest each make a payment.
 
    **Printed invoices** (`hrp/invoicepdf.py`): each customer invoice, debit note and credit note, and each payment voucher
    with a self-billed e-Invoice, has a button in the Print column of the e-Invoices page that opens it as a PDF laid out as SQL Account prints it,
@@ -301,7 +316,10 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing), the **general ledger** of one
    account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
    **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
-   here with nothing posted says **No books yet**. Books opens on the trial balance from the menu (or an address naming no
+   here with nothing posted says **No books yet**. An account SQL moved that is not in Setup › Chart of accounts (added in
+   SQL first) is left out of the profit, as SQL's trial balance doesn't say its type: the profit and loss then says
+   **Doesn't reconcile** and names it with its amount, and the Overview's Profit or loss card names it too, until it is
+   added to the chart with its type. Books opens on the trial balance from the menu (or an address naming no
    tab); a link naming a tab, such as the Overview's Profit or loss card, opens that tab. Two pages of their own share its period bar, Excel link and document
    lines (slice 7, `static/js/pages/parties.js` and `statutory.js`): **customers and suppliers** (Accounting › Customers and suppliers: who owes
    what, with its ageing at the To date and a statement for each code; the Overview's Customers overdue and Suppliers due
@@ -332,7 +350,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    and SQL's trial balance agrees with the books here. The bank reconciliation counts each payment from its bank
    lines and, at the month's end, checks its book closing against SQL's balance on the bank account's GL code.
    On **Bank and reconciliation** one statement line can be linked to several payments (a bulk transfer), with a
-   running total; book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
+   running total; the review chooses a suggested payment for a second line only while its amount still covers both,
+   and **Apply selected** refuses one payment for bank lines that add up to more than its amount (the lines count with
+   their sign, so a payment the bank returned and that was paid again still takes all three); book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
    month signed off (with an optional note, the note the app writes and a declared **Prepared by**) is **locked**: its
    lines, matches, book opening and its payments' bank fields can't change until it is reopened with a reason
    (**Reopen month**, logged). **Print the reconciliation statement** gives a PDF with the code
@@ -387,11 +407,17 @@ screen, an SQL entry, **Create payments**): **PV2612-001** for money paid out, *
 from 1 each month for each kind and company, by the month of its voucher date, three digits and on past 999. The voucher
 date is the paid date it is created with, else its due date; **Add payment** shows it as **Voucher date** (following the due
 date, today when that is blank, until you change it) with the likely next number beside it ("PV2612-004, given when you
-save"). A number never changes once given, whatever happens to the payment's dates, month, amount or SQL voucher, and is
+save"). Add payment refuses a voucher date (or, with none, the paid or due date) or a paid date in a month marked
+as filed, as its number would change that month's filed Voucher numbers sheet (reopen the month first), and asks before
+taking a voucher date more than one month from the payment's month (press **Add payment** again to use it). A number never changes once given, whatever happens to the payment's dates, month, amount or SQL voucher, and is
 never given again: removing a payment (Remove, Undo of the add, a payment taken off with its bank line or SQL entry, a
 recurring payment that no longer falls due) cancels its number, which stays on record with the payment's date, amount,
-description and why. A refused or previewed change uses none. The highest number of each series is also kept in
-`voucher-numbers.json` beside `records.db`, so a records file restored from a backup counts on from there and never gives a
+description and why. A refused or previewed change uses none. **Remove this payment** asks first, naming the number that is cancelled for good and
+that its account lines go too, and its message names the number cancelled. A typo in a payment's description, a wrong due
+date or type is put right in the payment dialog's **Details** (refused in a filed month, as any change); its number stays
+as given, even when the due date moves to another month. The highest number of each series is also kept in
+`voucher-numbers.json` beside `records.db` (and in the **Backup folder**, when one is set), and each backup holds it as
+`voucher-numbers (from backup).json`, so a records file restored from a backup counts on from there and never gives a
 number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
 never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
 sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
@@ -485,12 +511,12 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_voucher_note_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
-  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test,
-  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, seed_names_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
+  sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test and zakat_amounts_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on
   older code (`--write-golden <file>` on that code makes one); `synthetic_tests.checklist_equivalence_test --golden
   <file>` does the same for update 21.

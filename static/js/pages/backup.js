@@ -16,7 +16,7 @@ async function backupDraw(page, main) {
   const dir = st.data_dir || state.meta.data_dir;
   main.innerHTML = `<div class="bkp">
     <div class="pg-head"><div class="pg-words"><span class="eyebrow">Records folder · <span class="mono">${esc(dir)}</span></span><h1 id="pg-h1" tabindex="-1">Backup</h1></div></div>
-    <div id="bkStatus">${bkStatusHtml(st)}</div>
+    <div id="bkStatus">${bkStatusHtml(st)}</div>${bkVoucherNote(st)}
     <div class="bkp-cols"><div class="bkp-main">
       <section class="card bkp-enc" aria-labelledby="bk-enc-title"><div class="bkp-card-head"><span class="plate brand">${icon("vault")}</span><div><h2 id="bk-enc-title">Encrypted backup</h2>
           <span class="note">AES-256 zip, opened again and every file checked after it is made</span></div></div>
@@ -50,7 +50,7 @@ async function backupDraw(page, main) {
           <button class="ghost" id="saveBackupDir" type="button">Save folder</button><button class="ghost" id="clearBackupDir" type="button">Clear folder</button></div>
         <div id="bkDirMsg" role="status"></div></section>
       <section class="card bkp-recent" aria-labelledby="bk-rec-title"><div class="ap-sec-head"><h2 id="bk-rec-title">Recent backups</h2></div><div id="bkRecent">${bkRecentHtml(st)}</div></section>
-      <section class="card bkp-restore">${icon("help")}<div><b>Restoring</b> · Close HR Payments, open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password, then copy <span class="mono">records.db</span>, <span class="mono">documents</span> and <span class="mono">company-assets</span> into <span class="mono">${esc(dir)}</span>.</div></section>
+      <section class="card bkp-restore">${icon("help")}<div><b>Restoring</b> · Close HR Payments, open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password, then copy <span class="mono">records.db</span>, <span class="mono">documents</span>, <span class="mono">company-assets</span> and <span class="mono">${esc(st.voucher_note || "voucher-numbers (from backup).json")}</span> into <span class="mono">${esc(dir)}</span>. Each backup includes that last file: the highest voucher number given in each series, so no number is given twice after a restore.</div></section>
     </div></div></div>`;
 }
 
@@ -74,6 +74,10 @@ function bkStatusHtml(st) {
     : "No encrypted backup yet. Only an encrypted backup can be kept off this PC; make one below.") : "";
   return `<section class="bkp-status ${tone}" aria-labelledby="bk-st-title"><span class="bkp-st-icon">${icon(glyph)}</span><div><h2 id="bk-st-title">${esc(title)}</h2><div class="note">${esc(text)}</div>${pcOnly ? `<div class="note" id="bkEncNote">${esc(pcOnly)}</div>` : ""}</div>
     <a class="ghost small" href="${esc(addrOf({ view: "setup", sub: "settings" }) || "#")}" data-setup-settings="1">Change the reminder in Setup</a></section>`;
+}
+// The records folder's note of the highest voucher numbers given is missing though numbers have been given (review R6).
+function bkVoucherNote(st) {
+  return st.voucher_note_missing ? `<section class="bkp-status warn" id="bkVno" aria-labelledby="bk-vno-title"><span class="bkp-st-icon">${icon("alert")}</span><div><h2 id="bk-vno-title">Voucher number note missing</h2><div class="note">${esc(st.voucher_note_missing)}</div></div></section>` : "";
 }
 function bkRecentHtml(st) {
   if (st.error) return `<div class="note bkp-none">${esc(st.error)}</div>`;

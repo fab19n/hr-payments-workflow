@@ -1650,6 +1650,47 @@ def confirm_matched(con, st):
     return (confirm_lines(con, st, todo) if todo else 0), skipped
 
 
+def _overlinked(con, acct, plan):
+    """Apply selected never links one payment to more bank lines than its amount covers (review R7): two similar lines
+    were each offered the same payment, and both were linked and confirmed against one RM 100 payment. For each payment
+    a row links to, its bank lines (those linked already and those the rows add) must not add up to more than its firm
+    amount, or than what its SQL document moved through the bank (the amount and the bank's charge). A payment whose
+    amount is blank, an estimate or made up of its lines grows with them, and one in another currency than the
+    account's is left alone, as linking leaves them. Returns the refusal to give, or None."""
+    adding = {}
+    for l, body, pid in plan:
+        if body and body.get("payment_id"):
+            adding.setdefault(int(body["payment_id"]), []).append(l)
+    if not adding:
+        return None
+    parts = bank_parts(con, acct["entity_id"], list(adding))
+    for pid, new in adding.items():
+        p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
+        firm = p["amount"] is not None and not p["amount_is_estimate"] and p["planned_is_estimate"] is None
+        if not firm or (p["currency"] or acct["currency"]) != acct["currency"]:
+            continue
+        ids = {l["id"] for l in new}
+        have = [r["amount"] for r in con.execute(f"SELECT line_id, amount FROM {db.line_links(con)} WHERE payment_id = ?", (pid,))
+                if r["line_id"] not in ids]
+        if len(have) + len(new) < 2:
+            continue  # one line alone is linked as before, whatever its amount
+        # The lines add up with their sign, as the payment counts them (db.still_to_pay): a return of the money by the
+        # bank is taken off, so a payment returned and paid again is still covered by its amount.
+        sign = -1 if p["direction"] == "out" else 1
+        total = sum(sign * _cents(x) for x in have) + sum(sign * _cents(l["amount"]) for l in new)
+        bp = parts.get(pid)
+        cover = max(_cents(abs(p["amount"])), sum(_cents(abs(x)) for x in bp["lines"]) if bp else 0)
+        if total > cover:
+            days = ", ".join(f"{db.short_day(l['txn_date'])} ({abs(l['amount']):,.2f})" for l in new)
+            return (
+                f"The payment \"{p['description']}\" ({abs(p['amount']):,.2f}) is chosen for the bank line{'s' if len(new) > 1 else ''} of {days}"
+                + (f", and is already linked to {_pl(len(have), 'other line')}" if have else "")
+                + f": together they come to {total / 100:,.2f}, more than its amount. "
+                + (f"Choose another payment, or none, for {'these lines' if len(new) > 1 else 'this line'} (or unlink the other "
+                   f"line{'s' if len(have) > 1 else ''} first)." if have
+                   else "Choose it for one line only, and another payment, or none, for the rest."))
+
+
 def apply_rows(con, ent, st, rows, checked, change):
     """Apply the rows chosen on the review screen, all or nothing (the caller rolls back on an error). Each row is a
     line_id and what it is: payment_id (link it; the link it already has stays), create_payment {description, category},
@@ -1692,6 +1733,8 @@ def apply_rows(con, ent, st, rows, checked, change):
             plan.append((l, None, l["payment_id"]))
         else:
             raise ReconError(f"Choose what {label} is, or leave it unselected.")
+    # Worked out before anything changes, said after (so a locked month's own refusal comes first); the caller rolls back.
+    overlinked = _overlinked(con, a, plan)
     # The date tick is checked for every row before anything changes; a line already confirmed and left as it is had
     # its tick when it was confirmed.
     kept = {int(r["line_id"]) for r in rows if r.get("keep_date") is True}
@@ -1720,6 +1763,8 @@ def apply_rows(con, ent, st, rows, checked, change):
             con.execute("UPDATE payments SET paid_date = ?, paid_source = 'sql' WHERE id = ?", (when, fresh["payment_id"]))
             payment_lock(con, was, con.execute("SELECT * FROM payments WHERE id = ?", (fresh["payment_id"],)).fetchone())
         n["confirmed"] += _confirm(con, fresh)
+    if overlinked:
+        raise ReconError(overlinked)
     db.log(con, f"Applied {len(plan)} row{'s' if len(plan) > 1 else ''} on {_name(a, st['month'])} (checked by a person): "
                 f"{n['linked']} linked, {n['created']} payment{'s' if n['created'] != 1 else ''} created, {n['explained']} explained, "
                 f"{n['confirmed']} confirmed. Nothing was posted to SQL Account")
