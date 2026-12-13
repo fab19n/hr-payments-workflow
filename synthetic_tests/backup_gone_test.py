@@ -64,17 +64,17 @@ def j(method, path, **kw):
 replies = {}
 plain = j("post", "/api/backup", json={})
 st = j("get", "/api/backup/status")
-check("(a backup on this PC: backed up today)", st["state"] == "today" and st["last_gone"] is False, st)
+check("(a backup on this PC: backed up today)", st["state"] == "today" and st.get("last_gone") is False, st)
 replies["kept"] = st
 (config.BACKUP_DIR / plain["name"]).unlink()
 st = j("get", "/api/backup/status")
-check("1. the only backup's file deleted, never copied: state gone, not today", st["state"] == "gone" and st["last_gone"] is True, st)
+check("1. the only backup's file deleted, never copied: state gone, not today", st["state"] == "gone" and st.get("last_gone") is True, st)
 check("...the recent list says its file is gone too", st["recent"][0]["exists"] is False, st["recent"])
 replies["gone"] = st
 
 enc = j("post", "/api/backup", json={"password": PW})
 st = j("get", "/api/backup/status")
-check("3. a new backup puts it right", st["state"] == "today" and st["last_gone"] is False, st)
+check("3. a new backup puts it right", st["state"] == "today" and st.get("last_gone") is False, st)
 (config.BACKUP_DIR / enc["name"]).unlink()
 st = j("get", "/api/backup/status")
 check("1. an encrypted backup never copied to a backup folder, its file deleted: gone", st["state"] == "gone", st)
@@ -85,7 +85,7 @@ st = j("get", "/api/backup/status")
 check("(an encrypted backup copied to the backup folder)", st["last"]["copied_to"] and (away / copied["name"]).is_file(), st["last"])
 (config.BACKUP_DIR / copied["name"]).unlink()
 st = j("get", "/api/backup/status")
-check("3. an encrypted backup copied to the backup folder is not gone when its file on this PC is", st["state"] == "today" and st["last_gone"] is False, st)
+check("3. an encrypted backup copied to the backup folder is not gone when its file on this PC is", st["state"] == "today" and st.get("last_gone") is False, st)
 config.SETTINGS.pop("backup_dir", None)
 
 fx = tmp / "fixture.json"
