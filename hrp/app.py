@@ -855,6 +855,41 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "changed")
 
 
+def _new_payment_dates(c, e, month, vdate, b):
+    """Add payment's dates (review R5): a paid date in a month marked as filed is refused, and so is, for a company kept
+    in SQL Account, the date its voucher number is counted in (the voucher date typed, else the paid date, else the due
+    date) when that month is filed: the number would join the filed month's series and change its Voucher numbers sheet.
+    A voucher date more than one month from the payment's month is asked about first (409, ask 'far_date'), and taken
+    when the page sends far_date_ok. Returns the reply to give, or None."""
+    def day(v):
+        try:
+            return date.fromisoformat(str(v)).isoformat() if v else None
+        except ValueError:
+            return False
+    paid, due = day(b.get("paid_date")), day(b.get("due_date"))
+    if paid is False:
+        return err("Write the paid date in full, or leave it empty.")
+    if due is False:
+        return err("Write the due date in full, or leave it empty.")
+    code = e["code"]
+    if paid and db.closed_at(c, e["id"], paid[:7]):
+        return err(f"The paid date, {db.day_label(paid)}, is in {db.month_label(paid[:7])}, which is filed for {code}, so the payment "
+                   "can't be added with it. Reopen that month on the Monthly checklist first, or change the date.")
+    if not (e["uses_sql"] and vouchers.ready(c)):
+        return None
+    vday = vdate or paid or due or date.today().isoformat()
+    if db.closed_at(c, e["id"], vday[:7]):
+        what = "voucher date" if vdate else "paid date" if paid else "due date"
+        return err(f"The {what}, {db.day_label(vday)}, is in {db.month_label(vday[:7])}, which is filed for {code}, so no voucher "
+                   "number can be given in it. Reopen that month on the Monthly checklist first, or change the date.")
+    gap = abs((int(vday[:4]) * 12 + int(vday[5:7])) - (int(month[:4]) * 12 + int(month[5:7])))
+    if vdate and gap > 1 and b.get("far_date_ok") is not True:
+        return jsonify({"error": f"The voucher date, {db.day_label(vdate)}, is {gap} months from {db.month_label(month)}, the payment's "
+                                 f"month, so its number would be counted in {db.month_label(vdate[:7])}. If that is the right date, "
+                                 "press Add payment again; else change the voucher date.", "ask": "far_date"}), 409
+    return None
+
+
 @app.post("/api/payments")
 def create_payment():
     b = request.get_json()
@@ -877,6 +912,9 @@ def create_payment():
             vdate = date.fromisoformat(str(vdate)).isoformat()
         except ValueError:
             return err("Write the voucher date in full, or leave it empty.")
+    refused = _new_payment_dates(c, e, month, vdate, b)
+    if refused:
+        return refused
     if b.get("paid_date"):
         # A payment paid in a signed-off month would change its books, which are locked until the month is reopened.
         try:

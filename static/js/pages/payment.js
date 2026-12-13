@@ -796,6 +796,8 @@ async function npSave() {
   const body = { entity_id: e.id, month: state.month, description: desc, category: $("#ap-cat").value, direction: N.dir,
     amount: npAmount($("#ap-amt").value), due_date: $("#ap-due").value || null, account_id: a ? a.id : null };
   if (e.uses_sql && $("#ap-vdate")?.value) body.voucher_date = $("#ap-vdate").value;
+  // A voucher date far from the month was asked about (review R5): Add payment again with the same date says it is meant.
+  if (body.voucher_date && N.farOk === body.voucher_date) body.far_date_ok = true;
   // Account lines changed by hand are sent as chosen; else none are sent, and the server fills them as it filled them here.
   if (e.uses_sql && N.enTyped && N.entry) body.entry = enPayload(N.entry);
   N.saving = true; npBusy(true); npFoot();
@@ -804,10 +806,13 @@ async function npSave() {
   try { r = await api("/api/payments", { json: body }); }
   catch (e) {
     N.saving = false; N.refused = changeError(e); N.unsure = !!e.unsure;
+    const ask = e.status === 409 && e.data?.ask === "far_date";
+    N.farOk = ask ? body.voucher_date : null;
     if (!here()) return toast(`${body.description}: ${N.refused}`, true);
     npBusy(false); npFoot();
     const box = pdQ("#np-refused");
-    if (box) { box.innerHTML = refusedNote(N.refused, { title: e.unsure ? "It may not have been added" : "Nothing was saved" }); box.focus?.(); }
+    if (box) { box.innerHTML = refusedNote(N.refused, { title: ask ? "Check the voucher date" : e.unsure ? "It may not have been added" : "Nothing was saved",
+      field: ask ? { id: "ap-vdate", label: "Voucher date" } : null }); box.focus?.(); }
     return;
   }
   const id = r.id;
