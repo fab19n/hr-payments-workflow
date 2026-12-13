@@ -10,6 +10,9 @@ Run: .venv\Scripts\python -m synthetic_tests.books_left_out_test
 """
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import date
@@ -92,8 +95,19 @@ r = c.get(BASE + f"/api/overview/pl?month=2026-01&entity_id={EID}", headers=H)
 check("the card's answer carries the account left out", r.status_code == 200 and
       r.get_json()["companies"][0].get("left_out") == ["900-X0NEW"], r.data[:400])
 src = app_source()
-check("the Overview card says the profit leaves the account out and doesn't reconcile",
-      "c.left_out" in src and "not in the chart of accounts, so it doesn't reconcile" in src)
+stale = re.search(r"stale: cs => \{ const s = cs\.filter\(c => c\.stale\).*?\.join\(\" · \"\); \}", src, re.S)
+check("the Overview card's warning is found", stale is not None)
+js = tmp / "pl_stale.js"
+js.write_text(f"""const shortDate = d => d; const f = {stale.group(0)[len("stale: "):]};
+const one = [{{ code: "EXL", left_out: ["900-X0NEW"] }}], two = [{{ code: "EXL", left_out: ["900-X0NEW"] }}, {{ code: "EXM", left_out: [] }}];
+console.log(JSON.stringify([f(one), f(two)]));""", encoding="utf-8")
+out = subprocess.run([shutil.which("node"), str(js)], capture_output=True, text=True, encoding="utf-8")
+check("the warning runs in Node", out.returncode == 0, out.stderr[-600:])
+one, two = json.loads(out.stdout)
+check("the Overview card says, in a full sentence, that the profit leaves the account out and doesn't reconcile",
+      one == "The profit leaves out 900-X0NEW (not in the chart of accounts), so it doesn't reconcile. "
+             "Add it in Setup › Chart of accounts", one)
+check("...with the company's code first when there are several", two.startswith("EXL: The profit leaves out 900-X0NEW"), two)
 
 # Once the account is in the chart, with its type, it is counted and the check reconciles again.
 con.arm("user", "test: add the account")

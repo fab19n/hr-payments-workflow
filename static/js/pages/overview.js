@@ -114,7 +114,7 @@ const OV_CARDS = {
     src: cs => { const to = cs.map(c => c.sql_to).filter(Boolean).sort()[0]; return to ? `From SQL's books, journal to ${shortDate(to)}.` : "From the books."; },
     // An account that moved but is not in the chart of accounts is left out of the profit: named, never passed over (R1).
     stale: cs => { const s = cs.filter(c => c.stale).map(c => c.sql_to).sort()[0];
-      const out = cs.filter(c => c.left_out && c.left_out.length).map(c => `${cs.length > 1 ? `${c.code}: ` : ""}leaves out ${c.left_out.join(", ")}, not in the chart of accounts, so it doesn't reconcile`);
+      const out = cs.filter(c => c.left_out && c.left_out.length).map(c => `${cs.length > 1 ? `${c.code}: ` : ""}The profit leaves out ${c.left_out.join(", ")} (not in the chart of accounts), so it doesn't reconcile. Add ${c.left_out.length > 1 ? "them" : "it"} in Setup › Chart of accounts`);
       return [s ? `SQL data runs to ${shortDate(s)}, fetch again` : "", ...out].filter(Boolean).join(" · "); },
     get: c => {
       if (c.empty) return { empty: c.empty, short: c.empty === "No books yet" ? "No books yet" : "Nothing fetched" };

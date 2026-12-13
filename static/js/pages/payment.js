@@ -304,7 +304,7 @@ function pdForm(p, ro) {
     <div class="pd-fields">
       <label class="field pd-wide"><span>Description</span><input id="pf-desc" value="${esc(p.description || "")}" autocomplete="off"${off}></label>
       <label class="field"><span>Type</span><select id="pf-cat"${off}>${typeOptions(p.category, p.direction, p.category)}</select></label>
-      <label class="field"><span>Due date</span><input id="pf-due" type="date" value="${esc(p.due_date || "")}" aria-describedby="pd-due-hint"${off}>
+      <label class="field"><span>Due date</span><input id="pf-due" type="date" value="${esc(p.due_date || "")}"${e.uses_sql && p.voucher_no ? ` aria-describedby="pd-due-hint"` : ""}${off}>
         ${e.uses_sql && p.voucher_no ? `<span class="note" id="pd-due-hint">Our no. stays ${escNb(p.voucher_no)} if the due date moves.</span>` : ""}</label>
       <label class="field"><span>Amount (${esc(cur === "MYR" ? "RM" : cur)})</span><input id="pf-amount" type="number" step="0.01" inputmode="decimal" class="num" value="${p.amount ?? ""}"${off}></label>
       <label class="field"><span>${into ? "Received on" : "Paid on"}</span><input id="pf-paid" type="date" value="${p.paid_date || ""}"${off}></label>

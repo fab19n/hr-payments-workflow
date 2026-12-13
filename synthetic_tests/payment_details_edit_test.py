@@ -13,7 +13,9 @@ Run: .venv\\Scripts\\python -m synthetic_tests.payment_details_edit_test
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from datetime import date
@@ -110,4 +112,33 @@ rm = re.search(r'if \(t\.id === "deletePayment"\) \{.*?return afterSaved\(render
 check("Remove asks first, naming the number cancelled for good and the account lines",
       "await ask(" in rm and "is cancelled and never given again" in rm and "account lines go too" in rm and "Click again" not in rm)
 check("...and its message names the cancelled number", "r.cancelled" in rm)
+# What the question says, run with Node: bank lines and SQL vouchers only when the payment has them (vouchers only for
+# a company kept in SQL), never a sentence untrue for the payment removed.
+part = re.search(r"const p = payOf\(state\.openPayment\).*?\.join\(\"\\n\"\);", rm, re.S).group(0)
+harness = tmp / "remove_ask.js"
+harness.write_text(f"""
+const cases = [
+  [{{ voucher_no: null, bank_lines: [], sql_entries: [] }}, false],
+  [{{ voucher_no: "PV-2026-10-001", bank_lines: [], sql_entries: [] }}, true],
+  [{{ voucher_no: null, bank_lines: [{{}}], sql_entries: [{{}}] }}, false],
+  [{{ voucher_no: null, bank_lines: [{{}}, {{}}], sql_entries: [{{}}] }}, true],
+  [{{ voucher_no: null, bank_lines: [], sql_entries: [{{}}] }}, true],
+];
+console.log(JSON.stringify(cases.map(([pay, co]) => {{
+  const payOf = () => pay, state = {{ openPayment: 1, data: {{ entity: {{ uses_sql: co }} }} }};
+  {part}
+  return gone;
+}})));
+""", encoding="utf-8")
+out = subprocess.run([shutil.which("node"), str(harness)], capture_output=True, text=True, encoding="utf-8")
+check("the Remove question runs in Node", out.returncode == 0, out.stderr[-600:])
+said = json.loads(out.stdout)
+check("...with no bank line or SQL voucher, it names none", "bank line" not in said[0] and "SQL" not in said[0]
+      and "bank line" not in said[1] and "SQL voucher" not in said[1], said)
+check("...a company not kept in SQL never hears of SQL vouchers", said[2] == "Its bank line is left to explain again.", said)
+check("...a payment with both names both", said[3].endswith("Its bank lines and SQL voucher are left to explain or link again."), said)
+check("...one with a voucher only names it", said[4].endswith("Its SQL voucher is left to link again."), said)
+due = re.search(r'<input id="pf-due"[^\n]*', form).group(0)
+check("the Due date points at its hint only when the hint is drawn",
+      'aria-describedby="pd-due-hint"${off}' not in due and 'e.uses_sql && p.voucher_no ? ` aria-describedby="pd-due-hint"`' in due, due)
 print("All payment Details and Remove checks passed.")

@@ -199,9 +199,13 @@ document.addEventListener("click", async ev => {
     if (t.id === "deletePayment") {
       // Asked first, naming what goes for good (review R44): our voucher number is cancelled and never given again, and its
       // account lines go with it.
+      // Bank lines and SQL vouchers are named only when the payment has them (vouchers only for a company kept in SQL).
       const p = payOf(state.openPayment), sqlCo = !!state.data?.entity?.uses_sql;
+      const nBank = (p?.bank_lines || []).length, nSql = sqlCo ? (p?.sql_entries || []).length : 0;
+      const left = [nBank ? `bank line${nBank > 1 ? "s" : ""}` : "", nSql ? `SQL voucher${nSql > 1 ? "s" : ""}` : ""].filter(Boolean);
       const gone = [p?.voucher_no ? `Our no. ${p.voucher_no} is cancelled and never given again.` : "", sqlCo ? "Its account lines go too." : "",
-        "Its bank lines and SQL vouchers are left to explain or link again."].filter(Boolean).join("\n");
+        left.length ? `Its ${left.join(" and ")} ${nBank + nSql > 1 ? "are" : "is"} left to ${nBank && nSql ? "explain or link" : nBank ? "explain" : "link"} again.` : ""]
+        .filter(Boolean).join("\n");
       if (!(await ask(gone, { title: `Remove \u201c${p?.description || "this payment"}\u201d?`, yes: "Remove payment", no: "Cancel", danger: true, tone: "bad", glyph: "trash" }))) return;
       let r;
       const here = dialogHere();

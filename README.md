@@ -299,8 +299,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    e-Invoice details can still come from copy and paste of SQL's invoice grid.
    **Create payments for all** on the SQL page uses the import preview's own matching first: a voucher whose number is
    typed on a payment, or that matches exactly one payment already in the tracker, is linked to that payment, never added
-   a second time; one that more than one payment could be (or whose payment another voucher matches) makes nothing and is
-   named for you to choose its payment with **Link**; the rest each make a payment.
+   a second time; one that more than one payment could be (two estimates it fits as well as one another included, or
+   whose payment another voucher matches) makes nothing and is named for you to choose its payment with **Link**; one
+   whose payment is in a filed month is held, as **Link** refuses it there; the rest each make a payment.
 
    **Printed invoices** (`hrp/invoicepdf.py`): each customer invoice, debit note and credit note, and each payment voucher
    with a self-billed e-Invoice, has a button in the Print column of the e-Invoices page that opens it as a PDF laid out as SQL Account prints it,
@@ -350,7 +351,8 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    lines and, at the month's end, checks its book closing against SQL's balance on the bank account's GL code.
    On **Bank and reconciliation** one statement line can be linked to several payments (a bulk transfer), with a
    running total; the review chooses a suggested payment for a second line only while its amount still covers both,
-   and **Apply selected** refuses one payment for bank lines that add up to more than its amount; book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
+   and **Apply selected** refuses one payment for bank lines that add up to more than its amount (the lines count with
+   their sign, so a payment the bank returned and that was paid again still takes all three); book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
    month signed off (with an optional note, the note the app writes and a declared **Prepared by**) is **locked**: its
    lines, matches, book opening and its payments' bank fields can't change until it is reopened with a reason
    (**Reopen month**, logged). **Print the reconciliation statement** gives a PDF with the code
