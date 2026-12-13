@@ -62,6 +62,18 @@ function enDirty() {
   return !!(S?.entry && S.entry0 != null && JSON.stringify(enPayload(S.entry)) !== S.entry0);
 }
 
+// A payment's saved two-line entry whose bank line is on another code than its bank account's now (the code was changed in
+// Setup since): that saved bank line, else null. Save then makes the lines again on the new code (review R23).
+function enStale(C) {
+  if (C.k !== "pd" || C.ro || C.D?.mode !== "booked" || C.view?.mode !== "booked" || !C.bank?.code) return null;
+  const saved = (C.view.lines || []).find(l => l.role === "bank");
+  return saved && enCode(saved.code) !== enCode(C.bank.code) ? saved : null;
+}
+// The payment dialog's Booked to lines must be saved again for the bank's new code, though nothing was typed.
+function enBankStale() {
+  return !!(state.pay?.entry && enStale(enCtx("pd")));
+}
+
 // The bank account a two-line entry's other line takes: the one chosen, else the company's one account in the currency.
 function enBank(eid, aid, given, accounts, cur) {
   if (given && (!aid || given.account_id === aid)) return given;
@@ -151,6 +163,8 @@ function enSum(C) {
     else if (C.bank.code === null) notes.push(["warn", `The bank account ${C.bank.label} has no account code, so the bank's line can't be made.`, "setup"]);
     else if (C.bank.code && enCharts[C.eid]?.off_chart?.includes(C.bank.code))  // a typo in Setup (review R15)
       notes.push(["warn", `The bank account ${C.bank.label}'s account code ${C.bank.code} isn't in the chart of accounts, so the bank's line would be on an account the books don't have.`, "setup"]);
+    const stale = enStale(C);
+    if (stale) notes.push(["info", `${C.bank.label}'s account code has changed to ${enShow(C.eid, code)} since these lines were saved (the bank's line is on ${enShow(C.eid, stale.code, stale.name)}). Save makes the bank's line again on the new code.`, ""]);
     if (C.amount == null) notes.push(["info", "The amount isn't known yet: the two lines follow it once it is.", ""]);
   } else if (D.mode === "split") {
     for (const l of D.lines) {
