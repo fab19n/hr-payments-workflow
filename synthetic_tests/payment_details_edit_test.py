@@ -123,6 +123,7 @@ const cases = [
   [{{ voucher_no: null, bank_lines: [{{}}], sql_entries: [{{}}] }}, false],
   [{{ voucher_no: null, bank_lines: [{{}}, {{}}], sql_entries: [{{}}] }}, true],
   [{{ voucher_no: null, bank_lines: [], sql_entries: [{{}}] }}, true],
+  [{{ voucher_no: "PV-2026-10-002", bank_lines: [], sql_entries: [], entry: {{ lines: [{{}}, {{}}] }} }}, true],
 ];
 console.log(JSON.stringify(cases.map(([pay, co]) => {{
   const payOf = () => pay, state = {{ openPayment: 1, data: {{ entity: {{ uses_sql: co }} }} }};
@@ -138,6 +139,8 @@ check("...with no bank line or SQL voucher, it names none", "bank line" not in s
 check("...a company not kept in SQL never hears of SQL vouchers", said[2] == "Its bank line is left to explain again.", said)
 check("...a payment with both names both", said[3].endswith("Its bank lines and SQL voucher are left to explain or link again."), said)
 check("...one with a voucher only names it", said[4].endswith("Its SQL voucher is left to link again."), said)
+check("...account lines are named only when the payment has them", "account lines" not in said[1]
+      and said[5].endswith("Its account lines go too."), said)
 due = re.search(r'<input id="pf-due"[^\n]*', form).group(0)
 check("the Due date points at its hint only when the hint is drawn",
       'aria-describedby="pd-due-hint"${off}' not in due and 'e.uses_sql && p.voucher_no ? ` aria-describedby="pd-due-hint"`' in due, due)
