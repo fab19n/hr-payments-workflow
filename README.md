@@ -327,7 +327,8 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    The SQL page lists the newest 300 entries linked to payments and the newest 200 journals and invoices, and says so
    ("Showing the newest 300 of 1,240 linked entries"), with **Show more** for the next ones. Its search (**Find an SQL
    entry**) also asks the app for linked entries not shown, so an older voucher is still found by its number, words,
-   amount or payment.
+   amount or payment. If that search can't be made (the app stopped, or a server error), the count and the Linked list
+   say the older entries couldn't be searched, and typing the search again tries again.
 
    **Printed invoices** (`hrp/invoicepdf.py`): each customer invoice, debit note and credit note, and each payment voucher
    with a self-billed e-Invoice, has a button in the Print column of the e-Invoices page that opens it as a PDF laid out as SQL Account prints it,

@@ -8,6 +8,8 @@ search (on the page) couldn't find older ones. Now:
 3. The page says "Showing the newest 300 of 320 linked entries" and "Showing the newest 200 of 230 journals and
    invoices", each with Show more; the entries count is of all 320 linked. A search typed asks the server and lists the
    old voucher it found; Show more reads the page again with more.
+4. A search of the server that fails (review R10 follow-up) leaves neither the count nor the Linked fold saying it is
+   searching: both say the older linked entries couldn't be searched, and typing the search again asks again.
 
 Run: .venv\Scripts\python -m synthetic_tests.sql_page_counts_test
 """
@@ -139,6 +141,12 @@ const out = {};
   out.typing = el("sq-count").textContent;
   await pause(400);
   out.found = el("sqlEntries").innerHTML; out.foundCount = el("sq-count").textContent;
+  await fire("input", { target: target({ search: "sql" }, "", { value: "wombat" }) });  // its search fails (not stubbed: 404)
+  await pause(400);
+  out.failCount = el("sq-count").textContent; out.failFold = el("sqlEntries").innerHTML;
+  await fire("input", { target: target({ search: "sql" }, "", { value: "wombat" }) });
+  await pause(400);
+  out.failAsked = asked.filter(p => p.includes("q=wombat")).length;
   await fire("input", { target: target({ search: "sql" }, "", { value: "" }) });
   await fire("click", { target: target({ sqMore: "linked" }, "sq-more-linked") }); await pause(100);
   out.afterMore = el("main").innerHTML; out.asked = asked;
@@ -168,6 +176,11 @@ check("while the search is asked of the server, the count says so", "searching t
 check("the search typed asks the server", f"/api/sql/entries/find?entity={EID}&q=quokka" in o["asked"], o["asked"])
 check("and lists the old voucher it found", "PV-0000" in o["found"] and "QUOKKA LANTERN REPAIR" in o["found"], o["found"][-600:])
 check("the count says how many show of all", o["foundCount"] == "Showing 1 of 550 SQL entries", o["foundCount"])
+check("a search of the server that failed: the count says so, and no longer says searching",
+      "couldn't search the older linked entries" in o["failCount"] and "searching" not in o["failCount"], o["failCount"])
+check("...and the Linked fold says so too, not Searching", "the older ones couldn&#39;t be searched" in o["failFold"]
+      and "Searching the older linked entries" not in o["failFold"], o["failFold"][-600:])
+check("...and typing the search again asks the server again", o["failAsked"] == 2, o["failAsked"])
 check("Show more reads the page again with more linked entries", f"/api/sql/entries?entity={EID}&show_linked=600" in o["asked"]
       and "Showing the newest 300 of 320" not in o["afterMore"], o["asked"])
 print("All checks passed.")

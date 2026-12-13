@@ -419,7 +419,10 @@ function sqEntriesHtml(d) {
     bf = listRows("sql", before, sqlText);
   const total = waiting.length + corrections.length + linkedTotal + d.ignored.length + before.length, shown = w.length + c.length + lk.length + ig.length + bf.length;
   setCount("sql", shown, total); S.count = [shown, total];
-  S.countNote = found && found.n > found.linked.length ? ` (the first ${found.linked.length.toLocaleString("en-MY")} of ${found.n.toLocaleString("en-MY")} linked entries found are listed: type more words to narrow it)`
+  // A search of the server that failed says so here and in the fold, never still "searching" (review R10 follow-up).
+  const failed = !!found?.failed;
+  S.countNote = failed ? " (couldn't search the older linked entries: type the search again to try again)"
+    : found && found.n > found.linked.length ? ` (the first ${found.linked.length.toLocaleString("en-MY")} of ${found.n.toLocaleString("en-MY")} linked entries found are listed: type more words to narrow it)`
     : q && cut && !found ? " (searching the older linked entries…)" : "";
   const cutNote = cut ? `<div class="sq-cut" role="note"><span>Showing the newest ${d.linked.length.toLocaleString("en-MY")} of ${linkedTotal.toLocaleString("en-MY")} linked entries. The search above finds the older ones too.</span>
       <button type="button" class="ghost small" id="sq-more-linked" data-sq-more="linked">Show ${Math.min(SQ_PAGE, linkedTotal - d.linked.length).toLocaleString("en-MY")} more</button></div>` : "";
@@ -457,7 +460,8 @@ function sqEntriesHtml(d) {
     cutNote + (lk.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th(sortTh("sql", "pay", "Payment"), `<th><span class="sr-only">Action</span></th>`)}<tbody>
       ${lk.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}
         <td><b>${esc(x.payment_desc)}</b> <span class="muted">(${monthName(x.payment_month)})</span></td><td class="sq-act"><button type="button" class="ghost small" data-sql-unlink="${x.id}" aria-label="Unlink ${esc(x.doc_no)}">Unlink</button></td></tr>`).join("")}</tbody></table></div>`
-      : sqNone(d.linked.length ? "search" : "inbox", "mute", d.linked.length ? (q && cut && !found ? "Searching the older linked entries…" : "No entry matches.") : "None yet.")),
+      : sqNone(d.linked.length ? "search" : "inbox", "mute", d.linked.length ? (q && cut && !found ? "Searching the older linked entries…"
+        : failed ? "None of the newest linked entries matches, and the older ones couldn't be searched: type the search again to try again." : "No entry matches.") : "None yet.")),
     "Linked to the wrong payment? Unlink it: it goes back to the list above, and the payment's amount and paid date go back to what they were. A payment made from the voucher with Create payment, with nothing added since, is removed.");
   // Under Ignored, one confirmed as deleted in SQL says so, with the day it was confirmed.
   const ignored = d.ignored.length ? sqFold("ignored", "archive", "mute", "Ignored", d.ignored.length, state.sqlOpen.ignored !== false,
@@ -486,12 +490,16 @@ function sqFindLater() {
   const S = sqState(), d = state.sqData, q = listState("sql").q.trim();
   clearTimeout(S.findTimer);
   if (!q || !d || (d.totals?.linked ?? 0) <= d.linked.length) { S.found = null; return; }
-  if (S.found?.q === q) return;
+  if (S.found?.q === q && !S.found.failed) return;  // a search that failed is asked again when it is typed again
   const ent = state.entity;
   S.findTimer = setTimeout(async () => {
     let r;
-    try { r = await api(`/api/sql/entries/find?entity=${ent}&q=${encodeURIComponent(q)}`); } catch (e) { S.countNote = ""; return toast(e.message, true); }
-    if (state.view !== "sql" || state.entity !== ent || state.sqData !== d || listState("sql").q.trim() !== q) return;
+    const still = () => state.view === "sql" && state.entity === ent && state.sqData === d && listState("sql").q.trim() === q;
+    try { r = await api(`/api/sql/entries/find?entity=${ent}&q=${encodeURIComponent(q)}`); } catch (e) {
+      if (still()) { S.found = { q, linked: [], n: 0, failed: true }; sqPaint("entries"); }
+      return toast(e.message, true);
+    }
+    if (!still()) return;
     Object.assign(d.lines ||= {}, r.lines || {});
     S.found = { q, linked: r.linked || [], n: r.found || 0 };
     sqPaint("entries");
