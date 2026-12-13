@@ -86,12 +86,29 @@ function menuGo(page) {
   return place ? navigate(place, { fresh: true }) : Promise.resolve(false);
 }
 
-// The Next up rows of every company, kept for the numbers: loaded with the Overview's card (core/next.js) or here, at most once a minute.
+// The Next up rows of every company, kept for the numbers: loaded with the Overview's card (core/next.js) or here, at most once a minute,
+// and at once when forced (a change saved, afterWrite). Forced while a read is out, it reads again when that one is back, as the read
+// out may have been asked before the change.
 function menuNextEnsure(force) {
   const M = state.menuNext;
-  if (menuNextEnsure.busy || (M && !force && Date.now() - M.at < 60000)) return;
+  if (menuNextEnsure.busy) { if (force) menuNextEnsure.again = true; return; }
+  if (M && !force && Date.now() - M.at < 60000) return;
   menuNextEnsure.busy = true;
-  loadNext(null).then(res => { state.menuNext = { items: res.error ? M?.items || [] : res.items, at: Date.now() }; renderNav(); }).finally(() => { menuNextEnsure.busy = false; });
+  loadNext(null).then(res => { state.menuNext = { items: res.error ? M?.items || [] : res.items, at: Date.now() }; renderNav(); }).catch(() => {})
+    .finally(() => { menuNextEnsure.busy = false; if (menuNextEnsure.again) { menuNextEnsure.again = false; menuNextEnsure(true); } });
+}
+// A change saved (api(): any request that isn't a GET) can change Next up (a payment paid, added, changed or removed, a line
+// linked, a statement imported, a checklist item ticked): the side menu's numbers and the bell's are read again straight after
+// it, not on the minute's timer (review R25). Saves close together are read once, after the last. Marking notifications read
+// changes no to-do (the bell counts those itself).
+const AFTER_WRITE_MS = 250;
+function afterWrite(path) {
+  if (/^\/api\/events\b/.test(String(path || ""))) return;
+  clearTimeout(afterWrite.t);
+  afterWrite.t = setTimeout(() => {
+    if (typeof state === "undefined" || !state.meta) return;
+    try { menuNextEnsure(true); bellEnsure(true); } catch { /* the numbers stay as they were; the minute's timer reads them again */ }
+  }, AFTER_WRITE_MS);
 }
 // {area: {n, over}} and pages: {page key: {n, over}} for the company on show (All: every company); Next up rows with no company (the
 // backup) count for every company. overview: all of them. A row counts on its menu item (row.page) and on that item's area (row.area);
