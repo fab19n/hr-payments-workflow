@@ -1687,6 +1687,11 @@ def import_statement():
     # Digits only on both sides: Setup may keep the number as "5140-1234-5678" or "5140 1234 5678" (review R9).
     if acct["number"] and info["account_number"] and re.sub(r"\D", "", acct["number"]) != re.sub(r"\D", "", info["account_number"]):
         return err(f"This statement is for account {info['account_number']}, not {acct['label']} ({acct['number']}).")
+    # A statement in another currency is refused (review R22): its lines would be counted in the account's currency. One
+    # that shows no currency is taken as the account's.
+    have = acct["currency"] or "MYR"
+    if (info.get("currency") or have) != have:
+        return err(f"This is a {info['currency']} statement; {acct['label']} is in {have}.")
     if not acct["number"] and info["account_number"]:
         c.execute("UPDATE accounts SET number = ? WHERE id = ?", (info["account_number"], acct["id"]))
     month = info["statement_date"][:7]
