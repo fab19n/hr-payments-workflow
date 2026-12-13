@@ -210,7 +210,7 @@ function ovAttention(d) {
   const links = counted.map(({ c, counter: [k, label, tone, href] }) =>
     `<a class="ov-ctr" href="${esc(href(c) || "#/")}" id="ov-ctr-${k}-${c.entity_id}" aria-label="${esc(`${label}, ${c[k]}${all ? `, ${c.code}` : ""}. Opens its list`)}">${all ? `${esc(c.code)} · ` : ""}${label} <b class="${tone}">${c[k]}</b></a>`).join("");
   const notes = cs.map(c => {
-    const note = c.filed ? `Filed ${shortDate(c.filed_at)}: nothing in it counts as to do` : c.before_tracking ? "Before tracking: only the lines to explain count" : "";
+    const note = c.filed ? `${all ? `Filed ${shortDate(c.filed_at)}` : filedWords(c.filed_at)}: nothing in it counts as to do` : c.before_tracking ? "Before tracking: only the lines to explain count" : "";
     return note ? ovNote(all ? `${c.code} · ${note}` : note) : "";
   }).join("");
   return ovStrip(links + notes);
