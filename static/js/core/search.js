@@ -195,14 +195,17 @@ function cpPaint() {
     CP.rows = groups.flatMap(g => g.rows);
     if (CP.sel >= CP.rows.length) CP.sel = CP.rows.length ? CP.rows.length - 1 : 0;
     html = groups.map((g, gi) => `<div role="group" aria-labelledby="cp-g-${gi}" class="cp-group"><span id="cp-g-${gi}" class="cp-glabel">${esc(g.label)}</span>${g.rows.map(r => cpRowHtml(r, n++)).join("")}</div>`).join("");
-    const narrowed = CP.mo === "this" || CP.co !== "all";
-    if (q && !CP.rows.length) {
+    const narrowed = CP.mo === "this" || CP.co !== "all", unknown = q && CP.res?.scope?.unknown;
+    if (unknown) {  // a company or month not in the records: nothing was searched, and it says so (review R26)
+      after = `<div class="cp-state" role="alert">${icon("alert", "cp-big")}<b>Nothing was searched</b><span class="note">${esc(unknown)}</span>`
+        + `<button type="button" class="ghost" data-cp-widen="1">Search all months and companies</button></div>`;
+    } else if (q && !CP.rows.length) {
       after = `<div class="cp-state">${icon("search", "cp-big")}<b>Nothing matches “${esc(q)}”</b><span class="note">Searched ${esc(label)}. Try a payee, an amount, a PV number, a file name or a page name.</span>`
         + `${narrowed ? `<button type="button" class="ghost" data-cp-widen="1">Search all months and companies</button>` : ""}</div>`;
     } else if (q && found > CP.rows.length) {
       after = `<div class="cp-more">Showing ${CP.rows.length} of ${found}${more ? "+" : ""} results, at most ${CP_PER} of each kind. Type more to narrow them, or choose one month or one company.</div>`;
     }
-    status = CP.rows.length ? `${CP.rows.length} result${CP.rows.length === 1 ? "" : "s"} in ${label}` : `No results in ${label}`;
+    status = unknown ? `Nothing was searched. ${unknown}` : CP.rows.length ? `${CP.rows.length} result${CP.rows.length === 1 ? "" : "s"} in ${label}` : `No results in ${label}`;
   }
   box.innerHTML = html;
   if (extra) extra.innerHTML = after;
