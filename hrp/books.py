@@ -67,10 +67,14 @@ def _split(net):
 
 
 class _Books:
-    """Everything one company's reports read, loaded once: the chart, the openings and the current lines."""
+    """Everything one company's reports read, loaded once: the chart, the openings and the current lines. Nothing changes
+    it after it is loaded, so a report with several columns (Profit and loss by month, the Overview charts) loads it once
+    and works out every column from it, and what an account's control, kind and the profit and loss accounts are is
+    worked out once per account and kept (review R16)."""
 
     def __init__(self, con, eid):
         self.con, self.eid = con, eid
+        self._controls, self._kinds, self._pl = {}, {}, None
         ent = con.execute("SELECT * FROM entities WHERE id = ?", (eid,)).fetchone()
         self.uses_sql = ent is None or ent["uses_sql"] is None or bool(ent["uses_sql"])
         self.fy_setting = fy_start_of(con, eid)
@@ -115,6 +119,11 @@ class _Books:
 
     def control(self, code):
         """The control account a customer's or supplier's code rolls up into, or None for an account of its own."""
+        if code not in self._controls:
+            self._controls[code] = self._control(code)
+        return self._controls[code]
+
+    def _control(self, code):
         ctl = self.ch.control(code)
         if ctl and ctl != _key(code):
             return ctl
@@ -128,6 +137,11 @@ class _Books:
 
     def kind(self, code):
         """'pl', 're', 'bs', or None when the chart doesn't say. A customer's or supplier's code is its control's kind."""
+        if code not in self._kinds:
+            self._kinds[code] = self._kind(code)
+        return self._kinds[code]
+
+    def _kind(self, code):
         k = self.ch.kind(code)
         if k is None and self.control(code):
             k = self.ch.kind(self.control(code))
@@ -145,7 +159,9 @@ class _Books:
         return out
 
     def pl_codes(self):
-        return sorted(c for c in self.codes() | set(self.ch.accounts) if self.kind(c) == "pl")
+        if self._pl is None:
+            self._pl = sorted(c for c in self.codes() | set(self.ch.accounts) if self.kind(c) == "pl")
+        return list(self._pl)
 
     # ---------- dates ----------
 
@@ -498,15 +514,17 @@ def _coverage_notes(con, B, d_from, d_to):
 
 # ---------- the trial balance ----------
 
-def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
+def trial_balance(con, eid, d_from=None, d_to=None, rollup=False, B=None):
     """The trial balance for a period: per account, its opening (the balance before d_from), its period debits and
     credits, what a year start inside the period moved (profit and loss into retained earnings), and its closing (the
     balance after d_to), each balance in debit and credit columns, with grand totals that must balance. rollup: each
     customer's and supplier's code added into its control account, as SQL prints its trial balance. Amounts in sen.
     Returns {from, to, fy_start, rollup, accounts: [...], totals, balanced, state, notes, openings: [{as_of, how, accounts}]}.
     state: 'balanced', 'unbalanced', 'unknown' (an opening is missing, so the totals can't be added up) or 'empty' (no
-    account has a balance or a line in the period)."""
-    B = _Books(con, eid)
+    account has a balance or a line in the period). B: the company's books already loaded by the report asking (one
+    load for all its columns), else they are loaded here."""
+    if B is None:
+        B = _Books(con, eid)
     d_from, d_to = _tb_period(B, d_from, d_to)
     after = _next(d_to)
     rows, notes, unknown, unclassified, jumps, starts = {}, [], [], [], [], {}

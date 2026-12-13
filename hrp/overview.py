@@ -244,9 +244,10 @@ def pl(con, e, month, today):
     eid, first, last = e["id"], _first(month), _last(month)
     upto = min(last, to)
     left_out = set()
+    B = books._Books(con, eid)  # read once for both figures (review R16)
 
     def fig(a, b):
-        got = finstatements.profit_and_loss(con, eid, a, b)
+        got = finstatements.profit_and_loss(con, eid, a, b, B=B)
         left_out.update(got["check"]["left_out"])
         return got["figures"]["after_tax"][0]
     month_sen = fig(first, upto) if upto >= first else None
