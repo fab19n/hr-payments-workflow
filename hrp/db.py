@@ -736,8 +736,11 @@ def records_version():
     no records.db yet."""
     if not DB_PATH.exists():
         return 0
-    s = sqlite3.connect(DB_PATH.resolve().as_uri() + "?mode=ro", uri=True)
+    # The plain path, not a file: URI: a records folder on a network share (\\server\share, or a mapped drive, which
+    # resolves to one) has no URI SQLite takes (review R32 follow-up). query_only keeps it from writing anything.
+    s = sqlite3.connect(str(DB_PATH))
     try:
+        s.execute("PRAGMA query_only = ON")
         return s.execute("PRAGMA user_version").fetchone()[0]
     finally:
         s.close()

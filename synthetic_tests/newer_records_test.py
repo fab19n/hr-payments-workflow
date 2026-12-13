@@ -6,7 +6,8 @@ Checked here:
     a newer version of HR Payments. Install that version or newer before opening them."), and the records file, the
     voucher numbers' note and the records folder are byte for byte as they were;
   - main() prints that message and doesn't start the app;
-  - records at exactly the updates this program knows start as before, and a new records folder too.
+  - records at exactly the updates this program knows start as before, and a new records folder too;
+  - records on a network share (a UNC path, as a mapped drive resolves to) start every time, not only the first.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.newer_records_test
 """
@@ -89,6 +90,27 @@ s.close()
 db.init()
 check("records at the updates this program knows start as before", sqlite3.connect(config.DB_PATH).execute(
     "PRAGMA user_version").fetchone()[0] == N)
+
+# A records folder on a network share (\\server\share, or a mapped drive, which resolves to one): the version check
+# used to build a file: URI SQLite refuses ("invalid uri authority"), so every start after the first failed. Reached
+# here through the machine's own administrative share of this made-up folder.
+unc = Path("\\\\127.0.0.1\\" + str(tmp)[0] + "$" + str(tmp)[2:])
+if unc.exists():
+    keep = db.DB_PATH
+    db.DB_PATH = unc / "records.db"
+    try:
+        db.init()
+        db.init()
+        shared = None
+    except Exception as ex:
+        shared = ex
+    finally:
+        db.DB_PATH = keep
+    check("records on a network share (UNC path) start, and start again", shared is None, repr(shared))
+    check("...read at every update this program knows", sqlite3.connect(config.DB_PATH).execute(
+        "PRAGMA user_version").fetchone()[0] == N)
+else:
+    print("skip records on a network share: this machine's administrative share isn't reachable")
 
 readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
 check("the README lists this test", "newer_records_test" in readme)

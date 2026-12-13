@@ -75,7 +75,8 @@ the backup goes to OneDrive.
 
 Records saved by a newer version of HR Payments (a backup made on a PC with a later version, or after going back to an
 older program) are never opened by an older one: start-up stops and says "These records were updated by a newer version
-of HR Payments. Install that version or newer before opening them.", and changes nothing in the records folder.
+of HR Payments. Install that version or newer before opening them.", and changes nothing in the records folder. The
+check reads the records the same way wherever the records folder is, a network share or a mapped drive included.
 
 ## The Overview and what to do next
 
