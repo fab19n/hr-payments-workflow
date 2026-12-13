@@ -693,11 +693,12 @@ def keep_pay_type(con, pid):
     line on it has none (the line was made while the payment was another type), the line takes the payment's type. A pay amount
     then never sits on a type that is not pay, so it stays out of the Overview's figures when the payment is removed or the
     line is copied on (budget.is_pay_row goes by the line's stored type once there is no payment). The other way round the
-    line keeps its pay type (_linked_category). A line of a filed month is left as it is (review R17)."""
+    line keeps its pay type (_linked_category). This is done in a filed month too (review R17 follow-up): it is for privacy
+    and changes no figure of the budget."""
     p = con.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
-    if not (p and ln and p["category"]) or filed(con, ln["entity_id"], ln["month"]):
-        return  # a filed month's budget never changes (review R17)
+    if not (p and ln and p["category"]):
+        return
     R = rulebook.get(con)
     if (R.pay_type(p["category"], p["month"], p["entity_id"])
             and not (ln["category"] and R.pay_type(ln["category"], ln["month"], p["entity_id"]))):
@@ -725,15 +726,15 @@ def delete_payments(con, pids, why=None):
 def _mark_payment_gone(con, pid):
     """Before payment pid is deleted: its line is marked payment_removed (it stays, counting nothing, and says so), except
     a line the app linked to it by itself (linked_auto, link_payment), which goes back to how it was before: unlinked and
-    counted, as the Undo of a payment added by hand expects. A line of a month marked as filed is left alone (review R17):
-    a filed month's budget never changes, for any company, so it keeps its amount, type and words, and only its link to the
-    payment goes (budget_lines.payment_id is ON DELETE SET NULL)."""
+    counted, as the Undo of a payment added by hand expects. In a month marked as filed (review R17), for any company, every
+    line is marked payment_removed, the one the app linked too, and keeps its amount, words and type: a filed budget never
+    shows a payment that is gone as still to pay, so a paid line still counts nothing and its figures stay as they were."""
     if not marks(con):
         return
     ln = con.execute("SELECT * FROM budget_lines WHERE payment_id = ?", (pid,)).fetchone()
-    if not ln or filed(con, ln["entity_id"], ln["month"]):
-        return  # a filed month's line is left as it is (review R17): only its link to the payment goes, as the records must
-    if ln["linked_auto"] == pid:
+    if not ln:
+        return
+    if ln["linked_auto"] == pid and not filed(con, ln["entity_id"], ln["month"]):
         # Its type and recurring payment as they were before the link; but a pay type it has now stays (keep_pay_type, just
         # run, may have given it the payment's): its amount is then never shown as a bill's.
         was = json.loads(ln["linked_auto_was"] or "{}")

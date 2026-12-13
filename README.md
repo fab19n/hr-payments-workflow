@@ -222,8 +222,10 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    the budget as at that day and never moves the balance. When a payment is deleted its budget line stays, marked "Payment
    removed: not counted", until it is linked again or deleted (lines that lost their payment before this was in place are
    marked so by update 44, from the audit trail, except in a month marked as filed, and History notes them); in a month
-   marked as filed the line is left as it was (its amount, words and type), for every company, as a filed month locks its
-   budget, and retyping such a payment leaves its line's type alone too; a payment added by hand, from a bank line or from SQL is
+   marked as filed, for every company, the line keeps its amount, words and type and is marked "Payment removed: not
+   counted" too (the one the app linked by itself as well, never put back as a counted line), so money already paid never
+   shows as still to pay and the Overview's bills never become one person's pay; retyping such a payment to a pay type
+   gives its line that pay type, as in any month, which changes no figure of the budget; a payment added by hand, from a bank line or from SQL is
    linked by itself to the one budget line it matches (same description, or same recurring payment when it is that
    recurring payment's one payment of the month; same currency) when that line is on no payment, and undoing the payment
    puts the line back as it was. **Set up budget** in a month after one with a budget copies its lines (a line marked "Payment removed: not counted" is
