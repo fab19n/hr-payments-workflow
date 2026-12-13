@@ -1446,6 +1446,7 @@ td.rc-inflow { color: var(--ok); }
 .sq-plate.warn { background: var(--warn-soft); color: var(--warn); --glyph-tint: var(--tint-warn); }
 .sq-plate.mute { background: var(--mute-soft); color: var(--muted); --glyph-tint: var(--tint-mute); }
 .sq-note { margin: 0; padding: 12px 20px; color: var(--ink-2); font-size: 13px; }
+.sq-cut { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 20px; color: var(--ink-2); font-size: 13px; }
 .sq-none { display: flex; align-items: center; gap: 10px; padding: 20px; color: var(--ink-2); }
 .sq-none .glyph { width: 20px; height: 20px; }
 .sq-none.ok .glyph { color: var(--ok); --glyph-tint: var(--tint-ok); }

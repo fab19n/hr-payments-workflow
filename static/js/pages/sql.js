@@ -411,10 +411,18 @@ function sqEntriesHtml(d) {
   const waiting = d.unlinked.filter(u => !u.correction && !changedIds.has(u.id)), corrections = d.unlinked.filter(u => u.correction && !changedIds.has(u.id));
   state.sqlCorrections = corrections.map(u => u.id);
   const before = d.before_tracking || [], replaced = d.superseded || [];
-  const w = listRows("sql", waiting, sqlText), c = listRows("sql", corrections, sqlText), lk = listRows("sql", d.linked, sqlText), ig = listRows("sql", d.ignored, sqlText),
+  // Only the newest linked entries are sent (review R10): a search also lists those the server found beyond them.
+  const found = q && S.found?.q === q ? S.found : null, have = new Set(d.linked.map(x => x.id));
+  const linkedAll = found ? [...d.linked, ...found.linked.filter(x => !have.has(x.id))] : d.linked;
+  const linkedTotal = Math.max(d.totals?.linked ?? 0, d.linked.length), cut = linkedTotal > d.linked.length;
+  const w = listRows("sql", waiting, sqlText), c = listRows("sql", corrections, sqlText), lk = listRows("sql", linkedAll, sqlText), ig = listRows("sql", d.ignored, sqlText),
     bf = listRows("sql", before, sqlText);
-  const total = waiting.length + corrections.length + d.linked.length + d.ignored.length + before.length, shown = w.length + c.length + lk.length + ig.length + bf.length;
+  const total = waiting.length + corrections.length + linkedTotal + d.ignored.length + before.length, shown = w.length + c.length + lk.length + ig.length + bf.length;
   setCount("sql", shown, total); S.count = [shown, total];
+  S.countNote = found && found.n > found.linked.length ? ` (the first ${found.linked.length.toLocaleString("en-MY")} of ${found.n.toLocaleString("en-MY")} linked entries found are listed: type more words to narrow it)`
+    : q && cut && !found ? " (searching the older linked entries…)" : "";
+  const cutNote = cut ? `<div class="sq-cut" role="note"><span>Showing the newest ${d.linked.length.toLocaleString("en-MY")} of ${linkedTotal.toLocaleString("en-MY")} linked entries. The search above finds the older ones too.</span>
+      <button type="button" class="ghost small" id="sq-more-linked" data-sq-more="linked">Show ${Math.min(SQ_PAGE, linkedTotal - d.linked.length).toLocaleString("en-MY")} more</button></div>` : "";
   // Entries of the import just made are marked, so they can be found in the lists.
   const fresh = S.done?.kind === "import" ? d.imports[0]?.id : null, isNew = x => fresh != null && x.import_id === fresh;
   const desc = (x, pills = []) => `${esc(x.description)}${x.payee ? `<div class="note small">${esc(x.payee)}</div>` : ""}${sqlCodes(x)}<div class="sq-pills">${[isNew(x) ? `<span class="pill">Just imported</span>` : "", linesPill(d.lines, x), ...pills].join("")}</div>`;
@@ -445,11 +453,11 @@ function sqEntriesHtml(d) {
         ${c.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl sq-utbl">${th(`<th>Link to</th>`, `<th>Or</th>`)}<tbody>${c.map(unRow).join("")}</tbody></table></div>` : sqNone("search", "mute", "No entry matches.")}` : ""}
     </section>`;
   const open = k => state.sqlOpen[k] === true || (state.sqlOpen[k] !== false && !!q && (k === "linked" ? lk : k === "ignored" ? ig : bf).length > 0);
-  const linked = sqFold("linked", "link", "ok", "Linked to payments", d.linked.length, open("linked"),
-    lk.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th(sortTh("sql", "pay", "Payment"), `<th><span class="sr-only">Action</span></th>`)}<tbody>
+  const linked = sqFold("linked", "link", "ok", "Linked to payments", linkedTotal.toLocaleString("en-MY"), open("linked"),
+    cutNote + (lk.length ? `<div class="tbl-wrap sq-tw"><table class="sq-tbl">${th(sortTh("sql", "pay", "Payment"), `<th><span class="sr-only">Action</span></th>`)}<tbody>
       ${lk.map(x => `<tr><td class="mono sq-no">${escNb(x.doc_no)}</td><td class="nowrap">${shortDate(x.doc_date)}</td><td>${desc(x)}</td>${amt(x)}
         <td><b>${esc(x.payment_desc)}</b> <span class="muted">(${monthName(x.payment_month)})</span></td><td class="sq-act"><button type="button" class="ghost small" data-sql-unlink="${x.id}" aria-label="Unlink ${esc(x.doc_no)}">Unlink</button></td></tr>`).join("")}</tbody></table></div>`
-      : sqNone(d.linked.length ? "search" : "inbox", "mute", d.linked.length ? "No entry matches." : "None yet."),
+      : sqNone(d.linked.length ? "search" : "inbox", "mute", d.linked.length ? (q && cut && !found ? "Searching the older linked entries…" : "No entry matches.") : "None yet.")),
     "Linked to the wrong payment? Unlink it: it goes back to the list above, and the payment's amount and paid date go back to what they were. A payment made from the voucher with Create payment, with nothing added since, is removed.");
   // Under Ignored, one confirmed as deleted in SQL says so, with the day it was confirmed.
   const ignored = d.ignored.length ? sqFold("ignored", "archive", "mute", "Ignored", d.ignored.length, state.sqlOpen.ignored !== false,
@@ -468,7 +476,26 @@ function sqEntriesHtml(d) {
 }
 function sqPaintCount() {
   const el = $("#sq-count"), [n, m] = sqState().count;
-  if (el) el.textContent = listState("sql").q.trim() ? `Showing ${n} of ${m} SQL entries` : `${m} SQL ${m === 1 ? "entry" : "entries"}`;
+  if (el) el.textContent = listState("sql").q.trim() ? `Showing ${n} of ${m.toLocaleString("en-MY")} SQL entries${sqState().countNote || ""}` : `${m.toLocaleString("en-MY")} SQL ${m === 1 ? "entry" : "entries"}`;
+}
+// The page is sent the newest SQ_PAGE linked entries (and journals and invoices: SQ_DOCS) at first; Show more asks for more.
+const SQ_PAGE = 300, SQ_DOCS = 200;
+// A search typed while some linked entries aren't on the page asks the server for them (review R10), a moment after the
+// typing stops; what it finds is listed with the others until the search changes.
+function sqFindLater() {
+  const S = sqState(), d = state.sqData, q = listState("sql").q.trim();
+  clearTimeout(S.findTimer);
+  if (!q || !d || (d.totals?.linked ?? 0) <= d.linked.length) { S.found = null; return; }
+  if (S.found?.q === q) return;
+  const ent = state.entity;
+  S.findTimer = setTimeout(async () => {
+    let r;
+    try { r = await api(`/api/sql/entries/find?entity=${ent}&q=${encodeURIComponent(q)}`); } catch (e) { S.countNote = ""; return toast(e.message, true); }
+    if (state.view !== "sql" || state.entity !== ent || state.sqData !== d || listState("sql").q.trim() !== q) return;
+    Object.assign(d.lines ||= {}, r.lines || {});
+    S.found = { q, linked: r.linked || [], n: r.found || 0 };
+    sqPaint("entries");
+  }, 250);
 }
 
 // Journals, customer invoices and supplier invoices kept on file: each one's checklist item, the payment or receipt
@@ -476,6 +503,9 @@ function sqPaintCount() {
 function sqDocsHtml(d) {
   const S = sqState(), fresh = S.done?.kind === "import" ? d.imports[0]?.id : null;
   const candOpts = u => `<option value="">Choose a payment…</option>${paymentOptions(d.candidates, u, S.sel[u.id] ? +S.sel[u.id] : undefined)}`;
+  const docsTotal = Math.max(d.totals?.documents ?? 0, d.documents.length);
+  const docsCut = docsTotal > d.documents.length ? `<div class="sq-cut" role="note"><span>Showing the newest ${d.documents.length.toLocaleString("en-MY")} of ${docsTotal.toLocaleString("en-MY")} journals and invoices.</span>
+      <button type="button" class="ghost small" id="sq-more-docs" data-sq-more="docs">Show ${Math.min(SQ_DOCS, docsTotal - d.documents.length).toLocaleString("en-MY")} more</button></div>` : "";
   const rows = d.documents.map(x => {
     const sub = [x.kind === "invoice" && x.doc_type !== "IV" ? x.label : "", x.payee].filter(Boolean).join(" · ");
     const linkable = x.kind === "journal" && x.bank_move != null && !x.before_tracking && !x.payment_id;
@@ -489,6 +519,7 @@ function sqDocsHtml(d) {
   }).join("");
   return `<section class="card sq-card" id="sql-docs" aria-labelledby="sql-docs-h">
     ${sqHead("sql-docs-h", "receipt", "brand", "Journals and invoices", null, "Journals, customer invoices and supplier invoices, kept on file against their checklist item. A journal that moves the bank counts in the bank reconciliation.")}
+    ${docsCut}
     <div class="tbl-wrap sq-tw"><table class="sq-tbl sq-dtbl"><thead><tr><th>Doc no.</th><th>Date</th><th>Description</th><th class="num">Amount (RM)</th><th>Checklist item</th></tr></thead><tbody>
       ${rows || `<tr><td colspan="5" class="empty">Fetch SQL's Journal Voucher and Customer Invoice listings on this page to see them here.</td></tr>`}</tbody></table></div></section>`;
 }
@@ -504,9 +535,9 @@ async function viewSql(main) { return pageDraw("main", page => sqlDraw(page, mai
 async function sqlDraw(page, main) {
   const e = ent();
   if (!e.uses_sql) { main.innerHTML = unusedCard("sql", e); return; }  // render() shows this card before; kept for a direct call
-  const d = await page.read(api(`/api/sql/entries?entity=${state.entity}`));
-  state.sqData = d;
   const S = sqState();
+  const d = await page.read(api(`/api/sql/entries?entity=${state.entity}${S.showLinked ? `&show_linked=${S.showLinked}` : ""}${S.showDocs ? `&show_docs=${S.showDocs}` : ""}`));
+  state.sqData = d; S.found = null;
   // A question asked before (Create payments for all, Ignore all) never comes back armed; an import's result stays only while
   // the page is drawn again after it (also by a Try again after that failed), not when it is opened again from another page
   // (dropped on the way in, core/router.js applyPlace; here, when this page was not drawn whole and this is no reading back).
@@ -530,8 +561,8 @@ async function sqlDraw(page, main) {
   // A listing pasted but not imported yet stays, with links picked by hand, while you tidy the entries below.
   const box = $("#sqlPaste");
   if (box) box.value = state.sqlPaste[state.entity] || "";
-  LIST_REDRAW.sql = () => { const el = $("#sqlEntries"); if (el && state.sqData) el.innerHTML = sqEntriesHtml(state.sqData); sqPaintCount(); };
-  sqPaintCount();
+  LIST_REDRAW.sql = () => { const el = $("#sqlEntries"); if (el && state.sqData) el.innerHTML = sqEntriesHtml(state.sqData); sqPaintCount(); sqFindLater(); };
+  sqPaintCount(); sqFindLater();
   if (S.arrive) { S.arrive = false; sqArrive(); }
 }
 
@@ -771,7 +802,7 @@ async function sqAsk(what) {
   return kept ? afterSaved(render) : render({ unsure });
 }
 // The entry an action is on, from what the page last read.
-const sqEntry = id => { const d = state.sqData; return d ? [...d.unlinked, ...(d.documents || []), ...(d.before_tracking || []), ...d.linked, ...d.ignored].find(x => x.id === id) || null : null; };
+const sqEntry = id => { const d = state.sqData; return d ? [...d.unlinked, ...(d.documents || []), ...(d.before_tracking || []), ...d.linked, ...(sqState().found?.linked || []), ...d.ignored].find(x => x.id === id) || null : null; };
 // Undo of a link: the server unlinks, and removes the payment only when it is just what Create payment made with nothing on
 // it since (no bank line matched, no document); the toast says which happened.
 // These keep their own routes, with no time limit (slice 10 kept them); the trail keeps the reason they were undone.
@@ -867,6 +898,12 @@ document.addEventListener("click", async ev => {
     if (ds.sqFold) {
       state.sqlOpen[ds.sqFold] = t.getAttribute?.("aria-expanded") !== "true";
       sqPaint(ds.sqFold === "own" ? "checks" : "entries"); return $(`#sq-fold-${ds.sqFold}`)?.focus?.();
+    }
+    if (ds.sqMore) {  // Show more: the page is read again with more of the list, and the focus stays on the list
+      const S = sqState(), k = ds.sqMore === "docs" ? "showDocs" : "showLinked", d = state.sqData;
+      S[k] = (k === "showDocs" ? d.documents.length + SQ_DOCS : d.linked.length + SQ_PAGE);
+      await render();
+      return ($(`#sq-more-${ds.sqMore}`) || $(ds.sqMore === "docs" ? "#sql-docs-h" : "#sq-fold-linked"))?.focus?.();
     }
     if (ds.sqAsk) return await sqAsk(ds.sqAsk);
     if (ds.sqJump) return sqJump(ds.sqJump);

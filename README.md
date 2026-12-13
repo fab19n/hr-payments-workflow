@@ -306,6 +306,10 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    a second time; one that more than one payment could be (two estimates it fits as well as one another included, or
    whose payment another voucher matches) makes nothing and is named for you to choose its payment with **Link**; one
    whose payment is in a filed month is held, as **Link** refuses it there; the rest each make a payment.
+   The SQL page lists the newest 300 entries linked to payments and the newest 200 journals and invoices, and says so
+   ("Showing the newest 300 of 1,240 linked entries"), with **Show more** for the next ones. Its search (**Find an SQL
+   entry**) also asks the app for linked entries not shown, so an older voucher is still found by its number, words,
+   amount or payment.
 
    **Printed invoices** (`hrp/invoicepdf.py`): each customer invoice, debit note and credit note, and each payment voucher
    with a self-billed e-Invoice, has a button in the Print column of the e-Invoices page that opens it as a PDF laid out as SQL Account prints it,

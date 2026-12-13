@@ -1,4 +1,5 @@
 """Local web app. Listens on 127.0.0.1 only, so nothing outside this PC can reach it."""
+import calendar
 import functools
 import io
 import json
@@ -2759,10 +2760,63 @@ def _voucher_type(c, description, chosen=None):
     return valid_cat(c, chosen or _guess_category(description, c), "out")
 
 
+SQL_LINKED_SHOWN, SQL_DOCS_SHOWN = 300, 200  # the newest linked entries and journals/invoices the SQL page shows at first
+SQL_SHOW_MAX = 100000
+
+
+def _shown(name, default):
+    """How many rows a list of the SQL page asks for (Show more raises it), at least the default."""
+    try:
+        return max(default, min(int(request.args.get(name) or default), SQL_SHOW_MAX))
+    except ValueError:
+        return default
+
+
+def _sql_linked(c, eid, limit=None):
+    """The SQL entries linked to payments, newest first (at most limit), each with its payment's description and month."""
+    return rows(c.execute(
+        """SELECT s.*, p.description AS payment_desc, p.month AS payment_month FROM sql_entries s JOIN payments p ON p.id = s.payment_id
+           WHERE s.entity_id = ? ORDER BY s.doc_date DESC, s.id DESC""" + (" LIMIT ?" if limit else ""), (eid, limit) if limit else (eid,)))
+
+
+def _sql_text(x):
+    """The words the SQL page's search finds an entry by (its sqlText, the same pieces), in lower case."""
+    a = x.get("amount")
+    amt = ""
+    if a is not None:
+        v = abs(float(a))
+        amt = f"{v:.2f} {v:,.2f}" + (f" -{v:.2f} -{v:,.2f} \u2212{v:.2f} \u2212{v:,.2f}" if a < 0 else f" +{v:.2f} +{v:,.2f}" if a > 0 else "")
+    d = x.get("doc_date") or ""
+    nice = f"{int(d[8:10])} {calendar.month_abbr[int(d[5:7])]} {d[:4]}" if len(d) >= 10 else ""
+    parts = [x.get("doc_no"), nice, d, x.get("description"), x.get("payee"), x.get("code"), x.get("cheque_no"), x.get("payment_method"),
+             amt, "money in" if x.get("direction") == "in" else "", x.get("payment_desc"),
+             db.month_label(x["payment_month"]) if x.get("payment_month") else "", "e-invoice" if x.get("einvoice") else ""]
+    return " ".join(str(p) for p in parts if p not in (None, "")).lower()
+
+
+@app.get("/api/sql/entries/find")
+def sql_entries_find():
+    """The SQL page's search over every entry linked to a payment, not only the newest shown (review R10): each word typed
+    must be in the entry's words, in any order. At most SQL_LINKED_SHOWN rows, newest first, with how many were found
+    and their account lines. Reads only."""
+    c = con()
+    eid = request.args["entity"]
+    words = (request.args.get("q") or "").lower().split()
+    if not words:
+        return jsonify({"q": "", "linked": [], "found": 0, "lines": {}})
+    every = _sql_linked(c, eid)
+    _journal_moves(c, eid, every, as_amount=True)
+    hits = [x for x in every if all(w in _sql_text(x) for w in words)]
+    out = hits[:SQL_LINKED_SHOWN]
+    return jsonify({"q": request.args.get("q"), "linked": out, "found": len(hits),
+                    "lines": ledger.entry_lines(c, int(eid), out)})
+
+
 @app.get("/api/sql/entries")
 def sql_entries():
     c = con()
     eid = request.args["entity"]
+    show_linked, show_docs = _shown("show_linked", SQL_LINKED_SHOWN), _shown("show_docs", SQL_DOCS_SHOWN)
     imports = rows(c.execute("SELECT * FROM sql_imports WHERE entity_id = ? ORDER BY id DESC LIMIT 20", (eid,)))
     e = entity(c, eid)
     # Entries of months before the first month tracked are kept in the books mirror but not asked about: they are
@@ -2778,10 +2832,14 @@ def sql_entries():
         """SELECT s.*, t.title AS task_title, t.month AS task_month, p.description AS payment_desc
            FROM sql_entries s LEFT JOIN tasks t ON t.id = s.task_id LEFT JOIN payments p ON p.id = s.payment_id
            WHERE s.entity_id = ? AND s.kind IN ('journal', 'invoice') AND s.status <> 'ignored'
-           ORDER BY s.doc_date DESC LIMIT 200""", (eid,))))
-    on_payments = rows(c.execute(
-        """SELECT s.*, p.description AS payment_desc, p.month AS payment_month FROM sql_entries s JOIN payments p ON p.id = s.payment_id
-           WHERE s.entity_id = ? ORDER BY s.doc_date DESC, s.id DESC LIMIT 300""", (eid,)))
+           ORDER BY s.doc_date DESC LIMIT ?""", (eid, show_docs))))
+    on_payments = _sql_linked(c, eid, show_linked)
+    # Only the newest are listed (review R10): the page says how many of how many, and its search asks the server
+    # (/api/sql/entries/find) for the linked ones not shown.
+    totals = {"linked": c.execute("SELECT COUNT(*) FROM sql_entries s JOIN payments p ON p.id = s.payment_id WHERE s.entity_id = ?",
+                                  (eid,)).fetchone()[0],
+              "documents": c.execute("""SELECT COUNT(*) FROM sql_entries WHERE entity_id = ? AND kind IN ('journal', 'invoice')
+                                        AND status <> 'ignored'""", (eid,)).fetchone()[0]}
     for x in other:  # a journal pasted again after a change in SQL is a new row: say when its number is already linked
         x["before_tracking"] = db.entry_before_tracking(e, x["description"], x["doc_date"])
         x["label"] = sqlimport.doc_label(x["doc_type"], x["kind"])  # a supplier's invoice named as one
@@ -2838,7 +2896,7 @@ def sql_entries():
                     "changed": changed, "superseded": replaced,
                     "candidates": cands, "documents": other, "einvoices": einv,
                     "myinvois": {k: v for k, v in mi.items() if k != "by_entry"} if mi else None,
-                    "linked": on_payments, "ignored": ignored, "lines": lines,
+                    "linked": on_payments, "ignored": ignored, "lines": lines, "totals": totals,
                     "ledger": {"reads": reads, "orphans": orphans},
                     "invoice_print": {"missing": invoicepdf.missing_settings(c, e), "months": invoicepdf.print_months(c, me),
                                       "fonts": invoicepdf.font_notes(), "too_long": invoicepdf.setup_cuts(c, e)}
