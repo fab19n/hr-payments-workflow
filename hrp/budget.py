@@ -831,8 +831,16 @@ def _copy(con, eid, month, prev):
     payment (the matched payment's; the line's own when there is none or it was added by hand) when that has either, else
     the previous line's (_own_figures: not when they are another recurring payment's), and keeps the line's own budget
     section. A line whose recurring payment now pays in another currency follows it: in that currency, linked to it, and
-    budgeted at what it is to pay (its old amount was in the other currency), as History says."""
-    old = lines(con, eid, prev)
+    budgeted at what it is to pay (its old amount was in the other currency), as History says. A line whose payment was
+    removed ("Payment removed: not counted") is left out (review R18): it counts nothing, and its warning is the month
+    before's alone.
+    Returns how many lines were copied."""
+    every = lines(con, eid, prev)
+    old = [ln for ln in every if ln["payment_id"] or not removed(ln)]
+    if len(old) < len(every):
+        n = len(every) - len(old)
+        db.log(con, f"Budget {db.month_label(month)}: {n} line{'s' if n > 1 else ''} of {db.month_label(prev)} whose payment was "
+                    f"removed {'were' if n > 1 else 'was'} not copied")
     month_pays = _out_payments(con, eid, month)
     free = list(month_pays)
     match = _match(old, free, lambda ln: next_month_text(ln["description"]).strip().lower(), month_pays)
@@ -852,8 +860,6 @@ def _copy(con, eid, month, prev):
             db.log(con, f"Budget {db.month_label(month)}: {ln['description'] or 'a line'} follows its payment into {currency}, "
                         f"budgeted at {'no amount yet' if amount is None else db.money(amount, currency)} "
                         f"(it was {'no amount' if ln['amount'] is None else db.money(ln['amount'], ln['currency'])} in {db.month_label(prev)})")
-        if not pay and removed(ln):  # its payment was removed and none matches now: it still counts nothing
-            con.execute("UPDATE budget_lines SET payment_removed = ? WHERE id = ?", (ln["payment_removed"], lid))
     return len(old)
 
 
