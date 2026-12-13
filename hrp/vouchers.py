@@ -15,6 +15,14 @@
 - The highest number given in each series is kept in voucher_series, and also in voucher-numbers.json in the records
   folder beside records.db (note_file, after every save that gives one). db.init counts on from the higher of the two
   (count_on), so a records.db restored from a backup never gives a number again.
+- Each backup holds that note too, as BACKUP_NAME (review R6): the higher of the records folder's note and the snapshot's
+  own series. Copied back beside records.db when a backup is restored, start-up folds it into FILE (the higher number of
+  each series wins, so an older backup never lowers a newer note) and removes it. When FILE is missing but the records
+  have given numbers (records.db restored without it, onto a new PC say), start-up warns in the log and the Backup page
+  says so (before_start, missing_note).
+- With a backup folder set (Setup's backup_dir, off this PC), FILE is also written there each time it rises, so numbers
+  given after the last backup are known off this PC too. Start-up, and setting the folder, take the higher of it as well
+  (a new PC that restores an older backup and is given the same backup folder counts on from it).
 - Our number is ours only: it is never written into payments.sql_ref and never used to link SQL entries (SQL's own
   numbers look the same).
 - Companies kept here get no number.
@@ -22,13 +30,19 @@
   these again too; start-up puts back one that is missing (ensure).
 """
 import json
+import logging
 import os
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 from .config import DATA_DIR
 
+log = logging.getLogger(__name__)
 FILE = DATA_DIR / "voucher-numbers.json"
+BACKUP_NAME = "voucher-numbers (from backup).json"  # its name in a backup zip, and when copied back beside records.db
+NOTE_WORDS = ("The highest voucher number given in each series (company id|kind|YYMM). "
+              "Kept beside records.db so a restored backup never gives a number twice.")
 NOW = "strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')"  # as db.now()
 GONE = "Removed (no reason recorded)"
 
@@ -228,15 +242,139 @@ def note_file(con):
             have[k], up = r[3], True
     if not up:
         return
-    tmp = FILE.with_name(FILE.name + ".tmp")
+    _write(have)
+
+
+def _folder_note():
+    """The copy of FILE in the backup folder (Setup's backup_dir), or None when no folder is set."""
+    from .config import SETTINGS
+    folder = SETTINGS.get("backup_dir")
+    return Path(folder) / FILE.name if folder else None
+
+
+def _put(path, have):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps({"note": NOTE_WORDS, "series": dict(sorted(have.items()))}, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _write(have):
+    """FILE holds have ({key: highest}) from now on, and so does its copy in the backup folder when one is set. Failing
+    to write either never stops a save. Returns whether FILE was written."""
+    global _cache
     try:
-        tmp.write_text(json.dumps({"note": "The highest voucher number given in each series (company id|kind|YYMM). "
-                                           "Kept beside records.db so a restored backup never gives a number twice.",
-                                   "series": dict(sorted(have.items()))}, indent=1), encoding="utf-8")
-        os.replace(tmp, FILE)
-        _cache = have
+        _put(FILE, have)
+        _cache = dict(have)
     except OSError:
-        pass
+        return False
+    there = _folder_note()
+    if there:
+        try:
+            # never lowered: the folder's copy may hold numbers this records folder hasn't taken yet (a new PC starting)
+            theirs = _series_of(there.read_text(encoding="utf-8")) if there.exists() else {}
+            both = {k: max(v, have.get(k, 0)) for k, v in theirs.items()}
+            if any(have.get(k, 0) > v for k, v in theirs.items()) or set(have) - set(theirs):
+                _put(there, {**have, **both})
+        except OSError:
+            pass  # the folder may be offline: the records folder's note and the records still hold it
+    return True
+
+
+def _series_of(text):
+    """{key: highest} from a note's text; {} when it can't be read."""
+    try:
+        got = json.loads(text).get("series", {})
+        return {k: int(v) for k, v in got.items() if isinstance(k, str) and isinstance(v, int)}
+    except (ValueError, AttributeError, TypeError):
+        return {}
+
+
+def backup_note(snap):
+    """The note a backup holds (as BACKUP_NAME): for each series the higher of the records folder's note and the
+    snapshot's own voucher_series (snap: a connection to it)."""
+    have = dict(_read())
+    try:
+        for eid, kind, period, last in snap.execute("SELECT entity_id, kind, period, last_no FROM voucher_series"):
+            k = _key(eid, kind, period)
+            have[k] = max(have.get(k, 0), last or 0)
+    except sqlite3.Error:
+        pass  # a snapshot from before update 50
+    return json.dumps({"note": NOTE_WORDS + " Copied from a backup: when it is put back beside records.db, the app counts on "
+                                            "from the higher of it and the records.", "series": dict(sorted(have.items()))}, indent=1)
+
+
+def take_other_notes():
+    """At start-up (and when the backup folder is set): the note of a restored backup (BACKUP_NAME beside records.db,
+    then removed) and the copy in the backup folder (kept) folded into FILE, the higher number of each series winning.
+    Returns how many series it raised in FILE."""
+    copy, there = FILE.with_name(BACKUP_NAME), _folder_note()
+    theirs = {}
+    for path in (copy, there):
+        try:
+            if path and path.exists():
+                for k, v in _series_of(path.read_text(encoding="utf-8")).items():
+                    theirs[k] = max(theirs.get(k, 0), v)
+        except OSError:
+            pass
+    have = dict(_read())
+    up = {k: v for k, v in theirs.items() if v > have.get(k, 0)}
+    have.update(up)
+    if up and not _write(have):
+        return 0  # the restored backup's note is kept, to be taken next time
+    if copy.exists():
+        try:
+            copy.unlink()
+        except OSError:
+            pass
+    return len(up)
+
+
+def folder_set(con):
+    """A backup folder was just set: its copy of the note is taken (take_other_notes), the note is written there, and a
+    series the records are behind in counts on from it, in the caller's save. Returns the series raised."""
+    if not ready(con):
+        return []
+    take_other_notes()
+    if _read() or FILE.exists():
+        _write(dict(_read()))
+    return _raise(con)
+
+
+_missing_at_start = None  # the warning start-up gave (before_start), said on the Backup page until the app is restarted
+
+
+def _missing_words(when):
+    return (f"{FILE.name} was missing from the records folder {when}, though voucher numbers have been given. If records.db "
+            f"was restored from a backup, close HR Payments, copy \"{BACKUP_NAME}\" from the backup into the records folder and "
+            "start it again (or set the same Backup folder as before), so no number given since that backup is given again.")
+
+
+def _gives_none_yet(con):
+    return not ready(con) or not con.execute("SELECT 1 FROM voucher_numbers LIMIT 1").fetchone()
+
+
+def before_start(con):
+    """First thing at start-up, before anything is saved (a save writes FILE afresh from the records): a restored
+    backup's note and the backup folder's copy are taken (take_other_notes), then, when FILE is still missing but the
+    records have given numbers, a warning is logged and kept for the Backup page (missing_note). Returns the warning."""
+    global _missing_at_start
+    took = take_other_notes()
+    if took:
+        log.info("Voucher numbers: %s series raised from the restored backup's note or the backup folder's", took)
+    _missing_at_start = None if FILE.exists() or _gives_none_yet(con) else _missing_words("when HR Payments started")
+    if _missing_at_start:
+        log.warning("Voucher numbers: %s", _missing_at_start)
+    return _missing_at_start
+
+
+def missing_note(con):
+    """The sentence the Backup page says when FILE was missing at start-up, or is missing now, though the records have
+    given voucher numbers (records.db restored without the records folder's note); else None."""
+    if _missing_at_start:
+        return _missing_at_start
+    if FILE.exists() or _gives_none_yet(con):
+        return None
+    return _missing_words("just now")
 
 
 def _behind(con):

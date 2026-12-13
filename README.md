@@ -64,10 +64,13 @@ the backup goes to OneDrive.
 1. Close HR Payments.
 2. Open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password. Without the password the backup
    cannot be opened.
-3. Copy `records.db`, the `documents` folder and the `company-assets` folder (the logos and signatures printed on
-   invoices) from the zip into the records folder (`C:\HR-Records`), replacing what is there (keep a copy of the old
-   folder first).
-4. Start HR Payments again.
+3. Copy `records.db`, the `documents` folder, the `company-assets` folder (the logos and signatures printed on
+   invoices) and `voucher-numbers (from backup).json` from the zip into the records folder (`C:\HR-Records`), replacing
+   what is there (keep a copy of the old folder first). Leave the folder's own `voucher-numbers.json` where it is.
+4. Start HR Payments again. It takes the higher voucher number of each series from the backup's note, the folder's own
+   `voucher-numbers.json` and the copy in the **Backup folder** (when one is set), so no voucher number is given twice.
+   On a new PC, set the same **Backup folder** as before (it holds the numbers given since the backup too). When
+   `voucher-numbers.json` is missing though numbers have been given, the start-up log and the Backup page say so.
 
 ## The Overview and what to do next
 
@@ -408,7 +411,8 @@ taking a voucher date more than one month from the payment's month (press **Add 
 never given again: removing a payment (Remove, Undo of the add, a payment taken off with its bank line or SQL entry, a
 recurring payment that no longer falls due) cancels its number, which stays on record with the payment's date, amount,
 description and why. A refused or previewed change uses none. The highest number of each series is also kept in
-`voucher-numbers.json` beside `records.db`, so a records file restored from a backup counts on from there and never gives a
+`voucher-numbers.json` beside `records.db` (and in the **Backup folder**, when one is set), and each backup holds it as
+`voucher-numbers (from backup).json`, so a records file restored from a backup counts on from there and never gives a
 number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
 never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
 sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
@@ -502,7 +506,7 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_voucher_note_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_test, budget_blank_line_test, budget_carried_page_test, budget_carried_test, budget_copy_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, masters_equivalence_test, matching_words_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_dialog_test, payment_faults_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,

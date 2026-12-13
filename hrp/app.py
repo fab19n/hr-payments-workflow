@@ -3851,8 +3851,11 @@ def _write_backup(zf, snap):
     s = sqlite3.connect(snap)
     try:
         last = s.execute("SELECT id, hash, at FROM audit_tx ORDER BY id DESC LIMIT 1").fetchone() if audit.present(s) else None
+        note = vouchers.backup_note(s)
     finally:
         s.close()
+    # the highest voucher number of each series (review R6): put back beside records.db, start-up counts on from it
+    zf.writestr(vouchers.BACKUP_NAME, note)
     zf.writestr("manifest.json", json.dumps({"made": datetime.now().isoformat(timespec="seconds"), "records_sha256": audit.file_sha256(snap),
                                              "audit_trail": {"last_entry": last[0], "hash": last[1], "at": last[2]} if last else None}, indent=2))
     # the documents, and the logos and signatures printed on invoices (company-assets), at their places in the records folder
@@ -3973,7 +3976,8 @@ def backup_status():
         name = x["file"] or ""
         x["exists"] = bool(name) and Path(name).name == name and (BACKUP_DIR / name).is_file()  # a name alone, never a path
     return jsonify({**b, "state": state, "days": days, "every": every, "data_dir": str(DATA_DIR),
-                    "backup_dir": SETTINGS.get("backup_dir") or "",
+                    "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
+                    "voucher_note_missing": vouchers.missing_note(c),
                     "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})
 
 
@@ -4004,6 +4008,10 @@ def set_backup_dir():
     SETTINGS["backup_dir"] = path
     c = con()
     db.log(c, f"Backup folder set to {path}" if path else "Backup folder cleared")
+    if path:  # the voucher numbers' note is kept there too, and a newer one found there is counted on from (review R6)
+        raised = vouchers.folder_set(c)
+        if raised:
+            db.log(c, f"Voucher numbers: {len(raised)} series count on from the note in the backup folder, so no number is given twice")
     audit.event(c, "settings", "backup_dir", {"before": before, "after": path})
     c.commit()
     return jsonify({"backup_dir": path})

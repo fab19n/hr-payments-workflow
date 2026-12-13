@@ -716,6 +716,8 @@ def copy_before_update(con):
 
 def init():
     con = connect()
+    from . import vouchers
+    vouchers.before_start(con)  # a restored backup's voucher note taken, or its absence warned of, before anything is saved
     version = con.execute("PRAGMA user_version").fetchone()[0]
     pending = MIGRATIONS[version:]
     holds_data = (con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entities'").fetchone()
@@ -735,7 +737,6 @@ def init():
     con.disarm()
     appsettings.load(con)
     trail = audit.startup(con)
-    from . import vouchers
     vouchers.count_on(con)  # a records.db restored from a backup counts its voucher numbers on from the records folder's note
     if not con.execute("SELECT 1 FROM entities").fetchone() and SEED_PATH.exists():
         con.arm("seed", "Loaded starting data from seed.json")
