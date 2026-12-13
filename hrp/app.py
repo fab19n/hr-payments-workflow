@@ -1795,6 +1795,20 @@ def _link_several(c, l, ids):
               f"({total:,.2f}): " + "; ".join(p["description"] for p in pays))
 
 
+def _refuse_other_payment(c, l, pid):
+    """Refuses (recon.ReconError, nothing changed) linking bank line l to payment pid unless the payment is the same
+    company's and paid from the line's statement's bank account, or from none (review R21): a page left open across a
+    company switch must never mark another company's payment paid."""
+    p = c.execute("SELECT entity_id, account_id FROM payments WHERE id = ?", (pid,)).fetchone()
+    if not p:
+        raise recon.ReconError("That payment has been removed: reload the page.")
+    if p["entity_id"] != l["entity_id"]:
+        raise recon.ReconError("That payment belongs to another company: reload the page.")
+    if p["account_id"] not in (None, l["account_id"]):
+        raise recon.ReconError("That payment is paid from another bank account, so it can't be linked to this bank line: "
+                               "reload the page.")
+
+
 def change_line(c, l, b):
     """Link a bank line to a payment (or to several: payment_ids), create a payment for it, undo it, or mark it as
     needing no documents (what the body b says), logging it. A change to the line's link or explanation clears its
@@ -1841,6 +1855,7 @@ def change_line(c, l, b):
     elif "payment_id" in b:
         if b["payment_id"]:
             pid = int(b["payment_id"])
+            _refuse_other_payment(c, l, pid)
             c.execute("UPDATE statement_lines SET payment_id = ?, status = 'matched' WHERE id = ?", (pid, lid))
             if len(before) > 1:  # a line that paid several payments now stands for this one alone, in whole
                 c.execute("DELETE FROM statement_line_payments WHERE line_id = ? AND payment_id <> ?", (lid, pid))
@@ -3533,6 +3548,16 @@ def sql_entry_update(sid):
     # lock), with everything this request did undone (_recon_refused).
     snap, made = _pays_now(c, [b.get("payment_id"), s["payment_id"]]), []
     filed = _filed_pays(c)
+    if b.get("payment_id"):
+        # Only a payment of the same company (review R21): a page left open across a company switch can send another's.
+        try:
+            want = c.execute("SELECT entity_id FROM payments WHERE id = ?", (int(b["payment_id"]),)).fetchone()
+        except (TypeError, ValueError):
+            want = None
+        if not want:
+            return err("That payment has been removed: reload the page.")
+        if want["entity_id"] != s["entity_id"]:
+            return err("That payment belongs to another company: reload the page.")
     if s["kind"] == "journal" and (b.get("payment_id") or "create_payment" in b):
         try:
             _as_voucher(c, s)
