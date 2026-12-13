@@ -1101,8 +1101,8 @@ def update(con, kind, rid, fields, quiet=False):
         _word_check(con, kind, vals, rec)
         if "sort" in vals and vals["sort"] is None:  # Order emptied: after the others
             vals["sort"] = con.execute(f"SELECT COALESCE(MAX(sort), 0) + 1 FROM {s['table']}").fetchone()[0]
-    if kind == "accounts" and vals.get("gl_code") and vals["gl_code"] != rec.get("gl_code"):
-        _bank_code_check(con, rec["entity_id"], vals["gl_code"])
+    if kind == "accounts" and vals.get("gl_code") and str(vals["gl_code"]).strip().upper() != str(rec.get("gl_code") or "").strip().upper():
+        _bank_code_check(con, rec["entity_id"], vals["gl_code"])  # the record's own code posted again is never refused
     if kind == "accounts" and "cash_book" in vals:
         if vals["cash_book"]:
             if not rec["active"]:

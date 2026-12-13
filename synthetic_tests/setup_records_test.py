@@ -265,6 +265,14 @@ OLD_A, OLD_B = "Example Bank CA 1", "Example Bank Current Acct 0001"
 assert len(OLD_B) == 30
 write("old free-text GL codes", ("UPDATE accounts SET gl_code = ? WHERE id = ?", (OLD_A, main["id"])),
       ("UPDATE accounts SET gl_code = ? WHERE entity_id = ? AND label = 'Current'", (OLD_B, EXB)))
+# The free-text codes the bank accounts below are given are named by an opening balance, so Setup takes them though
+# EXA's chart doesn't have them (review R15: a bank account code that neither the chart nor an account line or opening
+# names is refused; bank_code_chart_test checks that).
+write("openings naming the free-text bank codes (put in while EXA is briefly kept here, so no SQL import is counted)",
+      ("UPDATE entities SET uses_sql = 0 WHERE id = ?", (EXA,)),
+      *[("INSERT INTO ledger_openings (entity_id, account_code, as_of, source, set_at) VALUES (?, ?, '2025-01-01', 'here', ?)",
+         (EXA, _code, db.now())) for _code in ("SS" * 100, "BK-7", OLD_B.upper(), "BK-1", "NO GOOD!")],
+      ("UPDATE entities SET uses_sql = 1 WHERE id = ?", (EXA,)))
 # 100 letters that grow in capitals (the German sharp s) are 200 capitals: the longest a GL code can be
 call("post", "/api/setup/accounts", json={"entity_id": EXA, "fields": {"label": "Sharp", "bank": "Example Bank", "currency": "SGD", "gl_code": "\u00df" * 100}})
 # a code an older version kept as typed (150 letters that grow in capitals: 300 capitals, over the 200 a new one may be)
