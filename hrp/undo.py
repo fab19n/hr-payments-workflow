@@ -27,8 +27,9 @@ Remove statement would take it (the months it set up stay set up), and a removal
 Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
 sign-off, imports other than a bank statement's, backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
 documents, paste, Tidy up, printed name, logo). SQL Linked, Created and Ignored keep their own undo routes (/unlink,
-/unignore). The undo route relies on the server running one request at a time (threaded=False): its check and its mark of
-the offer as used are not one statement.
+/unignore). The server answers pages side by side (app.THREADED), but every request that can change the records runs one
+at a time behind app.WRITES (review R16): the undo route's check and its mark of the offer as used are not one statement, and
+reply's "exactly one more entry" counts the entries sealed since this request began, so both rely on that one-at-a-time.
 """
 import json
 import re

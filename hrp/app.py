@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import threading
 import zipfile
 from datetime import date, datetime
 from pathlib import Path, PureWindowsPath
@@ -36,6 +37,45 @@ app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.json.sort_keys = False  # lists such as the payment types keep the order in rules.py
 
 ALLOWED_HOSTS = {f"127.0.0.1:{SETTINGS['port']}", f"localhost:{SETTINGS['port']}"}
+
+# The app answers more than one request at a time (review R16): pages and reports, which only read, run side by side, each
+# with its own query_only connection (con()), so a long report never holds up another page. Every request that can change
+# the records, or anything kept beside them, runs one at a time behind WRITES, from before its first read to after its
+# connection is closed: undo.py's offer and its check-then-mark, the audit trail's "exactly one more entry" (undo.reply),
+# the voucher numbers given and the files written beside records.db (the head file, the voucher note, settings.json,
+# backups, packs) rely on that.
+THREADED = True
+WRITES = threading.RLock()
+
+
+def writes(environ):
+    """Whether a request can change the records or anything beside them, so it runs behind WRITES: every request other
+    than a GET or HEAD, and a GET that notes in the audit trail that a file was handed over (audited_read, log_read).
+    Every other GET only reads: its connection is query_only and it writes no file, setting or record."""
+    if environ.get("REQUEST_METHOD", "GET").upper() not in ("GET", "HEAD"):
+        return True
+    try:
+        endpoint, _args = app.url_map.bind_to_environ(environ).match(method="GET")
+    except Exception:  # no such page (404), or a redirect: nothing is read or written
+        return False
+    return bool(getattr(app.view_functions.get(endpoint), "audited_read", None))
+
+
+class _OneWriter:
+    """WSGI wrapper round the app: a request that writes waits for WRITES and holds it until Flask has run its
+    after_request and teardown steps (log_read's entry, the connection closed)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __call__(self, environ, start_response):
+        if not writes(environ):
+            return self.inner(environ, start_response)
+        with WRITES:
+            return self.inner(environ, start_response)
+
+
+app.wsgi_app = _OneWriter(app.wsgi_app)
 
 
 @app.before_request
@@ -5037,7 +5077,7 @@ def main():
     for line in audit_warnings(trail):
         print("\n  Audit trail: " + line)
     print(f"\n  HR Payments is running at http://127.0.0.1:{SETTINGS['port']}\n  Records folder: {DATA_DIR}\n  Close this window to stop it.\n")
-    app.run(host="127.0.0.1", port=SETTINGS["port"], debug=False, threaded=False)
+    app.run(host="127.0.0.1", port=SETTINGS["port"], debug=False, threaded=THREADED)
 
 
 if __name__ == "__main__":

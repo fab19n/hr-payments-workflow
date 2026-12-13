@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import stat
+import threading
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -572,6 +573,7 @@ BUILT_IN_RATIOS = {"times": 1.0, "times-bold": 1.0, "tahoma": 0.9660, "tahoma-bo
 SYSTEM_FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
 FONT_DIRS = None  # tests only: a list of folders that replaces every place fonts are looked for
 _system_index = {}
+_INDEX_LOCK = threading.Lock()  # two invoices printed side by side (review R16) never see the index half built
 _font_ok_cache = {}
 _print_trouble = []  # font files that failed while an invoice was being printed (named in font_notes)
 _font_failed = set()  # those files, by path, size and when they last changed: passed over from then on
@@ -645,12 +647,14 @@ def _in_system(name):
     """A font file anywhere under the usual font folders of Linux, found once and remembered."""
     if FONT_DIRS is not None:
         return None
-    if not _system_index:
-        _system_index[""] = ""
-        for top in SYSTEM_FONT_DIRS:
-            for root, _dirs, files in os.walk(os.path.expanduser(top)):
-                for f in files:
-                    _system_index.setdefault(f.lower(), Path(root) / f)
+    with _INDEX_LOCK:
+        if not _system_index:
+            found = {"": ""}
+            for top in SYSTEM_FONT_DIRS:
+                for root, _dirs, files in os.walk(os.path.expanduser(top)):
+                    for f in files:
+                        found.setdefault(f.lower(), Path(root) / f)
+            _system_index.update(found)
     return _system_index.get(name.lower())
 
 
