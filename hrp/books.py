@@ -370,6 +370,23 @@ def opening_at(con, eid, code, day):
 
 # ---------- the general ledger ----------
 
+def tb_default_from(con, eid, d_to):
+    """The From date the trial balance opens on when none is given (review R33): the financial year's start, or the first
+    opening kept when that is later and not after d_to (a company whose first SQL trial balance is mid-year has no
+    opening before it, so a period from the year start couldn't be totalled)."""
+    start = year_start(con, eid, d_to)
+    first = con.execute("SELECT MIN(as_of) FROM ledger_openings WHERE entity_id = ?", (eid,)).fetchone()[0] \
+        if _exists(con, "ledger_openings") else None
+    return first if first and start < first <= d_to else start
+
+
+def _tb_period(B, d_from, d_to):
+    """The trial balance's period: the dates given, else to default_to from tb_default_from."""
+    if not _iso(d_from):
+        d_from = tb_default_from(B.con, B.eid, _iso(d_to) or default_to(B.con, B.eid))
+    return _period_of(B, d_from, d_to)
+
+
 def _period_of(B, d_from, d_to):
     d_to = _iso(d_to) or default_to(B.con, B.eid)
     d_from = _iso(d_from) or B.year_start(d_to)
@@ -490,7 +507,7 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
     state: 'balanced', 'unbalanced', 'unknown' (an opening is missing, so the totals can't be added up) or 'empty' (no
     account has a balance or a line in the period)."""
     B = _Books(con, eid)
-    d_from, d_to = _period_of(B, d_from, d_to)
+    d_from, d_to = _tb_period(B, d_from, d_to)
     after = _next(d_to)
     rows, notes, unknown, unclassified, jumps, starts = {}, [], [], [], [], {}
     for c in sorted(B.codes()):
@@ -539,7 +556,10 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
         r["closing_dr_sen"], r["closing_cr_sen"] = _split(r["closing_sen"])
         r["rolled"].sort()
     known = all(r["opening_sen"] is not None and r["closing_sen"] is not None for r in out)
-    tot = {k: (sum(r[k] for r in out) if known or k in ("dr_sen", "cr_sen", "reset_sen") else None)
+    # The closing columns are totalled whenever every closing is known, though an opening is missing (review R33).
+    closed = all(r["closing_sen"] is not None for r in out)
+    tot = {k: (sum(r[k] for r in out) if known or k in ("dr_sen", "cr_sen", "reset_sen")
+               or (closed and k in ("closing_dr_sen", "closing_cr_sen")) else None)
            for k in ("opening_dr_sen", "opening_cr_sen", "dr_sen", "cr_sen", "reset_sen", "closing_dr_sen", "closing_cr_sen")}
     balanced = known and tot["opening_dr_sen"] == tot["opening_cr_sen"] and tot["dr_sen"] == tot["cr_sen"] \
         and tot["closing_dr_sen"] == tot["closing_cr_sen"] and tot["reset_sen"] == 0
@@ -547,7 +567,13 @@ def trial_balance(con, eid, d_from=None, d_to=None, rollup=False):
     # nothing to total, not a total that can't be made)
     empty = all(not (r["dr_sen"] or r["cr_sen"] or r["reset_sen"] or r["opening_sen"] or r["closing_sen"]) for r in out)
     state = "empty" if empty else "balanced" if balanced else "unknown" if not known else "unbalanced"
-    if unknown:
+    if unknown and closed:
+        first = tb_default_from(con, eid, d_to)
+        notes.append(f"No opening balance is kept for {', '.join(unknown)} on {_dmy(d_from)}, so {'their openings' if len(unknown) > 1 else 'its opening'} "
+                     "can't be shown and the opening totals can't be checked; the closing totals are added up. "
+                     + (f"The first opening kept is on {_dmy(first)}: start the period there, or fetch" if first > d_from else "Fetch")
+                     + " SQL's trial balance (with a From date) or its GL ledger for the start of the period.")
+    elif unknown:
         notes.append(f"No opening balance is kept for {', '.join(unknown)}, so {'their' if len(unknown) > 1 else 'its'} balances "
                      "can't be shown and the totals can't be checked. Fetch SQL's trial balance (with a From date) or its GL "
                      "ledger for the start of the period.")
@@ -619,7 +645,7 @@ def check_against_sql(con, eid, d_from=None, d_to=None):
     Returns {outcome ('ok' | 'warn' | 'skipped'), text, differences: [{code, name, what, sql_sen, here_sen, diff_sen,
     text}], agree, compared, sql: {file_name, read_at, period_from, period_to}}."""
     B = _Books(con, eid)
-    d_from, d_to = _period_of(B, d_from, d_to)
+    d_from, d_to = _tb_period(B, d_from, d_to)
     if not B.uses_sql:
         return {"outcome": "skipped", "text": "This company's books are kept here, not in SQL, so there is no SQL trial balance "
                 "to check against.", "differences": [], "agree": 0, "compared": 0, "sql": None}

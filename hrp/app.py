@@ -2925,9 +2925,10 @@ def _books_year_ok(d):
     return BOOKS_YEARS[0] <= int(d[:4]) <= BOOKS_YEARS[1]
 
 
-def _books_period(c, eid):
-    """(from, to) of a Books request: the dates given, else the current financial year to date. Raises ValueError with a
-    sentence when a date given can't be read."""
+def _books_period(c, eid, tb=False):
+    """(from, to) of a Books request: the dates given, else the current financial year to date (tb: the trial balance,
+    from the first opening kept when that is later, books.tb_default_from). Raises ValueError with a sentence when a date
+    given can't be read."""
     out = []
     for k in ("from", "to"):
         v = (request.args.get(k) or "").strip()
@@ -2941,7 +2942,7 @@ def _books_period(c, eid):
             raise ValueError(f"The {k} date is out of range: use a date from {BOOKS_YEARS[0]} to {BOOKS_YEARS[1]}.")
     d_from, d_to = out
     d_to = d_to or books.default_to(c, eid)  # the last day SQL's reports kept reach, never after today
-    d_from = d_from or books.year_start(c, eid, d_to)
+    d_from = d_from or (books.tb_default_from if tb else books.year_start)(c, eid, d_to)
     if d_from > d_to:
         raise ValueError("The From date is after the To date.")
     return d_from, d_to
@@ -2968,7 +2969,7 @@ def books_trial_balance():
     c = con()
     eid = entity(c, id_from(request.args.get("entity") or ""))["id"]
     try:
-        d_from, d_to = _books_period(c, eid)
+        d_from, d_to = _books_period(c, eid, tb=True)
     except ValueError as ex:
         return err(str(ex))
     rollup = (request.args.get("rollup") or "") in ("1", "true", "yes")
@@ -3859,7 +3860,7 @@ def export_books(report):
         elif report == "balance-sheet":
             wb, name = booksexcel.balance_sheet(c, e, _books_as_at(c, e["id"]))
         else:
-            d_from, d_to = _books_period(c, e["id"])
+            d_from, d_to = _books_period(c, e["id"], tb=report == "trial-balance")
             if report == "trial-balance":
                 wb, name = booksexcel.trial_balance(c, e, d_from, d_to, rollup=(a.get("rollup") or "") in ("1", "true", "yes"))
             elif report == "ledger":

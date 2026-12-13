@@ -321,7 +321,9 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
 6. **Books and checks** – SQL Account stays the books: nothing here creates or changes an accounting entry for a company
    kept in SQL. The **Books** page shows the books mirrored from SQL's reports (`hrp/books.py`, `hrp/finstatements.py`,
    `hrp/receivables.py`) in four tabs: the **trial balance** (with opening balances, checked against SQL's own trial
-   balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing), the **general ledger** of one
+   balance; Balances, Doesn't balance, or grey Can't be totalled when an opening is missing, its closing columns still
+   totalled when every closing is known; with no dates chosen it runs from the financial year's start, or from the first
+   opening kept when that is later, such as a first SQL trial balance printed mid-year), the **general ledger** of one
    account or all (an account's code anywhere opens it; a doc no. opens the document's lines under its row), the
    **profit and loss** account and the **balance sheet** (with the previous financial year's end beside it); a company kept
    here with nothing posted says **No books yet**. An account SQL moved that is not in Setup › Chart of accounts (added in
