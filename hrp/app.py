@@ -3295,6 +3295,10 @@ def payroll_check_upload():
     except ValueError as ex:  # payrollcheck.Refused, or a file type docstore doesn't take
         c.rollback()
         return err(str(ex))
+    # The bell's "document uploaded", as for every other upload (review R41): the company, the month and the kind of
+    # document only, never the file's name or a pay figure.
+    events.raise_(c, "upload", e["id"], go={"view": "payroll", "entity_id": e["id"], "month": month}, what="Payroll workbook",
+                  owner=f"Payroll check, {db.month_label(month)}", code=e["code"], where=f"Payroll check for {db.month_label(month)}")
     c.commit()
     out = payrollcheck.view(c, e, month, cid)
     return jsonify(out)

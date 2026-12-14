@@ -172,7 +172,7 @@ added, changed or removed, a line linked, a statement imported, a checklist item
 for the list, newest first, each naming its company: a bank statement imported (lines and how many matched), an SQL
 listing imported (its counts), an SQL voucher whose amount changed after it was linked to a payment (told once, with no
 figures; open SQL import to decide), a document uploaded to a payment or checklist item (never the file's name or its
-type), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
+type) or a payroll workbook checked on Payroll check (its company and month only, never a figure), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
 last part only, or kept on this PC). A person's pay or zakat is named only by its type and month. **The audit trail
 needs attention** sits on top while changes made outside the app wait for a reason, and comes back unread when their
 number changes or new ones come after the ones you read. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6

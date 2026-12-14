@@ -948,6 +948,16 @@ check("the check is in the audit trail", len(tx) == 1 and tx[0]["op"] == "insert
 check("no IC number in full is in the records' trail or report",
       not any(p["nric"] in json.dumps(q("SELECT * FROM audit_row")) or p["nric"] in row["report"] for p in PEOPLE))
 
+# Review R41: the upload raises the bell's "document uploaded", naming the company, the month and the kind of document
+# only: no file name, no person and no pay figure.
+ev = q("SELECT * FROM events WHERE kind = 'upload'")
+check("the workbook upload raises the bell's document uploaded, to the payroll check page", len(ev) == 1
+      and ev[0]["entity_id"] == EID and ev[0]["title"] == "Payroll workbook uploaded to Payroll check, October 2026"
+      and ev[0]["body"] == "AISB · Payroll check for October 2026."
+      and json.loads(ev[0]["go"]) == {"view": "payroll", "entity_id": EID, "month": "2026-10"}, ev)
+check("and its words carry no file name, name or figure", not re.search(r"\d[\d,]*\.\d\d|xlsx|Staff|Example Payroll",
+      ev[0]["title"] + ev[0]["body"]), ev)
+
 # Next up: one line, to the page, with no name or amount.
 rows15 = [x for x in nextup.items(db.connect(), date(2026, 11, 5)) if x["rule"] == 15]
 check("Next up says the payroll check has things to fix, in one line with a link",
@@ -978,6 +988,8 @@ d = upload(GOOD, "Example Payroll - OCT 2026 corrected.xlsx")
 check("Check again keeps the earlier result as an earlier version", len(d["checks"]) == 2 and d["chosen"]["latest"]
       and d["checks"][0]["to_fix"] == 0 and d["checks"][1]["to_fix"] == 9)
 docs = q("SELECT * FROM documents WHERE task_id = ? ORDER BY id", (task["id"],))
+check("a replacing workbook raises the bell's document uploaded again",
+      len(q("SELECT * FROM events WHERE kind = 'upload'")) == 2)
 check("the corrected workbook replaces the earlier one on the payroll item", len(docs) == 2 and docs[0]["replaced_by"] == docs[1]["id"]
       and docs[1]["replaced_by"] is None)
 old = j("get", f"/api/payroll-check?entity_id={EID}&month=2026-10&check={first['id']}")
@@ -1002,6 +1014,7 @@ check("October is filed", q("SELECT closed_at FROM months WHERE entity_id = ? AN
 e = upload(GOOD, "Example Payroll - OCT 2026 again.xlsx", expect=400)
 check("in a filed month the payroll workbook is refused, saying to reopen it first",
       "is filed" in e["error"] and "Reopen it on the Monthly checklist first" in e["error"], e)
+check("a refused workbook raises no bell event", len(q("SELECT * FROM events WHERE kind = 'upload'")) == 2)
 check("and the filed month's payroll summary stays as it was",
       q("SELECT * FROM documents ORDER BY id") == docs_before and q("SELECT id FROM payroll_checks") == checks_before)
 j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": False})
