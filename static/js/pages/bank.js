@@ -199,7 +199,9 @@ async function reconDraw(page, focus) {
       <td>${r.reconciled_at ? fmtDate(r.reconciled_at) + (r.reconciled_how === "before tracking" ? ` <span class="muted">· before tracking</span>` : "") : "—"}</td>
       <td class="noprint">${r.document_id ? `<a href="/api/documents/${r.document_id}/file" target="_blank" rel="noopener">PDF</a>` : "—"}</td></tr>
       ${R.open === r.month && R.panel ? `<tr class="panelrow"><td colspan="6">${monthPanel(R.panel)}</td></tr>` : ""}`;
-  const openings = y.openings.map(o => `${monthName(o.month)}: ${money(o.amount, cur)}`).join(" · ");
+  // Each opening set so far has its own Remove (review R35): it asks first, naming the account, month and balance.
+  const openings = y.openings.map(o => `<li class="row"><span>${esc(monthName(o.month))}: ${money(o.amount, cur)}</span>
+      <button type="button" class="ghost small" data-rc-opening-remove="${esc(o.month)}" aria-label="Remove the ${esc(y.account.label)} book opening for ${esc(monthName(o.month))} (it asks first)">Remove</button></li>`).join("");
   const firstMonth = y.openings[0]?.month || y.rows.filter(r => r.statement_id).map(r => r.month).sort()[0] || y.rows.map(r => r.month).sort()[0] || "";
   box.innerHTML = `<div class="card">
       <div class="row spread"><div><div class="row bk-co"><span class="eyebrow">${esc(e.name)}</span><span class="pill grey">${icon(e.uses_sql ? "database" : "books")}${esc(keptLabel(e))}</span></div><h2 id="bk-year-h">${esc(y.account.label)} · ${esc(y.year)}</h2></div>
@@ -210,7 +212,8 @@ async function reconDraw(page, focus) {
       <div class="tbl-wrap"><table><caption class="sr-only">Months of ${esc(y.account.label)}, ${esc(y.year)}, newest first</caption><thead><tr><th>Month</th><th>Status</th><th class="num">Bank closing</th><th class="num">Book closing</th><th>Reconciled on</th><th class="noprint">Statement</th></tr></thead><tbody>
       ${y.rows.map(rowHtml).join("") || `<tr><td colspan="6" class="empty">No months to show for ${esc(y.year)}.</td></tr>`}</tbody></table></div></div>
     <div class="card noprint"><h2>Book opening</h2>
-      <div class="note">The balance ${esc(y.account.label)} had in your books on the first day of its first month here${e.uses_sql ? " (your SQL Account bank balance)" : ""}. Type it once; each later month carries on from the month before. ${openings ? `Set so far: ${esc(openings)}.` : "None set yet, so book closing shows Needs book opening."}</div>
+      <div class="note">The balance ${esc(y.account.label)} had in your books on the first day of its first month here${e.uses_sql ? " (your SQL Account bank balance)" : ""}. Type it once; each later month carries on from the month before. ${openings ? "Set so far:" : "None set yet, so book closing shows Needs book opening."}</div>
+      ${openings ? `<ul class="bk-openings">${openings}</ul>` : ""}
       <form class="row" id="openingForm"><label class="field"><span>Month it applies to</span><input id="openMonth" type="month" required value="${esc(firstMonth)}"></label>
       <label class="field"><span>Book balance (${esc(cur)})</span><input id="openAmount" inputmode="decimal" required placeholder="e.g. 25,367.58"></label>
       <button class="btn" type="submit" style="align-self:end">Save book opening</button></form></div>`;
@@ -647,6 +650,38 @@ async function rcRemove(sid) {
   try { r = await api(`/api/statements/${sid}/remove`, { json: { entity_id: state.entity } }); }
   catch (e) { toast(changeError(e), true); return afterSaved(again); }
   if (R.rv && RV()?.sid === sid) R.rv = null;  // its review is gone with it: the year is read again
+  toast(r.words, false, undoOffer(r, () => bankAgain()));
+  return afterSaved(again);
+}
+
+// Book opening (review R35). Save: when the books already carry a different balance into the month, the server asks first
+// (409, ask "carried") and the opening is sent again only with the person's yes. Remove: the server names the account,
+// month and balance (a preview that keeps nothing, or its refusal: a month it sets marked reconciled or filed), the person
+// says yes, and it is removed with Undo on the message.
+async function rcOpeningSave(month, amount) {
+  const body = { entity_id: state.entity, account_id: state.recon.account, month, amount }, again = bankAgain();
+  try { await api("/api/recon/book-opening", { json: body }); }
+  catch (e) {
+    if (!(e.status === 409 && e.data?.ask === "carried")) return toast(changeError(e), true);
+    if (!await ask(e.data.error, { title: "Save this book opening?", yes: "Save it anyway", no: "Keep the books as they are" })) return;
+    try { await api("/api/recon/book-opening", { json: { ...body, carried_ok: true } }); }
+    catch (e2) { return toast(changeError(e2), true); }
+  }
+  toast("Book opening saved.");
+  return afterSaved(again);
+}
+
+async function rcOpeningRemove(month) {
+  const body = { entity_id: state.entity, account_id: state.recon.account, month };
+  let p;
+  try { p = await api("/api/recon/book-opening/remove", { json: { ...body, preview: true } }); }
+  catch (e) { return toast(changeError(e), true); }
+  if (!await ask(p.question, { title: "Remove this book opening?", yes: "Remove opening", no: "Keep it", danger: true,
+    closing: "Undo on the message puts it back for 2 minutes." })) return;
+  const again = bankAgain();
+  let r;
+  try { r = await api("/api/recon/book-opening/remove", { json: body }); }
+  catch (e) { toast(changeError(e), true); return afterSaved(again); }
   toast(r.words, false, undoOffer(r, () => bankAgain()));
   return afterSaved(again);
 }

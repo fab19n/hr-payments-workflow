@@ -23,6 +23,7 @@ How it works:
 
 A bank statement imported, and one removed (review R31, stmtremove.py), are offered too: the import is taken back as
 Remove statement would take it (the months it set up stay set up), and a removal is put back row by row from the trail.
+A book opening removed (review R35) is put back as it was, refused as the removal would be.
 
 Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
 sign-off, imports other than a bank statement's, backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
@@ -371,6 +372,25 @@ def _rev_removed(c, off, rows):
     stmtremove.put_back(c, rows, _not_exact)
 
 
+def _rev_opening(c, off, rows):
+    """A book opening removed (review R35) put back as it was, refused as its removal would be: a month whose books it sets
+    marked reconciled or filed since."""
+    from . import recon
+    r = next((x for x in rows if x["tbl"] == "book_openings" and x["op"] == "delete"), None)
+    img = _img(r["before"]) if r else None
+    if not img:
+        raise Refused(NOT_EXACT)
+    acct = c.execute("SELECT * FROM accounts WHERE id = ?", (img["account_id"],)).fetchone()
+    ent = acct and c.execute("SELECT * FROM entities WHERE id = ?", (acct["entity_id"],)).fetchone()
+    if not ent:
+        raise Refused(f"This bank account is no longer in the records. {NOTHING}", 404)
+    why = recon._opening_refusal(c, ent, acct, img["month"])
+    if why:
+        raise Refused(f"{why} {NOTHING}", 409)
+    c.execute("INSERT INTO book_openings (account_id, month, amount, set_at) VALUES (?, ?, ?, ?)",
+              (img["account_id"], img["month"], img["amount"], img["set_at"]))
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -422,6 +442,8 @@ KINDS = {
     # A bank statement imported or removed (review R31): every table it wrote ("*"), and every record it wrote watched.
     "statement.imported": _k("statement imported", ALL, ALL, _rev_import, exact=False, check=_statement_month),
     "statement.removed": _k("statement removed", ALL, ALL, _rev_removed, check=_statement_month),
+    # A book opening removed (review R35): put back with the amount and the day it was typed.
+    "opening.removed": _k("book opening removed", ("book_openings",), ("book_openings",), _rev_opening),
 }
 
 

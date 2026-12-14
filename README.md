@@ -187,7 +187,7 @@ The message that confirms a change offers **Undo** for 8 seconds (longer while t
 the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
 Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
 in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
-waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; and in Setup, a record added, saved,
+waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; and in Setup, a record added, saved,
 stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
 statutory accounts added (one Undo for them all), which statutory kinds apply, and General settings. Undo puts the change
 back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
@@ -425,7 +425,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    their sign, so a payment the bank returned and that was paid again still takes all three); book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
    month signed off (with an optional note, the note the app writes and a declared **Prepared by**) is **locked**: its
    lines, matches, book opening and its payments' bank fields can't change until it is reopened with a reason
-   (**Reopen month**, logged). **Print the reconciliation statement** gives a PDF with the code
+   (**Reopen month**, logged). Under **Book opening**, each opening set so far has **Remove**, which asks first (naming
+   the account, month and balance) and offers Undo; it is refused while a month whose books the opening sets (up to the
+   next opening) is marked reconciled ("Un-reconcile <month> first") or filed. A new opening for a month the books already
+   carry a different balance into asks first, naming both figures; the same figure saves without asking.
+   **Print the reconciliation statement** gives a PDF with the code
    `BR-yymm-<company>-<last 4 digits>`, a keyed check and a QR (`hrp/bankrecpdf.py`, `hrp/formcode.py`); the signed copy
    is filed on the month's bank reconciliation checklist item.
 7. **Audit pack** – **Before you print** lists what the month still needs: bank statements not imported, lines to
@@ -594,7 +598,7 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, book_opening_remove_test, books_excel_test, books_left_out_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,

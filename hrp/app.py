@@ -2061,6 +2061,10 @@ def _recon_do(action):
         out = action(c)
         c.commit()
         return jsonify(dict(out or {}, ok=True, **_undo_key(c)))
+    except recon.Ask as ex:  # nothing kept: the page asks the person, and sends it again with their yes
+        c.rollback()
+        undo.forget(c)
+        return jsonify({"error": str(ex), "ask": ex.ask}), 409
     except recon.ReconError as ex:
         c.rollback()
         undo.forget(c)
@@ -2098,7 +2102,35 @@ def recon_book_opening():
     e, a = _recon_account()
     b = request.get_json()
     month = month_from(b.get("month"))
-    return _recon_do(lambda c: recon.set_book_opening(c, e, a, month, b.get("amount")))
+    return _recon_do(lambda c: recon.set_book_opening(c, e, a, month, b.get("amount"), b.get("carried_ok") is True))
+
+
+@app.post("/api/recon/book-opening/remove")
+def recon_book_opening_remove():
+    """Remove a book opening (review R35): {entity_id, account_id, month, preview?}. With preview nothing is kept: the reply
+    is the question naming the account, month and balance, or the refusal (a month it sets marked reconciled or filed).
+    Else it is removed, with Undo on the message."""
+    e, a = _recon_account()
+    b = _body()
+    month = month_from(b.get("month"))
+    c = con()
+    try:
+        out = recon.remove_book_opening(c, e, a, month)
+        if b.get("preview") is True:
+            c.rollback()
+            return jsonify({"question": out["question"]})
+        undo.offer(c, "opening.removed", [{"tbl": "book_openings", "key": f"{a['id']}|{month}", "entity_id": e["id"],
+                                           "name": f"The {a['label']} book opening"}], e["id"])
+        c.commit()
+    except recon.ReconError as ex:
+        c.rollback()
+        undo.forget(c)
+        return err(str(ex), 409)
+    except sqlite3.Error:
+        c.rollback()
+        undo.forget(c)
+        return err("That couldn't be saved, so nothing was changed. Try again.")
+    return jsonify({"ok": True, "words": out["words"], **_undo_key(c)})
 
 
 @app.post("/api/recon/confirm")

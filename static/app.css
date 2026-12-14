@@ -628,6 +628,8 @@ table.rv-sort th { border-bottom: 0; padding: 0 14px 0 0; }
 .pill.bk-lock, .bk-co .pill { display: inline-flex; align-items: center; gap: 5px; }
 .bk-co { gap: 6px 10px; align-items: center; }
 .bk-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.bk-openings { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 4px; }
+.bk-openings li { gap: 10px; align-items: center; }
 .bk-sign { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .bk-signform { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px 14px; }
 .bk-signform textarea { width: 100%; min-height: 56px; resize: vertical; }

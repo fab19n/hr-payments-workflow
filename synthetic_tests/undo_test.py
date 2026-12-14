@@ -390,6 +390,15 @@ undone("statement.removed", offers, tx, "The Ombak current")
 check("statement.removed: the statement, its lines and their links are back, byte for byte",
       snap("statements", "statement_lines", "statement_line_payments", "payments", "accounts", "documents") == before)
 
+# ---------- opening.removed (review R35) ----------
+j("post", "/api/recon/book-opening", json={"entity_id": KOB, "account_id": ACC["KOB"], "month": "2015-01", "amount": 1234.5})
+before = snap("book_openings")
+r = j("post", "/api/recon/book-opening/remove", json={"entity_id": KOB, "account_id": ACC["KOB"], "month": "2015-01"})
+offers, tx = offered("opening.removed", r, "opening.removed", "book_openings")
+seen.add("opening.removed")
+undone("opening.removed", offers, tx, "The Ombak current book opening is back as it was")
+check("opening.removed: the opening is back, byte for byte", snap("book_openings") == before)
+
 # ---------- settings.saved ----------
 before = snap("app_settings")
 r = j("patch", "/api/setup/settings", json={"values": {"organisation_name": "Sample Group of Companies"}})

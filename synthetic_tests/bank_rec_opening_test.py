@@ -105,7 +105,12 @@ for code, kind in (("EXH", "kept here"), ("EXQ", "kept in SQL Account")):
           (r.status_code, r.data[:300]))
     check(f"({kind}) ...and nothing changes", opening(aid, "2026-08") == 1000 and book(aid) == was)
     r = c.post(BASE + "/api/recon/book-opening", headers=H, json={"entity_id": eid, "account_id": aid, "month": "2026-10", "amount": 5000})
-    check(f"({kind}) a book opening for open October (after the signed-off month) is saved",
+    check(f"({kind}) a book opening for open October that differs from what the books carry into it asks first (review R35)",
+          r.status_code == 409 and (r.get_json() or {}).get("ask") == "carried" and opening(aid, "2026-10") is None,
+          (r.status_code, r.data[:300]))
+    r = c.post(BASE + "/api/recon/book-opening", headers=H, json={"entity_id": eid, "account_id": aid, "month": "2026-10", "amount": 5000,
+                                                                   "carried_ok": True})
+    check(f"({kind}) a book opening for open October (after the signed-off month) is saved with the yes",
           r.status_code == 200 and opening(aid, "2026-10") == 5000 and book(aid) == was, (r.status_code, r.data[:300]))
 
 print("\nAll book opening lock checks passed.")

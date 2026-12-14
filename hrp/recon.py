@@ -1977,9 +1977,29 @@ def sign_off_before_tracking(con, ent, st, note, checked, prepared_by=None):
            + (f". Prepared by {prepared_by} (declared)" if prepared_by else "") + ". The month is locked")
 
 
-def set_book_opening(con, ent, acct, month, amount):
+class Ask(ReconError):
+    """A change that needs the person's yes first: the question, and what the page sends back to say yes (ask)."""
+
+    def __init__(self, question, ask):
+        super().__init__(question)
+        self.ask = ask
+
+
+def carried_into(con, ent, acct, month):
+    """The balance the account's books carry into month from the month before (its closing there), or None when the books
+    don't run through the month before (no opening at or before it, or a month needing SQL's cash book listing)."""
+    prev = db.shift_month(month, -1)
+    if not con.execute("SELECT 1 FROM book_openings WHERE account_id = ? AND month <= ?", (acct["id"], prev)).fetchone():
+        return None
+    b = book_table(con, ent, acct, prev).get(prev)
+    return b["closing"] if b and b["state"] == "ok" else None
+
+
+def set_book_opening(con, ent, acct, month, amount, carried_ok=False):
     """Type the book balance an account starts the month with. Later months carry on from it. The amount must come as a
-    number (text such as "25" or "25abc" is refused here, whatever the page did with it)."""
+    number (text such as "25" or "25abc" is refused here, whatever the page did with it). When the books already carry a
+    balance into the month and the two differ, it asks first (Ask, review R35): an opening starts the books afresh, which
+    would hide a real difference; carried_ok is the person's yes. The same figure saves without asking."""
     try:
         if isinstance(amount, bool) or not isinstance(amount, (int, float)):
             raise TypeError
@@ -1992,6 +2012,7 @@ def set_book_opening(con, ent, acct, month, amount):
         raise ReconError("Choose the month the account's books start from: between January 2015 and a year from now.")
     if acct["entity_id"] != ent["id"]:
         raise ReconError("That account isn't this company's.")
+    carried = carried_into(con, ent, acct, month)
     # The opening changes this month's books and every later month's up to the next opening typed: a signed-off one
     # among them is locked. One that moves no figure (the same amount again) is saved. The book side is compared
     # whatever the book source: guard_figures leaves an SQL cash book's figures out (they move with SQL), but a book
@@ -2006,5 +2027,48 @@ def set_book_opening(con, ent, acct, month, amount):
     hit = sorted((con.execute("SELECT month FROM statements WHERE id = ?", (sid,)).fetchone()[0] for sid in before if now.get(sid) != before[sid]))
     if hit:
         raise Locked(lock_words({"label": acct["label"], "month": hit[0]}, "a book opening that changes it can't be saved"))
+    if carried is not None and abs(carried - amount) > TOL and carried_ok is not True:  # a refusal is said before the question
+        raise Ask(f"Your books carry {_money(carried, acct['currency'])} into {db.month_label(month)}; this opening says "
+                  f"{_money(amount, acct['currency'])}. Save it anyway?", "carried")
     db.log(con, f"Set the book opening of {acct['label']} for {db.month_label(month)} to {_money(amount, acct['currency'])}"
            + (f" (was {_money(was['amount'], acct['currency'])})" if was else ""))
+
+
+def _opening_refusal(con, ent, acct, month):
+    """Why the book opening of acct for month can't be removed (or put back), else None: the months whose books it sets
+    (from it up to the next opening) include one marked reconciled or one filed for the company (review R35)."""
+    nxt = con.execute("SELECT MIN(month) FROM book_openings WHERE account_id = ? AND month > ?", (acct["id"], month)).fetchone()[0]
+    st = con.execute("""SELECT month FROM statements WHERE account_id = ? AND month >= ? AND (? IS NULL OR month < ?)
+                        AND reconciled_at IS NOT NULL ORDER BY month LIMIT 1""", (acct["id"], month, nxt, nxt)).fetchone()
+    if st:
+        return (f"{_name(acct, st[0])} is marked reconciled, and its books carry on from this opening. Un-reconcile "
+                f"{db.month_label(st[0])} first: Reopen it on Bank and reconciliation.")
+    filed = con.execute("""SELECT month FROM months WHERE entity_id = ? AND month >= ? AND (? IS NULL OR month < ?)
+                           AND closed_at IS NOT NULL ORDER BY month LIMIT 1""", (ent["id"], month, nxt, nxt)).fetchone()
+    if filed:
+        return (f"{db.month_label(filed[0])} is filed for {ent['code']}, and its books carry on from this opening. "
+                "Reopen it on the Monthly checklist first.")
+    return None
+
+
+def remove_book_opening(con, ent, acct, month):
+    """Remove the book opening typed for acct's month (review R35): the books then carry on from an earlier opening, or
+    need one again. Refused (Locked) when a month whose books it sets is marked reconciled or filed. Returns {name, month,
+    amount, question, words}."""
+    if acct["entity_id"] != ent["id"]:
+        raise ReconError("That account isn't this company's.")
+    was = con.execute("SELECT amount FROM book_openings WHERE account_id = ? AND month = ?", (acct["id"], month)).fetchone()
+    if not was:
+        raise ReconError(f"{acct['label']} has no book opening for {db.month_label(month)} now: reload the page.")
+    why = _opening_refusal(con, ent, acct, month)
+    if why:
+        raise Locked(why)
+    amount = _money(was["amount"], acct["currency"])
+    earlier = con.execute("SELECT MAX(month) FROM book_openings WHERE account_id = ? AND month < ?", (acct["id"], month)).fetchone()[0]
+    con.execute("DELETE FROM book_openings WHERE account_id = ? AND month = ?", (acct["id"], month))
+    then = (f"Its books then carry on from the {db.month_label(earlier)} opening." if earlier
+            else "Its months from then on show Needs book opening until one is typed.")
+    db.log(con, f"Removed the book opening of {acct['label']} for {db.month_label(month)} ({amount})")
+    return {"name": acct["label"], "month": month, "amount": was["amount"],
+            "question": f"Remove the book opening of {acct['label']} for {db.month_label(month)}, {amount}? {then}",
+            "words": f"Book opening of {acct['label']} for {db.month_label(month)} removed. {then}"}
