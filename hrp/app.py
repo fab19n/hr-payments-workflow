@@ -4022,8 +4022,8 @@ def export_recurring():
 def export_books(report):
     """A report of the Books page as an Excel file (booksexcel), for the same period and options as on the screen:
     trial-balance (rollup=), ledger (account=), profit-and-loss (columns=), balance-sheet (as_at=),
-    customers-and-suppliers (side=) or statutory-payables (from= and to= payroll months, or days in them, as
-    /api/statutory takes them). Read-only."""
+    customers-and-suppliers (side=, and view=overdue or due: the page's filter, with as_at=) or statutory-payables
+    (from= and to= payroll months, or days in them, as /api/statutory takes them). Read-only."""
     if report not in booksexcel.REPORTS:
         return err("There is no such report.", 404)
     c = con()
@@ -4051,7 +4051,14 @@ def export_books(report):
             elif report == "profit-and-loss":
                 wb, name = booksexcel.profit_and_loss(c, e, d_from, d_to, (a.get("columns") or "total").strip())
             else:
-                wb, name = booksexcel.parties(c, e, d_from, d_to, a.get("side"))
+                # view=overdue or due: the filter on the page, as at the day the page's view was worked out at (as_at=,
+                # which the page's link carries), else as books_parties: the To date given, else today
+                which = (a.get("view") or "").strip() or None
+                if which and (which, a.get("side")) not in (("overdue", "customers"), ("due", "suppliers")):
+                    return err("The overdue view is of customers, the due view of suppliers.")
+                as_at = (_books_as_at(c, e["id"]) if (a.get("as_at") or "").strip()
+                         else d_to if (a.get("to") or "").strip() else date.today().isoformat())
+                wb, name = booksexcel.parties(c, e, d_from, d_to, a.get("side"), which, as_at)
     except ValueError as ex:
         return err(str(ex))
     return send_file(io.BytesIO(reports.workbook_bytes(wb)), mimetype=XLSX, as_attachment=True, download_name=name)
