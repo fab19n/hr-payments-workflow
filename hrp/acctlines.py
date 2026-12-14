@@ -23,10 +23,11 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
 - Lines fill themselves when a payment is created, by whatever route (Add payment, month set-up, a recurring
   payment's Add to month, a bank line, an SQL entry, Create payments), in this order: (1) the lines last saved on an
   earlier payment of the same recurring payment; (2) else on an earlier payment of the same type, same way, and the
-  same description or payee; (2b) else on the latest earlier payment of the same type and way whose description is the
-  same once month names and years are left out (desc_key, review R37), only when every such payment's lines agree on the
-  accounts; (3) else the account lines of the latest SQL voucher linked to an earlier payment as in (2)
-  (SQL's lines kept from its GL Journal of Transaction, ledger_lines); (4) else none. A two-line entry filled for a
+  same description or payee; (3) else the account lines of the latest SQL voucher linked to an earlier payment as in
+  (2) (SQL's lines kept from its GL Journal of Transaction, ledger_lines); (3b) else on the latest earlier payment of
+  the same type and way whose description is the same once month names and years are left out (desc_key, review R37),
+  only when every such payment's lines agree on the accounts: an exact match, SQL's included, always comes first;
+  (4) else none. A two-line entry filled for a
   payment with no bank account (and no one account in its currency) is its booked line alone, the bank side waiting:
   the dialog says no bank account is chosen, the line follows the amount (acctline_wait_amount), and the bank's line is
   made once a bank account with a code is chosen (acctline_wait_bank). Each filled line says where it
@@ -407,7 +408,7 @@ def _agree_key(rows):
 
 def _like_description(c, p, sql, a, came):
     """Lines from earlier payments of the same type and way whose description is like p's once month words and years are
-    left out (desc_key), when no exact match or payee gave them (review R37). Filled only when every such payment's lines
+    left out (desc_key), when no exact match or payee gave them, SQL's included (review R37). Filled only when every such payment's lines
     agree on the accounts (else none: nothing is guessed), from the latest of them."""
     from . import rulebook
     key = desc_key(p.get("description"))
@@ -434,7 +435,7 @@ def _label(c, x):
 def find(c, p, came=None):
     """Where p's lines would come from: (source, note, rows) or None. Rows as build gives them, amounts for p. came (a dict),
     when given, gets the id of the earlier payment they come from ("payment_id")."""
-    from . import ledger, rulebook
+    from . import rulebook
     came = {} if came is None else came
     rec, same, a = _like(c, p)
     base = f"SELECT x.* FROM payments x WHERE x.entity_id = :e AND x.id IS NOT :id AND {_earlier(p)} AND "
@@ -451,10 +452,18 @@ def find(c, p, came=None):
             rows = _copy(c, p, lines_of(c, x["id"]))
             came["payment_id"] = x["id"]
             return (src, what + _label(c, x), rows) if rows else None
-    got = _like_description(c, p, base + "x.category = :cat AND x.direction = :way AND " + has
-                            + " ORDER BY x.due_date DESC, x.id DESC", a, came)
+    # (3), an exact description or payee match through SQL, before (3b), the looser month-free match
+    got = _from_sql(c, p, rec, same, a, came)
     if got:
         return got
+    return _like_description(c, p, base + "x.category = :cat AND x.direction = :way AND " + has
+                             + " ORDER BY x.due_date DESC, x.id DESC", a, came)
+
+
+def _from_sql(c, p, rec, same, a, came):
+    """(3): the account lines of the latest SQL voucher linked to an earlier payment of p's recurring payment, or of its
+    type and way with the same description or payee: (source, note, rows) or None."""
+    from . import ledger
     if not ledger.ready(c):
         return None
     conds = " OR ".join(x for x in (rec, same) if x != "0")

@@ -5,7 +5,8 @@ records only, through the real routes, for a company kept in SQL Account with tw
     filled from "Electricity Dec 2026", for a payment saved and for Add payment's preview; words that only start like a
     month ("Decor", "Maybank") are kept;
   - filled only when every earlier payment it is like agrees on the accounts; when they differ, nothing is filled;
-  - an exact match keeps working as before (the latest one), even when the month-free ones differ;
+  - an exact match keeps working as before (the latest one), even when the month-free ones differ; an exact match
+    through an SQL voucher linked to an earlier payment comes before a month-free one booked to another account;
   - with no bank account chosen, the booked side is filled and the bank side waits: the dialog shows Booked to with its
     note that no bank account is chosen; the booked line follows the amount, and choosing the bank account makes the
     bank's line, as a two-line entry.
@@ -71,7 +72,8 @@ SPARE = q("SELECT id FROM accounts WHERE label = 'Spare'")[0]["id"]
 run("UPDATE accounts SET gl_code = '3100-001' WHERE id = ?", (MAIN,))
 run("UPDATE accounts SET gl_code = '3100-002' WHERE id = ?", (SPARE,))
 for code, name in (("3100-001", "Bank Main"), ("3100-002", "Bank Spare"), ("6100-01", "Electricity"), ("6200-01", "Phone line A"),
-                   ("6200-02", "Phone line B"), ("6300-01", "Water"), ("6300-02", "Water other"), ("6400-01", "Decor")):
+                   ("6200-02", "Phone line B"), ("6300-01", "Water"), ("6300-02", "Water other"), ("6400-01", "Decor"),
+                   ("6500-01", "Repairs"), ("6900-02", "Sundry")):
     run("INSERT INTO gl_accounts (entity_id, code, name, active) VALUES (?, ?, ?, 1)", (EID, code, name))
 
 
@@ -141,6 +143,54 @@ add("Water bill", "2026-12-05", 32, entry="6300-02")
 w = add("Water bill", "2027-01-05", 33)
 check("an exact match fills from the latest exact one, as before, though the month-free ones differ",
       short(w) == [("6300-02", 33, 0, "booked"), ("3100-001", 0, 33, "bank")], short(w))
+
+# ---------- an exact match through SQL comes before a month-free one ----------
+
+
+def packet(rows):
+    def attrs(r):
+        return " ".join('%s="%s"' % (k, v) for k, v in r.items())
+    return ('<?xml version="1.0" standalone="yes"?><DATAPACKET Version="2.0"><METADATA><FIELDS/><PARAMS/></METADATA><ROWDATA>'
+            + "".join("<ROW %s/>" % attrs(r) for r in rows) + "</ROWDATA></DATAPACKET>")
+
+
+def sql_voucher(no_, amount, when, desc):
+    """A made-up SQL payment voucher pasted in, and its account lines as SQL's GL Journal of Transaction gives them."""
+    row = {"DOCKEY": "901", "DOCNO": no_, "DOCTYPE": "PV", "DOCDATE": when.replace("-", ""), "DESCRIPTION": desc,
+           "DOCAMT": f"{amount:.2f}", "CANCELLED": "FALSE", "PAYMENTMETHODDESC": "BANK", "DR": "0.00", "CR": f"{amount:.2f}"}
+    pre = j("post", "/api/sql/preview", json={"entity_id": EID, "text": packet([row])})
+    j("post", "/api/sql/apply", json={"token": pre["token"], "header_row": pre["header_row"], "mapping": pre["mapping"], "links": {}})
+    con = db.connect()
+    con.arm("user", "test: made-up records")
+    imp = con.execute("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'journal.xml', ?, 0, 0)",
+                      (EID, db.now())).lastrowid
+    b = con.execute("INSERT INTO ledger_batches (entity_id, origin, report, sql_import_id, read_at) VALUES (?, 'sql', 'journal', ?, ?)",
+                    (EID, imp, db.now())).lastrowid
+    sen = int(round(amount * 100))
+    d = con.execute("""INSERT INTO ledger_docs (entity_id, origin, doc_no, doc_key, doc_date, book, description, dr_sen, cr_sen, line_count,
+                       fingerprint, batch_id) VALUES (?, 'sql', ?, ?, ?, 'bank', 'made up', ?, ?, 2, ?, ?)""",
+                    (EID, no_, no_.upper(), when, sen, sen, f"fp-{no_}", b)).lastrowid
+    for i, (code, dr, cr) in enumerate((("6500-01", sen, 0), ("3100-001", 0, sen)), 1):
+        con.execute("INSERT INTO ledger_lines (doc_id, entity_id, seq, account_code, description, dr_sen, cr_sen) VALUES (?, ?, ?, ?, 'SQL line', ?, ?)",
+                    (d, EID, i, code, dr, cr))
+    con.commit()
+    con.close()
+    return q("SELECT id FROM sql_entries WHERE doc_no = ?", (no_,))[0]["id"]
+
+
+add("Aircond repair June", "2026-06-08", 400, entry="6900-02")
+july = j("post", "/api/payments", json={"entity_id": EID, "month": "2026-07", "description": "Aircond repair", "category": "utility",
+                                         "direction": "out", "due_date": "2026-07-08", "amount": 700, "account_id": MAIN,
+                                         "entry": {"mode": "none"}})["id"]
+check("(the earlier exact match has no lines of its own)", short(july) == [], short(july))
+j("post", f"/api/sql/entries/{sql_voucher('PV-7001', 700, '2026-07-08', 'AIRCOND REPAIR JULY')}", json={"payment_id": july})
+rep = add("Aircond repair", "2026-08-08", 650)
+got = q("SELECT account_code, fill_source FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (rep,))
+check("an exact match through the SQL voucher linked to an earlier payment fills before a month-free match on another account",
+      [(r["account_code"], r["fill_source"]) for r in got] == [("6500-01", "sql"), ("3100-001", "sql")], got)
+s = j("get", "/api/entry/suggest?" + urlencode({"entity": EID, "category": "utility", "direction": "out", "description": "Aircond repair",
+                                               "account_id": MAIN, "due_date": "2026-08-20", "amount": 50}))
+check("...in Add payment's preview too", s.get("account") == "6500-01", s)
 
 # ---------- no bank account chosen: the bank side waits ----------
 mar = add("Electricity March 2027", "2027-03-10", 205, account=None)

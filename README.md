@@ -539,10 +539,10 @@ the bank's line will move to that account's code when you save.
 Amounts may be typed with thousands commas (1,250.00). A payment created by any
 route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
 entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
-recurring payment; else those of an earlier payment of the same type with the same description or payee; else those of
-earlier payments of the same type whose description is the same once month names (full or short, any case) and years are
-left out ("Electricity Jan" from "Electricity Dec 2026"), only when they all agree on the accounts; else the account
-lines of the latest SQL voucher linked to a payment with the same description or payee; else none. Nothing else is
+recurring payment; else those of an earlier payment of the same type with the same description or payee; else the account
+lines of the latest SQL voucher linked to a payment with the same description or payee; else those of earlier payments
+of the same type whose description is the same once month names (full or short, any case) and years are left out
+("Electricity Jan" from "Electricity Dec 2026"), only when they all agree on the accounts; else none. Nothing else is
 guessed, and each filled line says where it came from. With no bank account chosen, Booked to is filled and the bank's
 line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
 Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
