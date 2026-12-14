@@ -439,6 +439,11 @@ MIGRATIONS = [
     #     are named (budget.is_zakat_payment), so the Overview and Next up never show their amounts. One column on the
     #     recurring payments, empty (not marked) to begin with. Nothing else in the records changes.
     lambda con: add_column(con, "payees", "zakat", "INTEGER"),
+    # 53. Who is a foreign worker (review R40): a per-person setting the payroll workbook check reads, per company, the
+    #     person known by the name and the last 4 of the NRIC on their payslip. A foreign worker's EPF is then checked at
+    #     2% and 2%, SOCSO at the second category and EIS as none. Starts empty: nobody is marked. Nothing else in the
+    #     records changes.
+    lambda con: _payroll_staff(con),
 ]
 
 
@@ -583,6 +588,11 @@ def line_links(con):
 def _payroll_checks(con):
     from . import payrollcheck
     payrollcheck.install(con)
+
+
+def _payroll_staff(con):
+    from . import payrollcheck
+    payrollcheck.install_staff(con)
 
 
 def _fetch_checks(con):

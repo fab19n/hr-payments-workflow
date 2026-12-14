@@ -62,9 +62,18 @@ RATES = {
     # this company are the basic pay (the transport allowance isn't EPF wages).
     "epf": {"from": "2024-10", "employee": 11, "employer_low": 13, "employer_high": 12, "low_upto": 500000,
             "employee_60": 0, "employer_60": 4, "band_low": 2000, "band_high": 10000, "exact_above": 2000000},
+    # EPF for a foreign worker (not a Malaysian citizen or permanent resident), compulsory on wages from October 2025:
+    # employee 2% and employer 2%, by the same wage bands and rounding as above, at any age. KWSP's Third Schedule
+    # from 1 October 2025 (https://www.kwsp.gov.my/documents/d/guest/third_schedule_from_-1-october-2025). Earlier
+    # months' figures are not checked against it. Who is a foreign worker is the
+    # per-person setting on the Payroll check page (payroll_staff), never guessed from a name or a number.
+    "epf_foreign": {"from": "2025-10", "employee": 2, "employer": 2},
     # SOCSO first category: employer 1.75%, employee 0.5% of the MIDPOINT of the RM 100 wage band, wages above
     # RM 6,000 counted as the RM 5,900.01-6,000 band. Second category (employment injury only): employer 1.25%,
-    # employee nothing. The official table rounds to 5 sen and not always the same way, so 5 sen either way passes.
+    # employee nothing; foreign workers are always in it, under the Employment Injury Scheme since 1 January 2019
+    # (PERKESO, https://www.perkeso.gov.my/en/our-services/employer-employee/contributions.html), and pay no EIS
+    # (the Employment Insurance System Act 2017 covers Malaysian citizens and permanent residents only).
+    # The official table rounds to 5 sen and not always the same way, so 5 sen either way passes.
     # Wages up to RM 400 have smaller bands, not held here.
     "socso": {"from": "2024-10", "employer": Decimal("1.75"), "employee": Decimal("0.5"), "second_employer": Decimal("1.25"),
               "band": 10000, "ceiling": 600000, "smallest": 40000, "tolerance": 5},
@@ -169,6 +178,13 @@ def mask(nric):
         else:
             out.append(ch)
     return "".join(reversed(out))
+
+
+def person_key(name, nric):
+    """Who a payslip is for, as the foreign worker setting is kept (payroll_staff): the name as compared (squash) and the
+    last 4 letters or digits of the NRIC, which the report shows anyway (mask). Never the full number."""
+    tail = "".join(ch for ch in str(nric or "") if ch.isalnum())[-4:].upper()
+    return f"{squash(name or '')}|{tail}"
 
 
 def birth_date(nric, month):
@@ -658,9 +674,10 @@ def _ref_name(ref):
     return f"{q}!{ref['col']}{ref['row']}" if sheet else f"{ref['col']}{ref['row']}"
 
 
-def check(data, month=None, filename=None):
-    """Reads the workbook (bytes) and checks it for the payroll month chosen (2026-10). Returns the report (see
-    report_of); Refused with a sentence when it can't be checked."""
+def check(data, month=None, filename=None, foreign=()):
+    """Reads the workbook (bytes) and checks it for the payroll month chosen (2026-10). foreign: the person keys
+    (person_key) marked foreign workers for the company (foreign_keys). Returns the report (see report_of); Refused
+    with a sentence when it can't be checked."""
     chosen = month
     wf, wv, books = open_workbook(data, filename)
     sheets = [Sheet(wf[n], wv[n]) for n in wf.sheetnames]
@@ -685,6 +702,8 @@ def check(data, month=None, filename=None):
         if p:
             people[s.title] = p
             p["sh"] = s
+            p["person"] = person_key(p.get("name") or s.title, p.get("nric"))
+            p["foreign"] = p["person"] in foreign
         else:
             F.add("not_payslip", "note", "", s.title, None,
                   f"The sheet {s.title} has no Basic Salary heading, so it isn't read as a payslip and wasn't checked.",
@@ -1092,9 +1111,9 @@ def _ceil_div(a, b):
     return -(-a // b)
 
 
-def epf_expected(wage_sen, age60=False):
+def epf_expected(wage_sen, age60=False, foreign=False):
     """The EPF employee and employer shares in sen for a month's EPF wages (sen), by the Third Schedule's band rule;
-    age60: aged 60 or over."""
+    age60: aged 60 or over; foreign: a foreign worker (2% and 2%, RATES["epf_foreign"], at any age)."""
     R = RATES["epf"]
     if wage_sen <= 0:
         return 0, 0
@@ -1104,7 +1123,9 @@ def epf_expected(wage_sen, age60=False):
         base = _ceil_div(wage_sen, R["band_low"]) * R["band_low"]
     else:
         base = _ceil_div(wage_sen, R["band_high"]) * R["band_high"]
-    if age60:
+    if foreign:
+        ee, er = RATES["epf_foreign"]["employee"], RATES["epf_foreign"]["employer"]
+    elif age60:
         ee, er = R["employee_60"], R["employer_60"]
     else:
         ee, er = R["employee"], (R["employer_low"] if wage_sen <= R["low_upto"] else R["employer_high"])
@@ -1167,35 +1188,50 @@ def _statutory(p, month, F):
     wage = sen(basic)
     malaysian, age = born(p.get("nric"), month)
     m = month or "9999-12"
+    # A foreign worker is whoever is marked one on the Payroll check page (review R40), never guessed from the name or
+    # the number: EPF at 2% and 2% from October 2025's wages, SOCSO's second category only, no EIS.
+    foreign = bool(p.get("foreign"))
     # The 60-and-over rates start with the month after the month of the 60th birthday; the birthday month itself is
     # still paid at the under-60 rates. (SOCSO and EIS are taken to change in the same month as EPF.) Payroll
     # practice, not a published KWSP or PERKESO rule: see sixty_rates_from.
     sixty_from = sixty_rates_from(p.get("nric"), month)
-    over60 = bool(malaysian and sixty_from and (month or date.today().strftime("%Y-%m")) >= sixty_from)
-    if malaysian and not over60 and sixty_from and month and month == _month_before(sixty_from):
+    over60 = bool(malaysian and not foreign and sixty_from and (month or date.today().strftime("%Y-%m")) >= sixty_from)
+    if malaysian and not foreign and not over60 and sixty_from and month and month == _month_before(sixty_from):
         out.append(f"Turns 60 this month: the under-60 rates still apply; the 60-and-over rates start with "
                    f"{label_month(sixty_from)}'s pay.")
-    if "nric_at" in p and p["sh"].error(*p["nric_at"]):
+    if foreign:
+        out.append("Marked a foreign worker on this page: EPF at 2% and 2% (on wages from October 2025), SOCSO's "
+                   "second category (the employer's share only) and no EIS.")
+        if malaysian:
+            F.add("rate_group", "note", s, s, p.get("nric_cell"),
+                  "Marked a foreign worker, but the NRIC reads as a Malaysian IC number. Checked as a foreign worker, as marked.",
+                  "Nothing to do if they are a foreign worker; else untick Foreign worker for them on this page.")
+    elif "nric_at" in p and p["sh"].error(*p["nric_at"]):
         out.append("EPF rate group and EIS not checked: the NRIC cell shows an Excel error.")
     elif not malaysian:
         F.add("rate_group", "note", s, s, p.get("nric_cell"),
               "The NRIC isn't a Malaysian IC number, so the EPF rate group (and EIS, which differs for non-citizens) "
-              "was not checked.", "Check the EPF and EIS rates for this person by hand.")
+              "was not checked.", "If this person is a foreign worker, tick Foreign worker for them on this page: "
+              "EPF at 2%, SOCSO's second category and no EIS are then checked. Otherwise check the EPF and EIS rates by hand.")
         out.append("EPF rate group not checked: not a Malaysian IC number.")
     # EPF
-    if malaysian and "epf" in cols and m >= RATES["epf"]["from"]:
-        ee, er = epf_expected(wage, over60)
-        out.append(f"EPF: {'aged 60 or over' if over60 else 'under 60'}; on EPF wages {rm(basic)}: "
-                   f"{rm_sen(ee)} employee, {rm_sen(er)} employer.")
+    if foreign and "epf" in cols and m < RATES["epf_foreign"]["from"]:
+        out.append(f"EPF not checked: a foreign worker's EPF starts with {label_month(RATES['epf_foreign']['from'])}'s wages.")
+    elif (malaysian or foreign) and "epf" in cols and m >= RATES["epf"]["from"]:
+        ee, er = epf_expected(wage, over60, foreign)
+        out.append(f"EPF: {'foreign worker' if foreign else 'aged 60 or over' if over60 else 'under 60'}; on EPF wages "
+                   f"{rm(basic)}: {rm_sen(ee)} employee, {rm_sen(er)} employer.")
+        whose = " for a foreign worker (2%)" if foreign else ""
         if "epf" not in bad and sen(pay.get("epf") or 0) != ee:
             F.add("epf", "fix", s, s, cell("epf"),
-                  f"Employee EPF is {rm(pay.get('epf'))}; the Third Schedule gives {rm_sen(ee)} on wages of {rm(basic)}.",
+                  f"Employee EPF is {rm(pay.get('epf'))}; the Third Schedule gives {rm_sen(ee)}{whose} on wages of {rm(basic)}.",
                   f"{rm_sen(ee)} (the rate times the top of the wage band, rounded up to the ringgit).", ee / 100)
         if "er_epf" in cols and "er_epf" not in bad and sen(pay.get("er_epf") or 0) != er:
-            rate = (RATES["epf"]["employer_60"] if over60 else RATES["epf"]["employer_low"] if wage <= RATES["epf"]["low_upto"]
-                    else RATES["epf"]["employer_high"])
+            rate = (RATES["epf_foreign"]["employer"] if foreign else RATES["epf"]["employer_60"] if over60
+                    else RATES["epf"]["employer_low"] if wage <= RATES["epf"]["low_upto"] else RATES["epf"]["employer_high"])
             F.add("epf", "fix", s, s, cell("er_epf"),
-                  f"Employer EPF is {rm(pay.get('er_epf'))}; at {rate}% the Third Schedule gives {rm_sen(er)}.",
+                  f"Employer EPF is {rm(pay.get('er_epf'))}; at {rate}%{' for a foreign worker' if foreign else ''} the "
+                  f"Third Schedule gives {rm_sen(er)}.",
                   f"{rm_sen(er)}.", er / 100)
     # SOCSO
     mid = band_midpoint(wage)
@@ -1207,12 +1243,17 @@ def _statutory(p, month, F):
     elif "socso" in cols and m >= RATES["socso"]["from"]:
         er_v, ee_v = pay.get("er_socso"), pay.get("socso") or 0
         second_fits = within(er_v, socso_expected(wage, True)[0])
-        second = over60 or (sen(ee_v) == 0 and second_fits)
-        why = ("aged 60 or over" if over60 else "the employee pays nothing and the employer about 1.25%") if second else None
+        second = foreign or over60 or (sen(ee_v) == 0 and second_fits)
+        why = ("a foreign worker" if foreign else "aged 60 or over" if over60
+               else "the employee pays nothing and the employer about 1.25%") if second else None
         exp_er, exp_ee = socso_expected(wage, second)
         out.append(f"SOCSO: {'second category (employment injury only) assumed: ' + why if second else 'first category assumed'}; "
                    f"band midpoint {rm_sen(mid)}.")
-        if not within(ee_v, exp_ee):
+        if foreign and not within(ee_v, exp_ee):
+            F.add("socso", "fix", s, s, cell("socso"),
+                  f"Employee SOCSO is {rm(ee_v)}; a foreign worker pays no SOCSO share: they are in the second category "
+                  "(employment injury only), which only the employer pays.", "RM 0.00.", 0)
+        elif not within(ee_v, exp_ee):
             F.add("socso", "fix", s, s, cell("socso"),
                   f"Employee SOCSO is {rm(ee_v)}; the {'second' if second else 'first'} category table gives about "
                   f"{rm_sen(five_sen(exp_ee))} on wages of {rm(basic)}.",
@@ -1223,7 +1264,14 @@ def _statutory(p, month, F):
                   f"{rm_sen(five_sen(exp_er))} on wages of {rm(basic)}.",
                   f"{rm_sen(five_sen(exp_er))} (5 sen either way is allowed).", five_sen(exp_er) / 100)
     # EIS
-    if "eis" in cols and m >= RATES["eis"]["from"] and malaysian:
+    if foreign and m >= RATES["eis"]["from"]:
+        out.append("EIS: none, as EIS isn't for foreign workers.")
+        for k, who in (("eis", "Employee"), ("er_eis", "Employer")):
+            if k in cols and k not in bad and sen(pay.get(k) or 0) != 0:
+                F.add("eis", "fix", s, s, cell(k),
+                      f"{who} EIS is {rm(pay.get(k))}; EIS isn't paid for a foreign worker (it covers Malaysian citizens "
+                      "and permanent residents only).", "RM 0.00.", 0)
+    elif "eis" in cols and m >= RATES["eis"]["from"] and malaysian:
         exp_er, exp_ee = eis_expected(wage)
         R = RATES["eis"]
         none_paid = not bad & {"eis", "er_eis"} and all(sen(pay.get(k) or 0) == 0 for k in ("eis", "er_eis") if k in cols)
@@ -1249,7 +1297,11 @@ def _statutory(p, month, F):
     if "skbbk" in cols and "skbbk" not in bad and m >= RATES["skbbk"]["from"]:
         v = pay.get("skbbk") or 0
         exp = skbbk_expected(wage)
-        if sen(v) == 0:
+        if sen(v) == 0 and foreign:  # opting out is for locals only: Lindung 24 Jam is compulsory for foreign workers
+            F.add("skbbk_zero", "check", s, s, cell("skbbk"),
+                  f"SKBBK (Lindung 24 Jam) is 0, but it is compulsory for foreign workers. On these wages it is "
+                  f"{rm_sen(five_sen(exp))}.", "Deduct it.", five_sen(exp) / 100)
+        elif sen(v) == 0:
             F.add("skbbk_zero", "note", s, s, cell("skbbk"),
                   f"SKBBK (Lindung 24 Jam) is 0: opted out or not yet deducted? check. On these wages it would be "
                   f"{rm_sen(five_sen(exp))}.", "Nothing to do if they opted out; else deduct it.", five_sen(exp) / 100)
@@ -1603,7 +1655,8 @@ def report_of(F, people, info, rows, S, month, wb_month, books):
     for t, p in people.items():
         mine = [f for f in F if f["group"] == t]
         groups.append({"key": t, "title": f"{p['name']} ({t})" if p.get("name") and squash(p["name"]) != squash(t) else (p.get("name") or t), "nric": mask(p.get("nric")),
-                       "lines": info.get(t, []), "findings": sorted(mine, key=lambda f: order[f["severity"]])})
+                       "lines": info.get(t, []), "findings": sorted(mine, key=lambda f: order[f["severity"]]),
+                       "person": p.get("person"), "name": p.get("name") or t, "foreign": bool(p.get("foreign"))})
     rest = [f for f in F if f["group"] == ""]
     groups.append({"key": "", "title": "The whole workbook", "nric": "", "lines": [], "findings": sorted(rest, key=lambda f: order[f["severity"]])})
     pay_people, totals = [], {"to_pay": 0, **{a: 0 for _, a in AUTHORITIES}}
@@ -1649,6 +1702,65 @@ def ready(con):
     return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payroll_checks'").fetchone())
 
 
+# ---------- who is a foreign worker (review R40) ----------
+
+STAFF = """
+CREATE TABLE IF NOT EXISTS payroll_staff (
+  id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL REFERENCES entities(id), person_key TEXT NOT NULL,
+  name TEXT NOT NULL, foreign_worker INTEGER NOT NULL DEFAULT 0, set_at TEXT NOT NULL,
+  UNIQUE (entity_id, person_key)
+)"""
+
+
+def install_staff(con):
+    """Update 53: a per-person setting the payroll check reads, whether a person on a company's payroll workbook is a
+    foreign worker (person_key: the name and the last 4 of the NRIC). Starts empty: nobody is marked, so every check
+    reads as before until someone is. Nothing else in the records changes."""
+    con.execute(STAFF)
+    audit.refresh(con)
+
+
+def staff_ready(con):
+    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payroll_staff'").fetchone())
+
+
+def foreign_keys(con, entity_id):
+    """The person keys marked foreign workers for a company (empty before update 53)."""
+    if not staff_ready(con):
+        return frozenset()
+    return frozenset(r[0] for r in con.execute(
+        "SELECT person_key FROM payroll_staff WHERE entity_id = ? AND foreign_worker = 1", (entity_id,)))
+
+
+def set_foreign(con, e, person, name, on):
+    """Marks a person a foreign worker for the company (on) or not. Returns True when it changed."""
+    row = con.execute("SELECT * FROM payroll_staff WHERE entity_id = ? AND person_key = ?", (e["id"], person)).fetchone()
+    if (bool(row["foreign_worker"]) if row else False) == bool(on):
+        return False
+    if row:
+        con.execute("UPDATE payroll_staff SET foreign_worker = ?, name = ?, set_at = ? WHERE id = ?",
+                    (1 if on else 0, name, db.now(), row["id"]))
+    else:
+        con.execute("INSERT INTO payroll_staff (entity_id, person_key, name, foreign_worker, set_at) VALUES (?, ?, ?, ?, ?)",
+                    (e["id"], person, name, 1 if on else 0, db.now()))
+    db.log(con, f"Payroll check for {e['code']}: {name} {'marked' if on else 'no longer marked'} a foreign worker")
+    return True
+
+
+def recheck(con, e, month):
+    """Checks the month's latest workbook again, as filed, with the foreign worker settings as they are now, and keeps
+    the result as a newer check of the same document (nothing is filed again). Returns the check's id, or None when
+    there is no workbook to check again (none checked yet, or its file is missing or changed on disk)."""
+    from .docstore import verify
+    last = latest(con, e["id"], month)
+    doc = last and last["document_id"] and con.execute("SELECT * FROM documents WHERE id = ?", (last["document_id"],)).fetchone()
+    if not doc or doc["removed_at"] or not verify(doc):
+        return None
+    from .docstore import path_of
+    report = check(path_of(doc).read_bytes(), month, last["filename"], foreign_keys(con, e["id"]))
+    return _keep(con, e, month, doc["id"], last["filename"], report, again=True)
+
+
 def payroll_task(con, entity_id, month):
     """The month's checklist item that asks for the payroll summary (the payroll calculation item first), or None."""
     found = [t for t in con.execute("SELECT * FROM tasks WHERE entity_id = ? AND month = ? ORDER BY due_date, sort",
@@ -1671,13 +1783,18 @@ def save(con, e, month, filename, data, report):
                          (e["id"], month, task["id"] if task else None, did)).fetchall()
     for (old,) in before:
         con.execute("UPDATE documents SET replaced_by = ? WHERE id = ?", (did, old))
+    return _keep(con, e, month, did, filename, report, task=task)
+
+
+def _keep(con, e, month, did, filename, report, task=None, again=False):
+    """The check kept in payroll_checks, for the workbook document did, and its line in the activity log."""
     c = report["counts"]
     cur = con.execute("""INSERT INTO payroll_checks (entity_id, month, document_id, filename, checked_at, workbook_month,
                          to_fix, to_check, notes, to_pay_sen, report) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                       (e["id"], month, did, filename, db.now(), report["workbook_month"], c["fix"], c["check"], c["note"],
                        report["pay"]["totals"]["to_pay"], json.dumps(report)))
     db.log(con, f"Payroll check for {e['code']} {db.month_label(month)}: {report['headline']} ('{filename}')"
-                + (f", filed on {task['title']}" if task else ""))
+                + (f", filed on {task['title']}" if task else "") + (", checked again with who is a foreign worker" if again else ""))
     return cur.lastrowid
 
 
@@ -1712,6 +1829,10 @@ def view(con, e, month, check_id=None):
         if r:
             chosen = {"id": r["id"], "checked_at": r["checked_at"], "filename": r["filename"],
                       "latest": r["id"] == checks[0]["id"], "report": json.loads(r["report"])}
+            marked = foreign_keys(con, e["id"])
+            for g in chosen["report"]["groups"]:
+                if g.get("person"):  # whether they are marked now, beside whether they were when this check ran
+                    g["foreign_now"] = g["person"] in marked
     task = payroll_task(con, e["id"], month)
     return {"ready": True, "entity": {"id": e["id"], "code": e["code"], "name": e["name"]}, "month": month,
             "label": db.month_label(month), "checks": checks, "chosen": chosen,

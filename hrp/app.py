@@ -3285,7 +3285,7 @@ def payroll_check_upload():
                    "replaced. Reopen it on the Monthly checklist first.")
     data = f.read(payrollcheck.MAX_BYTES + 1)
     try:
-        report = payrollcheck.check(data, month, f.filename)
+        report = payrollcheck.check(data, month, f.filename, payrollcheck.foreign_keys(c, e["id"]))
         wb = report.get("workbook_month")
         if wb and wb != month:
             raise payrollcheck.Refused(f"This workbook is for {db.month_label(wb)}, but this is the check for "
@@ -3297,6 +3297,47 @@ def payroll_check_upload():
         return err(str(ex))
     c.commit()
     out = payrollcheck.view(c, e, month, cid)
+    return jsonify(out)
+
+
+@app.post("/api/payroll-check/foreign")
+def payroll_check_foreign():
+    """Marks a person on the month's payroll check a foreign worker, or not (entity_id, month, person: the group's person
+    key in the latest check, foreign: true or false; review R40). The setting is the company's, for every month checked
+    from now on. The month's latest workbook is then checked again with it, as filed (a newer check of the same file),
+    unless the month is filed: its check stays as it was."""
+    b = _body()
+    c = con()
+    e = entity(c, id_from(str(b.get("entity_id"))))
+    month = month_from(b.get("month"))
+    if not payrollcheck.ready(c) or not payrollcheck.staff_ready(c):
+        return err("The records need update 53 for the foreign worker setting. Restart the app.")
+    last = payrollcheck.latest(c, e["id"], month)
+    person = str(b.get("person") or "")
+    group = next((g for g in json.loads(last["report"])["groups"] if person and g.get("person") == person), None) if last else None
+    if not group:
+        return err("That person isn't on the latest payroll check of this month. Show the latest check and try again.")
+    on = b.get("foreign") is True
+    name = group.get("name") or group["title"]
+    if not payrollcheck.set_foreign(c, e, person, name, on):
+        c.rollback()
+        out = payrollcheck.view(c, e, month)
+        out["message"] = f"{name} {'is already' if on else 'is not'} marked a foreign worker. Nothing was changed."
+        return jsonify(out)
+    said = f"{name} {'marked' if on else 'no longer marked'} a foreign worker for {e['code']}."
+    if db.closed_at(c, e["id"], month):
+        cid, again = None, f" {db.month_label(month)} is filed, so its check stays as it was; months checked from now on use it."
+    else:
+        try:
+            cid = payrollcheck.recheck(c, e, month)
+        except ValueError as ex:  # payrollcheck.Refused: the filed workbook can't be read now
+            c.rollback()
+            return err(f"{ex} Nothing was changed.")
+        again = (" The workbook was checked again with it." if cid else
+                 " The workbook filed for this month couldn't be read again, so upload it to check it with this.")
+    c.commit()
+    out = payrollcheck.view(c, e, month, cid)
+    out["message"] = said + again
     return jsonify(out)
 
 

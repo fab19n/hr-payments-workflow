@@ -289,6 +289,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    A workbook whose Summary is for another month than the page's is refused with a sentence, and nothing is kept; in a
    month marked as filed no workbook is checked or kept, so the filed payroll summary is never replaced (reopen the month
    first).
+   **Foreign worker** (update 53): tick it on a person of the latest check and the company keeps it, per person (known by
+   the name and the last 4 of the NRIC, never guessed from a name or a passport number); the month's filed workbook is
+   checked again with it (a filed month's check stays as it was). A foreign worker's EPF is then checked at 2% employee
+   and 2% employer (on wages from October 2025, KWSP's Third Schedule), SOCSO at the second category (the employer's
+   share only) and EIS as none, so an employee SOCSO or EIS share, or the local EPF rates, is to fix; SKBBK at 0 is to
+   check, as Lindung 24 Jam is compulsory for them.
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
