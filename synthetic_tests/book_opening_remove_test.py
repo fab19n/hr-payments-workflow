@@ -5,7 +5,8 @@ real routes, for a company kept here. Account Main has books from August 2026 (o
   - one that differs asks first, naming both figures ("Your books carry RM 830.00 into November 2026; this opening says
     RM 700.00. Save it anyway?"), keeps nothing, and saves with the yes;
   - each opening is listed for the page; Remove asks first (a preview naming the account, month and balance that keeps
-    nothing), removes it with a History line, and offers Undo, which puts it back as it was;
+    nothing), removes it with a History line, and offers Undo, which puts it back as it was; with no earlier opening but a
+    later one, the question and the words after name only the months up to the later opening as needing one;
   - Remove is refused, with nothing changed, when a month whose books the opening sets is marked reconciled ("Un-reconcile
     September 2026 first") or filed; a month after the next opening doesn't stop it;
   - Undo of a removal is refused once a month it sets is filed since.
@@ -125,6 +126,24 @@ offers = (r.get("undo") or {}).get("offers")
 check("...and Undo offered", bool(offers), r)
 code, u = call("post", "/api/undo", json={"offers": offers or []})
 check("Undo puts it back exactly as it was (amount and the day it was typed)", code == 200 and opening("2026-11") == was, (code, u, opening("2026-11")))
+
+# ---------- the question when a later opening is set ----------
+code, r = call("post", "/api/recon/book-opening/remove", json={**ACC, "month": "2026-08", "preview": True})
+check("Remove of the first opening, with a later one set, names only the months up to it as needing an opening",
+      code == 200 and r.get("question") == "Remove the book opening of Main for August 2026, RM 1,000.00? August and September 2026 "
+      "then show Needs book opening until one is typed; from October 2026 the books carry on from that opening."
+      and opening("2026-08") is not None, (code, r))
+was = opening("2026-08")
+code, r = call("post", "/api/recon/book-opening/remove", json={**ACC, "month": "2026-08"})
+check("...the words after the removal say the same",
+      code == 200 and r.get("words") == "Book opening of Main for August 2026 removed. August and September 2026 then show Needs "
+      "book opening until one is typed; from October 2026 the books carry on from that opening.", (code, r))
+code, u = call("post", "/api/undo", json={"offers": (r.get("undo") or {}).get("offers") or []})
+check("...(and Undo puts it back)", code == 200 and opening("2026-08") == was, (code, u))
+from hrp import recon  # noqa: E402
+check("a run of months is named in words", [recon._months_named(*x) for x in (("2026-08", "2026-08"), ("2026-08", "2026-11"),
+                                                                              ("2026-12", "2027-01"), ("2026-11", "2027-02"))]
+      == ["August 2026", "August to November 2026", "December 2026 and January 2027", "November 2026 to February 2027"])
 
 # ---------- refusals ----------
 by_hand("September 2026 marked reconciled",

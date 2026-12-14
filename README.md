@@ -441,7 +441,8 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    month signed off (with an optional note, the note the app writes and a declared **Prepared by**) is **locked**: its
    lines, matches, book opening and its payments' bank fields can't change until it is reopened with a reason
    (**Reopen month**, logged). Under **Book opening**, each opening set so far has **Remove**, which asks first (naming
-   the account, month and balance) and offers Undo; it is refused while a month whose books the opening sets (up to the
+   the account, month and balance, and which months then need an opening: with no earlier opening, only those up to the
+   next one) and offers Undo; it is refused while a month whose books the opening sets (up to the
    next opening) is marked reconciled ("Un-reconcile <month> first") or filed. A new opening for a month the books already
    carry a different balance into asks first, naming both figures; the same figure saves without asking.
    **Print the reconciliation statement** gives a PDF with the code

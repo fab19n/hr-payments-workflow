@@ -2051,6 +2051,16 @@ def _opening_refusal(con, ent, acct, month):
     return None
 
 
+def _months_named(first, last):
+    """A run of months in words: "August 2026", "August and September 2026", "August to November 2026", "December 2026
+    and January 2027"."""
+    if first == last:
+        return db.month_label(first)
+    a, b = db.month_label(first), db.month_label(last)
+    joint = " and " if db.shift_month(first, 1) == last else " to "
+    return (a.split()[0] if first[:4] == last[:4] else a) + joint + b
+
+
 def remove_book_opening(con, ent, acct, month):
     """Remove the book opening typed for acct's month (review R35): the books then carry on from an earlier opening, or
     need one again. Refused (Locked) when a month whose books it sets is marked reconciled or filed. Returns {name, month,
@@ -2066,8 +2076,15 @@ def remove_book_opening(con, ent, acct, month):
     amount = _money(was["amount"], acct["currency"])
     earlier = con.execute("SELECT MAX(month) FROM book_openings WHERE account_id = ? AND month < ?", (acct["id"], month)).fetchone()[0]
     con.execute("DELETE FROM book_openings WHERE account_id = ? AND month = ?", (acct["id"], month))
-    then = (f"Its books then carry on from the {db.month_label(earlier)} opening." if earlier
-            else "Its months from then on show Needs book opening until one is typed.")
+    later = con.execute("SELECT MIN(month) FROM book_openings WHERE account_id = ? AND month > ?", (acct["id"], month)).fetchone()[0]
+    if earlier:
+        then = f"Its books then carry on from the {db.month_label(earlier)} opening."
+    elif later:  # only the months up to the next opening lose theirs (review R35 follow-up)
+        last = db.shift_month(later, -1)
+        then = (f"{_months_named(month, last)} then {'shows' if last == month else 'show'} Needs book opening until one is typed; "
+                f"from {db.month_label(later)} the books carry on from that opening.")
+    else:
+        then = "Its months from then on show Needs book opening until one is typed."
     db.log(con, f"Removed the book opening of {acct['label']} for {db.month_label(month)} ({amount})")
     return {"name": acct["label"], "month": month, "amount": was["amount"],
             "question": f"Remove the book opening of {acct['label']} for {db.month_label(month)}, {amount}? {then}",
