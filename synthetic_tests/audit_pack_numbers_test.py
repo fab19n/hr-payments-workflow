@@ -3,7 +3,10 @@
     for a payment with none (every payment of a company kept here);
   - the pack has a page "Our voucher numbers" listing the month's own numbers in order, PV then OR, a cancelled number
     marked cancelled with why and what the payment was, so a gap in the count is explained; it is in the pack's outline;
-  - a company kept here gets the page too, saying its payments get no number of ours.
+  - a company kept here gets the page too, saying its payments get no number of ours;
+  - Check this pack notices a number the page would list that came or was cancelled since, for a payment of another
+    month whose voucher date is in the pack's month, and a change to what the page prints of such a payment; a number
+    dated in another month doesn't flag the pack.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.audit_pack_numbers_test
 """
@@ -120,6 +123,62 @@ check("a payment with no number of ours (a company kept here) says 'no number' o
 page = next((p for p in pages if "Our voucher numbers" in p), "")
 check("...and the page of our numbers says its payments get none", "its payments get no number of ours" in page
       and auditpack.NUMBERS_PAGE in outline, page)
+
+# ---------- Check this pack watches the page of our numbers ----------
+e = ENT["QNS"]
+y, mo = map(int, M.split("-"))
+NEXT = f"{y + mo // 12:04d}-{mo % 12 + 1:02d}"
+AFTER = f"{y + (mo + 1) // 12:04d}-{(mo + 1) % 12 + 1:02d}"
+built = j("post", "/api/audit-pack", json={"entity_id": e["id"], "month": M})
+ev = q("SELECT id FROM audit_row WHERE tbl = 'pack' AND op = 'event' ORDER BY id DESC LIMIT 1")[0]["id"]
+
+
+def pack_check():
+    return j("get", f"/api/audit-pack/check?event={ev}")
+
+
+r = pack_check()
+check("right after the pack is built, nothing it reads has changed", r["changes"]["total"] == 0, r["changes"])
+
+
+def add_later(desc, month, due, amount=70):
+    return j("post", "/api/payments", json={"entity_id": e["id"], "month": month, "description": desc, "amount": amount,
+                                            "category": "utility", "direction": "out", "account_id": e["accounts"][0]["id"],
+                                            "due_date": due})["id"]
+
+
+far = add_later("Made-up lamp wicks", AFTER, f"{AFTER}-05")
+r = pack_check()
+check("a number dated in another month (a payment of another month) doesn't flag the pack", r["changes"]["total"] == 0, r["changes"])
+early = add_later("Made-up twine", NEXT, f"{M}-28")
+no = q("SELECT voucher_no FROM voucher_numbers WHERE payment_id = ?", (early,))[0]["voucher_no"]
+check(f"(a payment of the next month due in the pack's month gets a number of the pack's month: {no})", no == f"PV{YYMM}-004", no)
+r = pack_check()
+pays = next((g for g in r["changes"]["groups"] if g["key"] == "payments"), None)
+check("Check this pack says the page of our numbers changed: a number given since to another month's payment, under Payments",
+      pays and any(x["table"] == "voucher_numbers" and x["op"] == "insert" for x in pays["rows"]), r["changes"])
+built = j("post", "/api/audit-pack", json={"entity_id": e["id"], "month": M})
+ev = q("SELECT id FROM audit_row WHERE tbl = 'pack' AND op = 'event' ORDER BY id DESC LIMIT 1")[0]["id"]
+check("(a pack built again reads nothing changed)", pack_check()["changes"]["total"] == 0, pack_check()["changes"])
+j("patch", f"/api/payments/{early}", json={"description": "Made-up jute twine"})
+r = pack_check()
+check("...and so when that payment's description, which the page prints, changes", r["changes"]["total"] >= 1, r["changes"])
+j("patch", f"/api/payments/{early}", json={"notes": "a note the page doesn't print"})
+built = j("post", "/api/audit-pack", json={"entity_id": e["id"], "month": M})
+ev = q("SELECT id FROM audit_row WHERE tbl = 'pack' AND op = 'event' ORDER BY id DESC LIMIT 1")[0]["id"]
+j("patch", f"/api/payments/{early}", json={"notes": "another note the page doesn't print"})
+check("...but not when only what the page doesn't print changes", pack_check()["changes"]["total"] == 0, pack_check()["changes"])
+j("delete", f"/api/payments/{early}")
+r = pack_check()
+pays = next((g for g in r["changes"]["groups"] if g["key"] == "payments"), None)
+check("...and when its number is cancelled, the payment deleted",
+      pays and any(x["table"] == "voucher_numbers" and x["op"] == "update" for x in pays["rows"]), r["changes"])
+j("delete", f"/api/payments/{far}")
+built = j("post", "/api/audit-pack", json={"entity_id": e["id"], "month": M})
+ev = q("SELECT id FROM audit_row WHERE tbl = 'pack' AND op = 'event' ORDER BY id DESC LIMIT 1")[0]["id"]
+far2 = add_later("Made-up lamp wicks again", AFTER, f"{AFTER}-06")
+j("delete", f"/api/payments/{far2}")
+check("a number of another month given and cancelled doesn't flag the pack", pack_check()["changes"]["total"] == 0, pack_check()["changes"])
 
 print()
 if failures:

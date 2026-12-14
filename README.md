@@ -513,7 +513,9 @@ number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, type
 never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
 sheet listing every number of the month, cancelled ones with why), in the audit pack (each payment's row in the index
 says "Our no. PV2612-004", or "Our no.: no number", and a page **Our voucher numbers** lists the month's numbers in order,
-cancelled ones marked cancelled with why, so a gap is explained; for a company kept here it says its payments get none),
+cancelled ones marked cancelled with why, so a gap is explained; for a company kept here it says its payments get none;
+**Check this pack** notices a number dated in the month given or cancelled since for another month's payment, and a change to
+what the page prints of such a payment, never a number dated in another month),
 and search finds it. Payments set up before update 50
 are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none. A voucher number
 (ours or SQL's) is never broken over two lines at its hyphen, wherever it is shown.
