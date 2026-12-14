@@ -1,0 +1,168 @@
+"""Account lines filled from earlier payments whose description differs only by the month (review R37), on made-up
+records only, through the real routes, for a company kept in SQL Account with two bank accounts:
+  - month names (full and short, any case) and years (4 digits, and 2 just after a month word) are left out when a new
+    payment's description is compared with earlier ones, with the spaces and punctuation they leave: "Electricity Jan" is
+    filled from "Electricity Dec 2026", for a payment saved and for Add payment's preview; words that only start like a
+    month ("Decor", "Maybank") are kept;
+  - filled only when every earlier payment it is like agrees on the accounts; when they differ, nothing is filled;
+  - an exact match keeps working as before (the latest one), even when the month-free ones differ;
+  - with no bank account chosen, the booked side is filled and the bank side waits: the dialog shows Booked to with its
+    note that no bank account is chosen; the booked line follows the amount, and choosing the bank account makes the
+    bank's line, as a two-line entry.
+
+Run: .venv\\Scripts\\python -m synthetic_tests.account_lines_month_words_test
+"""
+import json
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+from urllib.parse import urlencode
+
+tmp = Path(tempfile.mkdtemp(prefix="hrp-account-lines-month-words-test-"))
+os.environ["HRP_DATA_DIR"] = str(tmp)
+(tmp / "settings.json").write_text(json.dumps({"port": 8771}), encoding="utf-8")  # never the live app's port
+
+from hrp import acctlines, config, db  # noqa: E402
+from hrp.app import app  # noqa: E402
+
+assert config.DATA_DIR == tmp, "the test must never open the real records folder"
+config.SETTINGS_FILE = tmp / "settings.json"
+(tmp / "seed.json").write_text(json.dumps({"entities": [
+    {"code": "QLM", "name": "Quillmarsh Lamps Sdn Bhd", "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-776"},
+                                                                    {"label": "Spare", "bank": "Sample Bank", "number": "000-777"}]},
+]}), encoding="utf-8")
+
+failures = []
+
+
+def check(name, ok, detail=""):
+    print(("ok   " if ok else "FAIL ") + name)
+    if not ok:
+        failures.append(name)
+        if detail != "":
+            print("     " + str(detail)[:1200])
+
+
+def run(sql, args=()):
+    con = db.connect()
+    con.arm("user", "test: made-up records")
+    con.execute(sql, args)
+    con.commit()
+    con.close()
+
+
+def q(sql, args=()):
+    r = sqlite3.connect(config.DB_PATH)
+    r.row_factory = sqlite3.Row
+    try:
+        return [dict(x) for x in r.execute(sql, args)]
+    finally:
+        r.close()
+
+
+db.init()
+client = app.test_client()
+BASE, H = f"http://127.0.0.1:{config.SETTINGS['port']}", {"X-HRP": "1"}
+assert config.SETTINGS["port"] != 8626
+EID = q("SELECT id FROM entities WHERE code = 'QLM'")[0]["id"]
+MAIN = q("SELECT id FROM accounts WHERE label = 'Main'")[0]["id"]
+SPARE = q("SELECT id FROM accounts WHERE label = 'Spare'")[0]["id"]
+run("UPDATE accounts SET gl_code = '3100-001' WHERE id = ?", (MAIN,))
+run("UPDATE accounts SET gl_code = '3100-002' WHERE id = ?", (SPARE,))
+for code, name in (("3100-001", "Bank Main"), ("3100-002", "Bank Spare"), ("6100-01", "Electricity"), ("6200-01", "Phone line A"),
+                   ("6200-02", "Phone line B"), ("6300-01", "Water"), ("6300-02", "Water other"), ("6400-01", "Decor")):
+    run("INSERT INTO gl_accounts (entity_id, code, name, active) VALUES (?, ?, ?, 1)", (EID, code, name))
+
+
+def j(method, path, **kw):
+    r = getattr(client, method)(BASE + path, headers=H, **kw)
+    out = r.get_json(silent=True) or {}
+    assert r.status_code == 200, (method, path, r.status_code, out)
+    return out
+
+
+def add(desc, due, amount, account=MAIN, entry=None):
+    body = {"entity_id": EID, "month": due[:7], "description": desc, "category": "utility", "direction": "out", "due_date": due,
+            "amount": amount, "account_id": account}
+    if entry:
+        body["entry"] = {"mode": "booked", "account": entry}
+    return j("post", "/api/payments", json=body)["id"]
+
+
+def short(pid):
+    return [(r["account_code"], r["debit"], r["credit"], r["role"])
+            for r in q("SELECT * FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (pid,))]
+
+
+def view(pid):
+    p = q("SELECT entity_id, month FROM payments WHERE id = ?", (pid,))[0]
+    m = j("get", f"/api/month?entity={EID}&month={p['month']}")
+    return next(x for x in m["payments"] if x["id"] == pid)["entry"]
+
+
+def suggest(desc, account=MAIN):
+    return j("get", "/api/entry/suggest?" + urlencode({"entity": EID, "category": "utility", "direction": "out", "description": desc,
+                                                      "account_id": account or "", "due_date": "2027-03-10", "amount": 50}))
+
+
+# ---------- what is left out ----------
+keys = {t: acctlines.desc_key(t) for t in ("Electricity Dec", "Electricity Jan 2026", "ELECTRICITY - DECEMBER 2026", "Electricity, Nov 26",
+                                           "electricity sept25", "Decor fee", "Maybank charge", "Dec 2026")}
+check("month words and years are left out, with the punctuation they leave, in any case",
+      {keys[t] for t in ("Electricity Dec", "Electricity Jan 2026", "ELECTRICITY - DECEMBER 2026", "Electricity, Nov 26", "electricity sept25")}
+      == {"electricity"}, keys)
+check("...words that only start like a month are kept", keys["Decor fee"] == "decor fee" and keys["Maybank charge"] == "maybank charge", keys)
+check("...and a description that is only a month and year compares with nothing", keys["Dec 2026"] == "", keys)
+
+# ---------- filled from a month-free match ----------
+dec = add("Electricity Dec 2026", "2026-12-10", 210.4, entry="6100-01")
+check("the earlier payment has its two lines", short(dec) == [("6100-01", 210.4, 0, "booked"), ("3100-001", 0, 210.4, "bank")], short(dec))
+jan = add("Electricity Jan", "2027-01-10", 198.1)
+check("a payment whose description differs only by the month is filled from it",
+      short(jan) == [("6100-01", 198.1, 0, "booked"), ("3100-001", 0, 198.1, "bank")], short(jan))
+note = q("SELECT fill_source, fill_note FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (jan,))[0]
+check("...saying where they came from", note["fill_source"] == "same" and "Electricity Dec 2026" in (note["fill_note"] or ""), note)
+s = suggest("ELECTRICITY - FEBRUARY 2027")
+check("Add payment's preview fills it too", s.get("mode") == "booked" and s.get("account") == "6100-01", s)
+check("a description with nothing like it before fills nothing", suggest("Decor fee Feb").get("mode") == "none")
+
+# ---------- ambiguous: nothing ----------
+add("Phone Nov", "2026-11-12", 80, entry="6200-01")
+add("Phone Dec", "2026-12-12", 85, entry="6200-02")
+ph = add("Phone Jan", "2027-01-12", 90)
+check("when the earlier month-free matches differ on the accounts, nothing is filled", short(ph) == [], short(ph))
+check("...nor in Add payment's preview", suggest("Phone Feb").get("mode") == "none")
+
+# ---------- an exact match as before ----------
+add("Water bill", "2026-10-05", 30, entry="6300-02")
+add("Water bill Nov", "2026-11-05", 31, entry="6300-01")
+add("Water bill", "2026-12-05", 32, entry="6300-02")
+w = add("Water bill", "2027-01-05", 33)
+check("an exact match fills from the latest exact one, as before, though the month-free ones differ",
+      short(w) == [("6300-02", 33, 0, "booked"), ("3100-001", 0, 33, "bank")], short(w))
+
+# ---------- no bank account chosen: the bank side waits ----------
+mar = add("Electricity March 2027", "2027-03-10", 205, account=None)
+check("with no bank account chosen, the booked side is filled and the bank side waits", short(mar) == [("6100-01", 205, 0, "booked")], short(mar))
+v = view(mar)
+check("...the dialog shows Booked to, saying no bank account is chosen, with no note that the lines don't balance",
+      v["mode"] == "booked" and v["account"] == "6100-01" and v["bank"] is None
+      and [n["kind"] for n in v["notes"]] == ["no_bank"], v)
+s = suggest("Electricity April", account=None)
+check("...Add payment's preview fills Booked to as well", s.get("mode") == "booked" and s.get("account") == "6100-01"
+      and [l["role"] for l in s["lines"]] == ["booked"], s)
+j("patch", f"/api/payments/{mar}", json={"amount": 207.5})
+check("...the booked line follows the amount", short(mar) == [("6100-01", 207.5, 0, "booked")], short(mar))
+j("patch", f"/api/payments/{mar}", json={"account_id": SPARE})
+check("...and choosing the bank account makes the bank's line on its code, as a two-line entry",
+      short(mar) == [("6100-01", 207.5, 0, "booked"), ("3100-002", 0, 207.5, "bank")] and view(mar)["mode"] == "booked"
+      and not view(mar)["notes"], (short(mar), view(mar)))
+src = q("SELECT fill_source FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (mar,))
+check("...the bank's line said to come from where the booked one came from", [r["fill_source"] for r in src] == ["same", "same"], src)
+
+print()
+if failures:
+    print(f"{len(failures)} FAILED")
+    raise SystemExit(1)
+print("All passed.")

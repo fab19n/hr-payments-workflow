@@ -23,8 +23,13 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
 - Lines fill themselves when a payment is created, by whatever route (Add payment, month set-up, a recurring
   payment's Add to month, a bank line, an SQL entry, Create payments), in this order: (1) the lines last saved on an
   earlier payment of the same recurring payment; (2) else on an earlier payment of the same type, same way, and the
-  same description or payee; (3) else the account lines of the latest SQL voucher linked to such an earlier payment
-  (SQL's lines kept from its GL Journal of Transaction, ledger_lines); (4) else none. Each filled line says where it
+  same description or payee; (2b) else on the latest earlier payment of the same type and way whose description is the
+  same once month names and years are left out (desc_key, review R37), only when every such payment's lines agree on the
+  accounts; (3) else the account lines of the latest SQL voucher linked to an earlier payment as in (2)
+  (SQL's lines kept from its GL Journal of Transaction, ledger_lines); (4) else none. A two-line entry filled for a
+  payment with no bank account (and no one account in its currency) is its booked line alone, the bank side waiting:
+  the dialog says no bank account is chosen, the line follows the amount (acctline_wait_amount), and the bank's line is
+  made once a bank account with a code is chosen (acctline_wait_bank). Each filled line says where it
   came from (fill_source, fill_note). Nothing is guessed otherwise. It is done once, at the commit of the save that
   created the payment (fill_new, from audit.Connection.commit), so a refused or previewed creation fills nothing. Add
   payment sends lines a person chose or typed, which are kept as sent (mark_done).
@@ -34,6 +39,7 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
 - Companies kept here get none.
 """
 import json
+import re
 import sqlite3
 
 NOW = "strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')"
@@ -61,6 +67,10 @@ _SAME_SIDE = "((role = 'booked') = (NEW.direction <> 'in'))"  # the booked line 
 _TWO = ("(SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked') = 1 "
         "AND (SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id) = 2")
 _BANK_CODE = "UPPER(TRIM(COALESCE((SELECT gl_code FROM accounts WHERE id = NEW.account_id), '')))"
+# A two-line entry whose bank side waits for a bank account to be chosen (review R37): its booked line alone.
+_WAITING = ("(SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id) = 1 "
+            "AND (SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked') = 1")
+_BOOKED = "(SELECT {col} FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked')"
 TRIGGERS = {
     # a two-line entry follows the payment's amount, whatever changes it
     "acctline_amount": ("CREATE TRIGGER IF NOT EXISTS acctline_amount AFTER UPDATE OF amount ON payments "
@@ -72,6 +82,19 @@ TRIGGERS = {
     "acctline_bank": ("CREATE TRIGGER IF NOT EXISTS acctline_bank AFTER UPDATE OF account_id ON payments "
                       f"WHEN OLD.account_id IS NOT NEW.account_id AND {_BANK_CODE} <> '' AND {_TWO} BEGIN "
                       f"UPDATE payment_lines SET account_code = {_BANK_CODE} WHERE payment_id = NEW.id AND role = 'bank'; END"),
+    # a booked line waiting for its bank side follows the amount too (review R37)
+    "acctline_wait_amount": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_amount AFTER UPDATE OF amount ON payments "
+                             f"WHEN OLD.amount IS NOT NEW.amount AND {_WAITING} BEGIN "
+                             f"UPDATE payment_lines SET debit = CASE WHEN NEW.direction <> 'in' THEN {_POS} ELSE {_NEG} END, "
+                             f"credit = CASE WHEN NEW.direction <> 'in' THEN {_NEG} ELSE {_POS} END "
+                             "WHERE payment_id = NEW.id AND role = 'booked'; END"),
+    # and gets its bank line once a bank account with a GL code is chosen, said to come from where the booked line came from
+    "acctline_wait_bank": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_bank AFTER UPDATE OF account_id ON payments "
+                           f"WHEN NEW.account_id IS NOT NULL AND {_BANK_CODE} <> '' AND {_WAITING} BEGIN "
+                           "INSERT INTO payment_lines (payment_id, entity_id, line_no, account_code, description, debit, credit, role, "
+                           f"fill_source, fill_note) VALUES (NEW.id, NEW.entity_id, {_BOOKED.format(col='line_no')} + 1, {_BANK_CODE}, NULL, "
+                           f"CASE WHEN NEW.direction = 'in' THEN {_POS} ELSE {_NEG} END, CASE WHEN NEW.direction = 'in' THEN {_NEG} ELSE {_POS} END, "
+                           f"'bank', {_BOOKED.format(col='fill_source')}, {_BOOKED.format(col='fill_note')}); END"),
 }
 
 
@@ -149,7 +172,14 @@ def mode_of(rows):
         return "none"
     if len(rows) == 2 and {r["role"] for r in rows} == {"booked", "bank"}:
         return "booked"
+    if waiting(rows):
+        return "booked"
     return "split"
+
+
+def waiting(rows):
+    """A two-line entry whose bank side waits for the payment's bank account (review R37): its booked line alone."""
+    return len(rows) == 1 and rows[0]["role"] == "booked"
 
 
 def chart(c, eid):
@@ -356,6 +386,45 @@ def _like(c, p):
     return rec, same, a
 
 
+# Month words (full and short, any case) with what follows them as a year (4 digits, or 2 just after the word), and years
+# of 4 digits: left out when descriptions are compared (review R37), so "Electricity Dec 2026" is like "Electricity Jan".
+_MONTH_WORDS = (r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
+                r"|nov(?:ember)?|dec(?:ember)?)(?:[\s\-/.,']*(?:\d{4}|\d{2}))?\b")
+_DATED = re.compile(_MONTH_WORDS + r"|\b(?:19|20)\d{2}\b", re.I)
+
+
+def desc_key(text):
+    """A description as it is compared with earlier ones for filling lines: month words and years left out, with the
+    spaces and punctuation they leave, in lower case. "" when nothing else is left."""
+    s = _DATED.sub(" ", text or "")
+    return " ".join(re.sub(r"[\W_]+", " ", s).split()).lower()
+
+
+def _agree_key(rows):
+    """What two payments' lines must share to be filled from either: the accounts, not the bank's line or the amounts."""
+    return tuple(sorted(norm(r["account_code"]) for r in rows if r["role"] != "bank"))
+
+
+def _like_description(c, p, sql, a, came):
+    """Lines from earlier payments of the same type and way whose description is like p's once month words and years are
+    left out (desc_key), when no exact match or payee gave them (review R37). Filled only when every such payment's lines
+    agree on the accounts (else none: nothing is guessed), from the latest of them."""
+    from . import rulebook
+    key = desc_key(p.get("description"))
+    if not key:
+        return None  # nothing but a month and year: nothing to compare
+    hits = [x for x in c.execute(sql, a).fetchall() if desc_key(x["description"]) == key]
+    if not hits or len({_agree_key(lines_of(c, x["id"])) for x in hits}) != 1:
+        return None
+    x = hits[0]
+    rows = _copy(c, p, lines_of(c, x["id"]))
+    if not rows:
+        return None
+    came["payment_id"] = x["id"]
+    return ("same", f"Filled from an earlier {rulebook.get(c).label(x['category'])} with the same description but for the "
+                    f"month: {_label(c, x)}", rows)
+
+
 def _label(c, x):
     from . import db, vouchers
     no = vouchers.number_of(c, x["id"])
@@ -382,6 +451,10 @@ def find(c, p, came=None):
             rows = _copy(c, p, lines_of(c, x["id"]))
             came["payment_id"] = x["id"]
             return (src, what + _label(c, x), rows) if rows else None
+    got = _like_description(c, p, base + "x.category = :cat AND x.direction = :way AND " + has
+                            + " ORDER BY x.due_date DESC, x.id DESC", a, came)
+    if got:
+        return got
     if not ledger.ready(c):
         return None
     conds = " OR ".join(x for x in (rec, same) if x != "0")
@@ -412,9 +485,11 @@ def find(c, p, came=None):
 
 def _two(c, p, code, desc):
     bank = bank_of(c, p)
-    if not bank or not bank["code"]:
-        return None  # never a two-line entry without the bank's own code: nothing is guessed
     bd, bc, kd, kc = two_lines(p.get("amount"), p.get("direction"))
+    if not bank:  # no bank account chosen (review R37): the booked line alone, its bank side waiting for one
+        return [{"account_code": code, "description": desc, "debit": rm(bd), "credit": rm(bc), "role": "booked"}]
+    if not bank["code"]:
+        return None  # never a two-line entry without the bank's own code: nothing is guessed
     return [{"account_code": code, "description": desc, "debit": rm(bd), "credit": rm(bc), "role": "booked"},
             {"account_code": bank["code"], "description": None, "debit": rm(kd), "credit": rm(kc), "role": "bank"}]
 
@@ -496,6 +571,8 @@ def bank_notes(c, p, rows, ch=None, bank=False):
     paid = ("the payment has no bank account" if not bank else
             f"the payment is paid from {bank['label']}, which has no account code" if not bank["code"] else
             f"the payment is paid from {bank['label']} ({bank['code']})")
+    if waiting(rows):
+        return []  # the bank side waits for a bank account: view says so (no_bank)
     if mode_of(rows) == "booked":
         code = norm(next(r for r in rows if r["role"] == "bank")["account_code"])
         if not bank or not bank["code"]:
@@ -534,12 +611,12 @@ def view(c, p, ch=None):
     mode = mode_of(rows)
     bank = bank_of(c, p)
     notes = []
-    if rows and dr != cr:
+    if rows and dr != cr and not waiting(rows):
         notes.append({"kind": "unbalanced", "text": f"The lines don't balance: debit {money(dr, cur)}, credit {money(cr, cur)}."})
     if rows and p.get("amount") is None:
         notes.append({"kind": "amount", "text": "The amount isn't known yet. "
                       + ("The two lines follow it once it is." if mode == "booked" else "Check the lines once it is.")})
-    elif rows and dr == cr and dr != abs(sen(p.get("amount"))):
+    elif rows and dr == cr and dr != abs(sen(p.get("amount"))) and not waiting(rows):
         notes.append({"kind": "amount", "text": f"The lines add up to {money(dr, cur)}, but the payment is {money(sen(p['amount']), cur)}: "
                       f"{money(abs(dr - abs(sen(p['amount']))), cur)} {'more' if dr > abs(sen(p['amount'])) else 'less'} in the lines."})
     if not bank:
