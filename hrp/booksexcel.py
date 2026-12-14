@@ -362,8 +362,8 @@ def statutory_payables(con, ent, m_from=None, m_to=None):
     """The statutory payables check as on the Books page (statutory.report), for a range of payroll months (written
     2026-10; default this financial year to date): per payable account, each month's amount withheld, paid, the
     employer's share paid with it, the difference, the balance at the month's end and at its due date, and what it
-    says, then the account's notes, the payments posted to another kind's account and the summary. Returns (workbook,
-    file name)."""
+    says, a net pay account's other entries (the ones the check leaves out, listed apart as on the page), then the
+    account's notes, the payments posted to another kind's account and the summary. Returns (workbook, file name)."""
     d = stat.report(con, ent["id"], m_from, m_to)
     wb = Workbook()
     ws = wb.active
@@ -383,6 +383,14 @@ def statutory_payables(con, ent, m_from=None, m_to=None):
                 status += " (before the first month tracked)"
             r = _row(ws, r, [x["label"], _d(x["due"]), _rm(x["withheld_sen"]), _rm(x["paid_sen"]), _rm(x["employer_sen"]),
                              _rm(x["difference_sen"]), _rm(x["balance_end_sen"]), _rm(x["balance_due_sen"]), status, x["text"]], fmts)
+        if a.get("other"):  # net pay only: the entries the check leaves out, as the page lists them apart (review R39)
+            r = _row(ws, r, [f"Other entries on this account ({len(a['other'])})"], fmts, bold=True)
+            _put(ws, r, 1, a.get("other_text") or "")
+            r = _row(ws, r + 1, ["Date", "Document", "Credit", "Debit", *[None] * 5, "Description"], {}, bold=True)
+            for x in a["other"]:
+                r = _row(ws, r, [_d(x["date"]), x["doc_no"], _rm(x["amount_sen"]) if x["amount_sen"] > 0 else None,
+                                 _rm(-x["amount_sen"]) if x["amount_sen"] < 0 else None, *[None] * 5, x["description"] or None],
+                         {1: DAY, 3: MONEY, 4: MONEY})
         r = _notes(ws, r, a["notes"]) + 1
     if not d["accounts"]:
         r += 1

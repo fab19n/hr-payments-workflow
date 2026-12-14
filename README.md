@@ -410,7 +410,7 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    the Budget page keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
    payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
-   account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
+   account): other entries on the account are listed apart, on the page and in its Excel, and salaries paid before the month's payroll journal pay
    their own month). **Excel** downloads the
    report on screen for the same dates (`hrp/booksexcel.py`), with the same rows and headings: Customers and suppliers
    with its Overdue or Due filter on exports only the codes the filter lists, their total and the filter named in the

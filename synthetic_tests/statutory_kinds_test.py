@@ -390,6 +390,21 @@ check("...they are listed apart as other entries on the account, with words sayi
       [(x["doc_no"], x["amount_sen"]) for x in acct_b["other"]]
       == [("JV2603-009", S(3000)), ("PV2604-015", -S(3000)), ("JV2604-009", S(1000)), ("JV2605-009", -S(1000)), ("OR2605-001", S(200))]
       and "not a payroll journal" in acct_b["other_text"] and "leaves them out" in acct_b["other_text"], acct_b["other"])
+# review R39: the Excel lists the same other entries under the net pay account, with the same words and figures
+import io  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
+rx = c.get(BASE + f"/api/export/books/statutory-payables.xlsx?entity_id={QPB}&from=2026-01&to=2026-05", headers=H)
+check("(the statutory payables Excel of QPB downloads)", rx.status_code == 200, rx.data[:300])
+xrows = [list(x) for x in load_workbook(io.BytesIO(rx.data)).active.iter_rows(values_only=True)]
+at = next((i for i, x in enumerate(xrows) if x[0] == f"Other entries on this account ({len(acct_b['other'])})"), None)
+check("the statutory payables Excel lists the net pay account's other entries, under the words the page gives",
+      at is not None and xrows[at + 1][0] == acct_b["other_text"] and xrows[at + 2][:4] == ["Date", "Document", "Credit", "Debit"]
+      and xrows[at + 2][9] == "Description", xrows[at:at + 3] if at is not None else [x[0] for x in xrows])
+got = [(str(x[0])[:10], x[1], x[2], x[3], x[9]) for x in xrows[at + 3:at + 3 + len(acct_b["other"])]] if at is not None else []
+check("...one row each, with the page's date, document, credit or debit and description",
+      got == [(x["date"], x["doc_no"], x["amount_sen"] / 100 if x["amount_sen"] > 0 else None,
+               -x["amount_sen"] / 100 if x["amount_sen"] < 0 else None, x["description"] or None) for x in acct_b["other"]]
+      and got[0][:4] == ("2026-03-31", "JV2603-009", 3000, None) and got[1][:4] == ("2026-04-15", "PV2604-015", None, 3000), got)
 check("...a payroll journal crediting EPF beside the net pay is net pay, whatever expense it debits (May: due by 7 June); money received isn't",
       bn["2026-05"]["withheld_sen"] == S(NET) and bn["2026-05"]["status"] == "due", bn["2026-05"])
 check("...EPF is still checked on its own account", months(QPB, "epf")[1]["2026-05"]["withheld_sen"] == S(500))
