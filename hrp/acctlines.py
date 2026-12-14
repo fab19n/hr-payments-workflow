@@ -132,6 +132,16 @@ def ready(con):
     return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payment_lines'").fetchone() is not None
 
 
+def drop_naming_others(con):
+    """Drops the lines' triggers that read another table than their own (acctline_wait_code reads months), for an update
+    step that drops a column or rebuilds a table (audit.drop_triggers calls this): SQLite would refuse it while they name
+    the column. Start-up puts them back (ensure, after the update steps). Returns the names."""
+    names = [n for n, sql in TRIGGERS.items() if " months " in sql]
+    for n in names:
+        con.execute(f"DROP TRIGGER IF EXISTS {n}")
+    return names
+
+
 def ensure(con):
     """Puts back a trigger of the lines that is missing (start-up runs it, as the voucher numbers'). Returns the names."""
     if not ready(con):

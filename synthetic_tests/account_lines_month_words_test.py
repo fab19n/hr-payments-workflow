@@ -270,6 +270,24 @@ j("patch", f"/api/payments/{may}", json={"entry": {"mode": "booked", "account": 
 check("...and it does", short(may) == [("6100-01", 60, 0, "booked"), ("3100-004", 0, 60, "bank")] and not view(may)["notes"],
       (short(may), view(may)))
 
+# An update step that drops a column calls audit.drop_triggers first (audit.py): the new trigger reads months.closed_at,
+# so it goes with the audit triggers, and start-up's acctlines.ensure puts it back.
+from hrp import audit  # noqa: E402
+con = db.connect()
+audit.drop_triggers(con)
+try:
+    con.execute("ALTER TABLE months DROP COLUMN closed_at")
+    dropped = True
+except sqlite3.OperationalError as ex:
+    dropped = str(ex)
+check("an update step can drop a months column after audit.drop_triggers, as audit.py says", dropped is True, dropped)
+con.rollback()
+con.execute("ALTER TABLE months ADD COLUMN closed_at TEXT") if dropped is True and "closed_at" not in [r[1] for r in con.execute("PRAGMA table_info(months)")] else None
+check("...and start-up puts acctline_wait_code back", "acctline_wait_code" in acctlines.ensure(con)
+      and con.execute("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'acctline_wait_code'").fetchone())
+con.rollback()
+con.close()
+
 print()
 if failures:
     print(f"{len(failures)} FAILED")
