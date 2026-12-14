@@ -376,9 +376,12 @@ def refresh(con):
 def drop_triggers(con):
     """Removes every audit trigger. SQLite refuses ALTER TABLE ... DROP COLUMN on a column a trigger names, and a table
     rebuild (CREATE new, copy, DROP, RENAME) on a table other triggers name, so an update step doing either calls this
-    first; db.init refreshes them after the step, and start-up puts them back in any case."""
+    first; db.init refreshes them after the step, and start-up puts them back in any case. The account lines' triggers
+    that read another table go too (acctlines.drop_naming_others), as start-up puts those back as well."""
     for name in list(_have(con)):
         con.execute(f"DROP TRIGGER {_q(name)}")
+    from . import acctlines
+    acctlines.drop_naming_others(con)
 
 
 # ---------- update steps (db.MIGRATIONS 16 and 17) ----------

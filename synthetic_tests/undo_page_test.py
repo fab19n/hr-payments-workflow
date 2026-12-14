@@ -299,7 +299,8 @@ src = {p.relative_to(JS).as_posix(): p.read_text(encoding="utf-8") for p in JS.r
 OFFERED = {  # file: the messages that pass undoOffer
     "pages/payment.js": ['"Details saved", false, undoOffer(r)', '"Payment added") + onLine, false, undoOffer(r)'],
     "pages/bank.js": ["`Pair no longer confirmed: ${title}.`, false, undoOffer(r, () => bankAgain(false))", '"Line explained", false, undoOffer(r)',
-                      "toast(r.words, false, undoOffer(r, () => bankAgain()))"],  # Remove statement (review R31)
+                      "toast(r.words, false, undoOffer(r, () => bankAgain()))",  # Remove statement (review R31)
+                      "toast(r.words, false, undoOffer(r, () => bankAgain()))"],  # Remove book opening (review R35), the same words
     "core/events.js": ["`Added to ${monthName(month)}`, false, undoOffer(r)",
                        "bank charges or own transfers.`, false, undoOffer(r)"],  # a bank statement imported (review R31)
     "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)))',

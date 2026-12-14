@@ -30,7 +30,11 @@ async function payrollDraw(page, main, checkId) {
     if (!g.findings.length && !g.lines.length) return "";
     if (f !== "all" && !list.length) return "";
     const nric = g.nric ? ` <span class="muted mono" aria-label="NRIC ending ${esc(String(g.nric).slice(-4))}">${esc(g.nric)}</span>` : "";
-    return `<div class="pc-g"><h3>${esc(g.title)}${nric}${g.findings.length ? "" : ` <span class="pill ok">Nothing found</span>`}</h3>
+    // Foreign worker (review R40): the company's setting for this person, on the latest check only. Ticking it checks the
+    // workbook again; a filed month keeps its check, so the note says it was set after.
+    const fw = g.person && ch.latest ? `<label class="row tight pc-fw"><input type="checkbox" data-pc-foreign="${esc(g.person)}"${g.foreign_now ? " checked" : ""}> Foreign worker</label>
+      ${!!g.foreign_now !== !!g.foreign ? `<div class="note">${g.foreign_now ? "Marked a foreign worker" : "No longer marked a foreign worker"} after this check: months checked from now on use it.</div>` : ""}` : "";
+    return `<div class="pc-g"><h3>${esc(g.title)}${nric}${g.findings.length ? "" : ` <span class="pill ok">Nothing found</span>`}</h3>${fw}
       ${list.map(finding).join("")}${lines.length ? `<div class="note">${lines.map(esc).join("<br>")}</div>` : ""}</div>`;
   };
   const head = rep ? (() => {
@@ -97,4 +101,14 @@ async function payrollDraw(page, main, checkId) {
   const show = (id, filter) => { if (!still() || !pageWhole()) return; if (filter) state.pcFilter = filter; viewPayroll(main, id).catch(e => toast(e.message, true)); };
   main.querySelectorAll("[data-pc-show]").forEach(b => b.onclick = () => show(+b.dataset.pcShow));
   main.querySelectorAll("[data-pc-filter]").forEach(b => b.onclick = () => show(checkId, b.dataset.pcFilter));
+  main.querySelectorAll("[data-pc-foreign]").forEach(b => b.onchange = async () => {
+    if (!still() || !pageWhole()) { b.checked = !b.checked; return; }
+    const here = pageHere(), on = b.checked;
+    b.disabled = true;
+    let out;
+    try { out = await api("/api/payroll-check/foreign", { json: { entity_id: state.entity, month: state.month, person: b.dataset.pcForeign, foreign: on } }); }
+    catch (e) { b.disabled = false; b.checked = !on; return toast(changeError(e), true); }
+    toast(out.message || "Saved");
+    await afterSaved(savedPagePart(here, () => viewPayroll(main)));
+  });
 }

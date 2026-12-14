@@ -245,6 +245,7 @@ document.addEventListener("click", async ev => {
     }
     if (ds.rcReopen) return reopenDialog(+ds.rcReopen);
     if (ds.rcRemove) return await busy(() => rcRemove(+ds.rcRemove));
+    if (ds.rcOpeningRemove) return await busy(() => rcOpeningRemove(ds.rcOpeningRemove));
     if (t.id === "bk-dlg-go") return await reopenGo(t);
     if (t.id === "bk-dlg-cancel") return closeDrawer();
     if (ds.rcPrint) return await busy(() => openPrint(ds.rcPrint));
@@ -326,6 +327,7 @@ document.addEventListener("click", async ev => {
     if (t.id === "doBackup" || t.id === "doBackupEnc") return await backupMake(t.id === "doBackupEnc");  // the Backup page (pages/backup.js)
     if (t.id === "saveBackupDir" || t.id === "clearBackupDir") return await backupDir(t.id === "clearBackupDir", t);
     if (t.id === "doCheck") return await docsCheck(t);
+    if (ds.bkPre) return await bkBeforeRemove(ds.bkPre);  // a copy made before an update (review R42)
 
   } catch (e) { toast(e.message, true); }
 });
@@ -414,11 +416,7 @@ document.addEventListener("submit", async ev => {
     ev.preventDefault();
     const amount = LT.typedAmount($("#openAmount").value);
     if (!$("#openMonth").value || amount === null) return toast("Choose the month and type the balance as a number.", true);
-    const again = bankAgain();
-    try { await api("/api/recon/book-opening", { json: { entity_id: state.entity, account_id: state.recon.account, month: $("#openMonth").value, amount } }); }
-    catch (e) { return toast(changeError(e), true); }
-    toast("Book opening saved.");
-    await afterSaved(again);
+    await rcOpeningSave($("#openMonth").value, amount);  // pages/bank.js: asks first when the books carry a different balance
   }
   // The SQL import page's Read pasted rows and Read file: pages/sql.js (what is wrong is said under the box).
   if (ev.target.id === "addForm") {  // New payment's Add payment (pages/payment.js)

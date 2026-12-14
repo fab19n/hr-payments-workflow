@@ -53,6 +53,13 @@ five from the trail, each saying whether it was encrypted, its size, where it wa
 in the `backups\` folder. **Check documents haven't changed** names each document whose file is missing or changed since
 it was uploaded. The activity log says who did each thing.
 
+Before a program update changes the records, the app saves a copy of `records.db` in the `backups\` folder
+(`records-before-update-<date>-<time>.db`). **Copies made before updates** on the Backup page lists them, newest first,
+with when each was made, its size and the update its records were at, and says plainly that each is a full copy of the
+records, staff records and pay included, and is not encrypted. **Remove** on a copy asks first ("This copy is deleted for
+good") and is noted in the activity log and the audit trail. Nothing removes them automatically: the newest is kept
+unless you remove it. Recent backups counts them too.
+
 **Backup folder (optional)** is where encrypted backups are also copied (saved in `settings.json` as `backup_dir`). Put it
 inside your OneDrive folder, for example `C:\Users\<you>\OneDrive\HR-Backup`, and OneDrive uploads it. Only encrypted
 backups are copied there; a plain backup stays on this PC. After you mark a month as filed, the app offers to make an
@@ -172,7 +179,7 @@ added, changed or removed, a line linked, a statement imported, a checklist item
 for the list, newest first, each naming its company: a bank statement imported (lines and how many matched), an SQL
 listing imported (its counts), an SQL voucher whose amount changed after it was linked to a payment (told once, with no
 figures; open SQL import to decide), a document uploaded to a payment or checklist item (never the file's name or its
-type), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
+type) or a payroll workbook checked on Payroll check (its company and month only, never a figure), the audit trail checked, and a backup made (encrypted and checked, copied to your backup folder, named by its
 last part only, or kept on this PC). A person's pay or zakat is named only by its type and month. **The audit trail
 needs attention** sits on top while changes made outside the app wait for a reason, and comes back unread when their
 number changes or new ones come after the ones you read. Click a row to mark it read and open where it happened; **Mark all as read** has an **Undo** for 6
@@ -187,7 +194,7 @@ The message that confirms a change offers **Undo** for 8 seconds (longer while t
 the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
 Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
 in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
-waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; and in Setup, a record added, saved,
+waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; and in Setup, a record added, saved,
 stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
 statutory accounts added (one Undo for them all), which statutory kinds apply, and General settings. Undo puts the change
 back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
@@ -289,6 +296,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    A workbook whose Summary is for another month than the page's is refused with a sentence, and nothing is kept; in a
    month marked as filed no workbook is checked or kept, so the filed payroll summary is never replaced (reopen the month
    first).
+   **Foreign worker** (update 53): tick it on a person of the latest check and the company keeps it, per person (known by
+   the name and the last 4 of the NRIC, never guessed from a name or a passport number); the month's filed workbook is
+   checked again with it (a filed month's check stays as it was). A foreign worker's EPF is then checked at 2% employee
+   and 2% employer (on wages from October 2025, KWSP's Third Schedule), SOCSO at the second category (the employer's
+   share only) and EIS as none, so an employee SOCSO or EIS share, or the local EPF rates, is to fix; SKBBK at 0 is to
+   check, as Lindung 24 Jam is compulsory for them.
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
@@ -410,9 +423,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    the Budget page keep the amounts. A month
    the GL Journal of Transaction kept doesn't reach from its first day to its last is Not covered, never judged. Only a
    payroll journal's credit is net pay (one that also credits another statutory payable or debits a salary or wages
-   account): other entries on the account are listed apart, and salaries paid before the month's payroll journal pay
+   account): other entries on the account are listed apart, on the page and in its Excel, and salaries paid before the month's payroll journal pay
    their own month). **Excel** downloads the
-   report on screen for the same dates (`hrp/booksexcel.py`); a file the server couldn't make is said under the bar.
+   report on screen for the same dates (`hrp/booksexcel.py`), with the same rows and headings: Customers and suppliers
+   with its Overdue or Due filter on exports only the codes the filter lists, their total and the filter named in the
+   title line, and the brought forward bucket is headed Before tracking, as on the page; a file the server couldn't make is said under the bar.
    The financial year starts in the month set for the
    company in **Setup › Companies** (keep it the same as in SQL Account). A statutory payable not paid by its due day, or
    paid short, is a row in **Next up** (a month's net pay with no amount: it is pay). Each month's checklist has **SQL books agree with SQL Account**, which ticks itself
@@ -425,7 +440,12 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    their sign, so a payment the bank returned and that was paid again still takes all three); book entries where **No money moved** (a voucher and its reversal) are confirmed with a reason; and a
    month signed off (with an optional note, the note the app writes and a declared **Prepared by**) is **locked**: its
    lines, matches, book opening and its payments' bank fields can't change until it is reopened with a reason
-   (**Reopen month**, logged). **Print the reconciliation statement** gives a PDF with the code
+   (**Reopen month**, logged). Under **Book opening**, each opening set so far has **Remove**, which asks first (naming
+   the account, month and balance, and which months then need an opening: with no earlier opening, only those up to the
+   next one) and offers Undo; it is refused while a month whose books the opening sets (up to the
+   next opening) is marked reconciled ("Un-reconcile <month> first") or filed. A new opening for a month the books already
+   carry a different balance into asks first, naming both figures; the same figure saves without asking.
+   **Print the reconciliation statement** gives a PDF with the code
    `BR-yymm-<company>-<last 4 digits>`, a keyed check and a QR (`hrp/bankrecpdf.py`, `hrp/formcode.py`); the signed copy
    is filed on the month's bank reconciliation checklist item.
 7. **Audit pack** – **Before you print** lists what the month still needs: bank statements not imported, lines to
@@ -492,7 +512,12 @@ and a date a real calendar date written like 2026-10-20; anything else is refuse
 `voucher-numbers (from backup).json`, so a records file restored from a backup counts on from there and never gives a
 number twice. It shows as **Our no.** beside **SQL no.** (SQL's own number, typed in or linked, which ours never replaces and
 never links by) in the payment and on its row in the register, in the month's Excel report (with a **Voucher numbers**
-sheet listing every number of the month, cancelled ones with why), and search finds it. Payments set up before update 50
+sheet listing every number of the month, cancelled ones with why), in the audit pack (each payment's row in the index
+says "Our no. PV2612-004", or "Our no.: no number", and a page **Our voucher numbers** lists the month's numbers in order,
+cancelled ones marked cancelled with why, so a gap is explained; for a company kept here it says its payments get none;
+**Check this pack** notices a number dated in the month given or cancelled since for another month's payment, and a change to
+what the page prints of such a payment, never a number dated in another month),
+and search finds it. Payments set up before update 50
 are numbered by it only when their voucher date is in the month it ran in or later; earlier ones have none. A voucher number
 (ours or SQL's) is never broken over two lines at its hyphen, wherever it is shown.
 
@@ -518,8 +543,11 @@ Amounts may be typed with thousands commas (1,250.00). A payment created by any
 route (Add payment, month set-up, a recurring payment saved or its **Add to month**, a bank line, the review screen, an SQL
 entry, **Create payments**) gets its lines filled, in this order: the lines last saved on an earlier payment of the same
 recurring payment; else those of an earlier payment of the same type with the same description or payee; else the account
-lines of the latest SQL voucher linked to such a payment; else none. Nothing else is guessed, and each filled line says
-where it came from. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
+lines of the latest SQL voucher linked to a payment with the same description or payee; else those of earlier payments
+of the same type whose description is the same once month names (full or short, any case) and years are left out
+("Electricity Jan" from "Electricity Dec 2026"), only when they all agree on the accounts; else none. Nothing else is
+guessed, and each filled line says where it came from. With no bank account chosen, Booked to is filled and the bank's
+line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code, as does giving the chosen bank account its code in Setup later (a filed month's lines stay as they are, and the dialog says the bank's line is missing; once the month is reopened, Save makes it). **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
 Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
 too), which are copied when the payment is saved; what is typed there is never written into the console's log. A
 filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
@@ -550,7 +578,9 @@ account are set to the first one).
   checks and Months among them, with the reads and exports logged for each); the filters in use show as chips, and the
   export follows them. The check's result stays on the page until the next check. **Open in the audit trail** in Check
   this pack opens the trail on that entry (`#/admin/audit-trail?entry=<id>`). Payments and recurring payments have a **History** section, and budget
-  lines a **History** button. Audit pack covers carry the trail's check code, and each backup zip a `manifest.json`.
+  lines a **History** button. History for a budget line changed names each field that changed with its before and after
+  ("amount RM 1,200.00 to RM 1,350.00"), and a line saved with nothing changed writes nothing; a line removed names its month, description and amount (several at once: up to
+  ten named, then "and N more"). Audit pack covers carry the trail's check code, and each backup zip a `manifest.json`.
   **Check this pack** under Recent packs on the Audit pack page (`hrp/packcheck.py`) says whether the file is still the
   one built and what changed since in what it reads, each change with its trail entry; a pack's entry records what
   built it (program version, the day, and the trail entry and check code on its cover).
@@ -592,10 +622,10 @@ account are set to the first one).
   entries keep their code, payment method, cheque number, document key and currency, so a supplier's code matches its
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
-  account_lines_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_trail_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, books_excel_test, books_left_out_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
+  account_lines_test, account_lines_month_words_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_pack_numbers_test, audit_trail_test, backup_before_update_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, book_opening_remove_test, books_excel_test, books_left_out_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statement_remove_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test, tb_first_opening_test and threaded_requests_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on

@@ -1081,25 +1081,79 @@ def update_line(con, lid, fields):
         if figures(ln) != (None, None) or not {"gross", "allowance"} & set(sets):
             for k, v in taken.items():
                 sets.setdefault(k, v)
+    # Only what differs is written, and History says it only when something it names changed: a line sent back as it was
+    # writes nothing (review R34 follow-up).
+    sets = {k: v for k, v in sets.items() if v != ln[k]}
     if sets:
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
-        db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'} "
-                    f"({', '.join(k.replace('_id', '') for k in sets if k not in ('payment_removed', 'linked_auto', 'linked_auto_was'))})")
+        said = _changes(con, ln, sets)
+        if said:
+            db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'}: {'; '.join(said)}")
+
+
+def _line_amount(n, currency):
+    return "no amount" if n is None else db.money(n, currency or "MYR")
+
+
+def _changes(con, ln, sets):
+    """What a change to line ln (its row before) wrote, field by field with before and after, for History (review R34):
+    "amount RM 1,200.00 to RM 1,350.00", "description 'A' to 'B'". A field written with the value it had is left out, and
+    so are the marks the app keeps for itself."""
+    def text(v):
+        return f"'{v}'" if v not in (None, "") else "none"
+
+    def payment(pid):
+        if not pid:
+            return "none"
+        p = con.execute("SELECT description FROM payments WHERE id = ?", (pid,)).fetchone()
+        return text(p["description"]) if p else "none"
+
+    def payee(pid):
+        p = con.execute("SELECT name FROM payees WHERE id = ?", (pid,)).fetchone() if pid else None
+        return text(p["name"]) if p else "none"
+
+    R = rulebook.get(con)
+    cur = ln["currency"]
+    words = {"description": ("description", text), "details": ("details", text),
+             "amount": ("amount", lambda v: _line_amount(v, cur)), "gross": ("gross", lambda v: _line_amount(v, cur)),
+             "allowance": ("allowance / insurances", lambda v: _line_amount(v, cur)),
+             "payment_id": ("payment", payment), "payee_id": ("recurring payment", payee),
+             "category": ("type", lambda v: text(R.label(v)) if v else "none"),
+             "section": ("part", lambda v: text(SECTIONS.get(v, v)) if v else "none")}
+    out = []
+    for k, (name, say) in words.items():
+        if k in sets and sets[k] != ln[k] and say(sets[k]) != say(ln[k]):  # (an empty field is "none" either way)
+            out.append(f"{name} {say(ln[k])} to {say(sets[k])}")
+    return out
 
 
 def delete_lines(con, ids):
     """Removes lines from the budget (their payments are not touched). Returns how many were removed. A line of a filed
     month among them: none is removed."""
-    n = 0
+    gone = []
     for lid in ids:
         ln = con.execute("SELECT * FROM budget_lines WHERE id = ?", (lid,)).fetchone()
         if ln:
             _open(con, ln["entity_id"], ln["month"])
             con.execute("DELETE FROM budget_lines WHERE id = ?", (lid,))
-            n += 1
-    if n:
-        db.log(con, f"Budget: removed {n} line{'s' if n > 1 else ''}")
-    return n
+            gone.append(ln)
+    if gone:
+        db.log(con, removed_words(gone))
+    return len(gone)
+
+
+NAMED_AT_MOST = 10  # lines named one by one in History when several are removed at once; the rest are counted
+
+
+def removed_words(lines):
+    """History's words for budget lines removed (review R34): each one's month, description and amount, up to
+    NAMED_AT_MOST of them, then "and N more"."""
+    def one(ln):
+        return (f"{db.month_label(ln['month'])} '{ln['description'] or 'a line with no description'}', "
+                f"{_line_amount(ln['amount'], ln['currency'])}")
+    named = "; ".join(one(ln) for ln in lines[:NAMED_AT_MOST])
+    more = f"; and {len(lines) - NAMED_AT_MOST} more" if len(lines) > NAMED_AT_MOST else ""
+    return f"Budget: removed {len(lines)} line{'s' if len(lines) > 1 else ''}: {named}{more}"
 
 
 def update_header(con, eid, month, fields):

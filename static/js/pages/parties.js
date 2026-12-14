@@ -41,7 +41,7 @@ async function partiesDraw(page, saved) {
     partiesPaint();
     bkDatesBack(P.from, P.to);
     const q = `entity_id=${state.entity}${P.from ? `&from=${P.from}` : ""}${P.to ? `&to=${P.to}` : ""}`;
-    bkExcel(P.party || (d.has_books === false && !ent()?.uses_sql) ? null : `/api/export/books/customers-and-suppliers.xlsx?${q}&side=${P.side}`);
+    bkExcel(P.party || (d.has_books === false && !ent()?.uses_sql) ? null : `/api/export/books/customers-and-suppliers.xlsx?${q}&side=${P.side}${v && d.view ? `&view=${v}&as_at=${d.view.as_at}` : ""}`);
   } catch (err) {
     page.check();
     if (saved) { body.innerHTML = errorState({ body: SAVED_NOT_READ, retry: "saved", nothingChanged: false }); return false; }

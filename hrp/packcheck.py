@@ -14,7 +14,7 @@ import json
 import sqlite3
 from datetime import date, datetime
 
-from . import audit, auditpack, auditread, rules
+from . import audit, auditpack, auditread, rules, vouchers
 from .config import PACKS_DIR
 from .db import _listed, day_label, month_label, packs_of
 from .docstore import path_of, verify
@@ -37,7 +37,9 @@ OWN_TABLES = ("payments", "tasks", "months", "statements", "statement_lines", "d
               # the bank reconciliation's links from lines to payments, No money moved pairs and reopenings (updates 39 to 41)
               "statement_line_payments", "recon_pairs", "recon_reopens",
               # the account lines on the payments (update 51): changed with their payment, counted under it
-              "payment_lines")
+              "payment_lines",
+              # our own voucher numbers: the pack's page of them lists every number dated in the month (review R36)
+              "voucher_numbers")
 # What the pack's books pages read (auditpack.books_checks): SQL's reports kept, their documents and openings, the chart
 # of accounts and the statutory accounts. The account lines are left out: a document changed in SQL comes in as a new
 # version of its ledger_docs row, which is counted.
@@ -103,6 +105,15 @@ def _reaches(i, month):
     return (i.get("from_month") or "") <= month and (i.get("to_month") is None or i["to_month"] >= month)
 
 
+# What the pack's page of our numbers prints of another month's payment whose number is dated in this month (review R36).
+NUMBER_FIELDS = ("description", "amount", "currency", "month")
+
+
+def _fields_changed(r, fields):
+    b, a = (json.loads(x) if x else {} for x in (r["before"], r["after"]))
+    return any(b.get(k) != a.get(k) for k in fields)
+
+
 # What the bank reconciliation reads of another month's payment paid in this month: a change to anything else (a note, a
 # payee) on such a payment isn't one to this month's pack.
 RECON_FIELDS = ("paid_date", "paid_source", "amount", "currency", "account_id", "description", "direction",
@@ -149,7 +160,20 @@ def _changes(con, ent, month, after_id, token):
     paid_pay = ids("SELECT id FROM payments WHERE entity_id = ? AND substr(paid_date, 1, 7) = ?", (e, month)) | held(paid)
     # (the account lines of the month's own payments count as a change to the payment they are on)
     own += [r for r in by.get("payment_lines", []) if _any(r, lambda i: i.get("payment_id") in month_pay)]
-    pay = sorted(own + [r for r in paid if r["op"] != "update" or _recon_changed(r)], key=lambda r: r["id"])
+    # The pack's page of our numbers (review R36): a number dated in the month, given to or cancelled for another month's
+    # payment (one of the month's own is counted with its payment), and what the page prints of such a payment. Only the
+    # month's own period: a number of another period never reaches the pack.
+    period = vouchers.period_of(month + "-01")
+    nums = [r for r in by.get("voucher_numbers", [])
+            if _any(r, lambda i: mine(i) and i.get("period") == period and i.get("payment_id") not in month_pay)
+            and (r["op"] != "update" or _fields_changed(r, ("cancelled_at", "cancel_reason", "payment_id", "voucher_date")))]
+    num_pay = (ids("SELECT payment_id FROM voucher_numbers WHERE entity_id = ? AND period = ?", (e, period))
+               if vouchers.ready(con) else set()) | held(nums, "payment_id")
+    num_pay -= month_pay
+    seen = {r["id"] for r in own + paid}
+    nums += [r for r in by.get("payments", []) if r["id"] not in seen and _any(r, lambda i: i.get("id") in num_pay)
+             and (r["op"] != "update" or _fields_changed(r, NUMBER_FIELDS))]
+    pay = sorted(own + nums + [r for r in paid if r["op"] != "update" or _recon_changed(r)], key=lambda r: r["id"])
     tasks = [r for r in by.get("tasks", []) if _any(r, lambda i: mine(i) and i.get("month") == month)]
     pack_items = {i.get("id") for r in tasks for i in _img(r) if i.get("code") == rules.TASK_PACK} - {None}
     pack_items |= ids("SELECT id FROM tasks WHERE entity_id = ? AND code = ?", (e, rules.TASK_PACK))

@@ -12,7 +12,7 @@ from fpdf import FPDF
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import FileNotDecryptedError
 
-from . import audit, db, recon, rulebook, rules
+from . import audit, db, recon, rulebook, rules, vouchers
 from .config import PACKS_DIR, PROGRAM_DIR
 from .db import (_listed, day_label, evidence, latest_pack, linked_total, money, month_label, month_statements, not_counted,
                  not_in_sql, payment_flag, payment_status, short_day, status_word, task_status, waits_for)
@@ -182,7 +182,7 @@ def build(con, entity, month, built=None):
     today = date.today().isoformat()
     # (title, [docs], status, missing, what SQL or the bank statement shows instead of an upload, why what SQL shows
     # doesn't count)
-    sections = []
+    sections, ours = [], {}  # ours: {a payment's place in sections: the words for its own number} (review R36)
     for p in _payments(con, entity, month):
         docs = _docs(con, "payment_id", p["id"])
         ev = evidence(con, pay=p)
@@ -192,7 +192,9 @@ def build(con, entity, month, built=None):
         if flag:
             label = flag["text"] if status == "planned" else f"{label}\n{flag['text']}"
         amt = f"{p['currency']} {p['amount']:,.2f}" if p["amount"] is not None else "amount not set"
-        sections.append((f"{p['description']}  ({amt})", sorted(docs, key=lambda d: order.get(d["doc_type"], 99)), label, missing,
+        title = f"{p['description']}  ({amt})"
+        ours[len(sections)] = our_no(con, p)
+        sections.append((title, sorted(docs, key=lambda d: order.get(d["doc_type"], 99)), label, missing,
                          _proofs(R.required_docs(p["category"], entity["uses_sql"], p["month"], p["entity_id"]), docs, ev),
                          not_counted(con, pay=p)))
     for t in _tasks(con, entity, month):
@@ -217,14 +219,14 @@ def build(con, entity, month, built=None):
     parts, index_rows = [], []
     not_merged = [("Bank statements", a["label"], f"{month_label(month)} statement not imported")
                   for a in month_statements(con, entity, month) if not a["statement"]]
-    for title, docs, status, missing, proofs, nc in sections:
+    for i, (title, docs, status, missing, proofs, nc) in enumerate(sections):
         for d in docs:
             pages, why = _pages(d)
             if why:
                 not_merged.append((title, d["original_name"], why))
             else:
                 parts.append((f"{title} - {R.doc_label(d['doc_type'])}", d, pages, title))
-        index_rows.append((title, status, missing, docs, proofs, nc))
+        index_rows.append((f"{title}\n{ours[i]}" if i in ours else title, status, missing, docs, proofs, nc))
 
     out = PdfWriter()
     trail = audit.status(con) if audit.present(con) else None  # the trail as it stood when this pack was built
@@ -247,6 +249,10 @@ def build(con, entity, month, built=None):
         out.add_page(pg)
     for i, title in enumerate(BOOKS_PAGES):
         out.add_outline_item(title, first + i)
+    first = len(out.pages)
+    for pg in PdfReader(io.BytesIO(_numbers_page(con, entity, month))).pages:
+        out.add_page(pg)
+    out.add_outline_item(NUMBERS_PAGE, first)
     for label, d, pages, owner in parts:
         first = len(out.pages)
         try:
@@ -678,6 +684,58 @@ def _books_pages(chk):
              if tb.get("stale") else agree[tb["outcome"]])
     page(f"{head} - {BOOKS_PAGES[2]}", [first, tb["source"] and f"Compared with {tb['source']}.", tb["text"],
                                          *(f"- {x}" for x in tb["differences"])])
+    return bytes(pdf.output())
+
+
+NUMBERS_PAGE = "Our voucher numbers"
+
+
+def our_no(con, p):
+    """The words for a payment's own number on its row of the pack's index (review R36): "Our no. PV2612-004", or
+    "Our no.: no number" (a company kept here, or a payment from before numbers were given)."""
+    no = vouchers.number_of(con, p["id"])
+    return f"Our no. {no}" if no else "Our no.: no number"
+
+
+def numbers_lines(con, entity, month):
+    """The pack's page of our own numbers (review R36): every number with a voucher date in the month, in order (PV, then
+    OR), the cancelled ones marked cancelled with when, why and what the payment was, so a gap in the count is explained."""
+    out = []
+    for v in vouchers.month_numbers(con, entity["id"], month):
+        gone = bool(v["cancelled_at"])
+        desc = v["was_description"] if gone else v["description"]
+        amount, cur = (v["was_amount"], v["was_currency"]) if gone else (v["amount"], v["currency"])
+        what = f"{desc or 'no description'}, " + (money(amount, cur or "MYR") if amount is not None else "amount not set")
+        when = day_label(v["voucher_date"]) if v["voucher_date"] else "no date"
+        if gone:
+            out.append(f"{v['voucher_no']}  {when}  Cancelled on {day_label(v['cancelled_at'][:10])}: {v['cancel_reason'] or 'no reason kept'}"
+                       f" (was {what})")
+        else:
+            out.append(f"{v['voucher_no']}  {when}  {what}" + (f" (a payment of {month_label(v['pay_month'])})"
+                                                                if v["pay_month"] and v["pay_month"] != month else ""))
+    return out
+
+
+def _numbers_page(con, entity, month):
+    """The page listing the month's own numbers (numbers_lines)."""
+    pdf = FPDF(unit="mm", format="A4")
+    pdf.set_auto_page_break(True, 15)
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.multi_cell(0, 8, _latin(f"{entity['name']} - {month_label(month)} - {NUMBERS_PAGE}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "", 9)
+    lines = numbers_lines(con, entity, month)
+    head = (f"Every number of ours with a voucher date in {month_label(month)}, in order: PV for money paid out, OR for money "
+            "received. A cancelled number stays cancelled and is never given again, so it explains a gap in the count. "
+            "Each payment's row in the index gives its own number.")
+    if not lines:
+        head = (f"No number of ours has a voucher date in {month_label(month)}."
+                + ("" if entity["uses_sql"] else " This company's books are Kept here, not in SQL Account: its payments get no "
+                   "number of ours."))
+    for text in (head, *lines):
+        pdf.multi_cell(0, LINE, _latin(text), new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(1.5)
     return bytes(pdf.output())
 
 

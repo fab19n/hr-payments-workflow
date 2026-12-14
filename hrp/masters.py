@@ -695,6 +695,7 @@ USES = {  # (one, many, how to count)
         ("opening balance", "opening balances", "SELECT COUNT(*) FROM ledger_openings WHERE entity_id = ?"),
         ("MyInvois document", "MyInvois documents", "SELECT COUNT(*) FROM myinvois_docs WHERE entity_id = ?"),
         ("payroll workbook check", "payroll workbook checks", "SELECT COUNT(*) FROM payroll_checks WHERE entity_id = ?"),
+        ("foreign worker setting", "foreign worker settings", "SELECT COUNT(*) FROM payroll_staff WHERE entity_id = ?"),
     ],
     "payment_types": [
         ("payment", "payments", "SELECT COUNT(*) FROM payments WHERE category = (SELECT key FROM payment_types WHERE id = ?)"),

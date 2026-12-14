@@ -64,11 +64,15 @@ function enDirty() {
 
 // A payment's saved two-line entry whose bank line is on another code than its bank account's now (the code was changed in
 // Setup since): that saved bank line, else null. Save then makes the lines again on the new code (review R23). Only for the
-// bank account the lines were saved on: another one chosen in the dialog is a switch, not a changed code (enMoved).
+// bank account the lines were saved on: another one chosen in the dialog is a switch, not a changed code (enMoved). A
+// booked line saved alone, its bank side waiting, while that bank account has its code now: {missing: true}, and Save makes
+// the bank's line (review R37 follow-up).
 function enStale(C) {
   if (C.k !== "pd" || C.ro || C.D?.mode !== "booked" || C.view?.mode !== "booked" || !C.bank?.code) return null;
   if (!C.view.bank || C.bank.account_id !== C.view.bank.account_id) return null;
-  const saved = (C.view.lines || []).find(l => l.role === "bank");
+  const lines = C.view.lines || [];
+  if (lines.length === 1 && lines[0].role === "booked") return { missing: true };  // its bank side waited, and the bank has its code now
+  const saved = lines.find(l => l.role === "bank");
   return saved && enCode(saved.code) !== enCode(C.bank.code) ? saved : null;
 }
 // A payment's saved two-line entry whose bank line is on another code than the bank account now chosen in the dialog,
@@ -175,7 +179,8 @@ function enSum(C) {
     else if (C.bank.code && enCharts[C.eid]?.off_chart?.includes(C.bank.code))  // a typo in Setup (review R15)
       notes.push(["warn", `The bank account ${C.bank.label}'s account code ${C.bank.code} isn't in the chart of accounts, so the bank's line would be on an account the books don't have.`, "setup"]);
     const stale = enStale(C), moved = enMoved(C);
-    if (stale) notes.push(["info", `${C.bank.label}'s account code has changed to ${enShow(C.eid, code)} since these lines were saved (the bank's line is on ${enShow(C.eid, stale.code, stale.name)}). Save makes the bank's line again on the new code.`, ""]);
+    if (stale?.missing) notes.push(["warn", `The bank's line wasn't made, as ${C.bank.label} had no account code when these lines were saved. Save makes it on ${enShow(C.eid, code)}.`, ""]);
+    else if (stale) notes.push(["info", `${C.bank.label}'s account code has changed to ${enShow(C.eid, code)} since these lines were saved (the bank's line is on ${enShow(C.eid, stale.code, stale.name)}). Save makes the bank's line again on the new code.`, ""]);
     else if (moved) notes.push(["info", `The bank's line is on ${enShow(C.eid, moved.code, moved.name)} and will move to ${enShow(C.eid, code)} (${C.bank.label}'s code) when you save.`, ""]);
     if (C.amount == null) notes.push(["info", "The amount isn't known yet: the two lines follow it once it is.", ""]);
   } else if (D.mode === "split") {

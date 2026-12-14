@@ -614,6 +614,61 @@ formulas = [(ws.title, c.coordinate) for ws in xb.worksheets for row in ws.iter_
 check("the Excel report keeps a name or finding starting with = as text", not formulas
       and xb["To pay"]["A2"].value == evil and xb["Findings"]["B7"].value == evil, formulas)
 
+# ---------- 3b2. foreign workers (review R40) ----------
+
+# A foreign worker is whoever is marked one (the company's setting, by name and the last 4 of the NRIC), never guessed:
+# EPF 2% and 2% on wages from October 2025, SOCSO's second category (no employee share) and no EIS.
+check("foreign worker EPF: 2% and 2% of the band's top, at any wage",
+      pc.epf_expected(600000, foreign=True) == (12000, 12000) and pc.epf_expected(322258, foreign=True) == (6500, 6500)
+      and pc.RATES["epf_foreign"] == {"from": "2025-10", "employee": 2, "employer": 2})
+FW = pc.person_key("Staff A", "K1234567")
+check("a person is known by the name and the last 4 of the NRIC, never the full number",
+      FW == "staffa|4567" and pc.person_key("Staff  a", "k-123-4567") == FW)
+local_rates = dict(nric="K1234567")  # charged as a local: 11%/12% EPF, SOCSO first category, EIS
+r = pc.check(build(False, people=with_person("Staff A", **local_rates)), "2026-10", "x.xlsx")
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+check("not marked: a passport number alone is never taken as a foreign worker; the note says to tick Foreign worker",
+      [(f["kind"], f["severity"]) for f in ga["findings"]] == [("rate_group", "note")] and ga["foreign"] is False
+      and ga["person"] == FW and "tick Foreign worker" in ga["findings"][0]["should"], ga["findings"])
+r = pc.check(build(False, people=with_person("Staff A", **local_rates)), "2026-10", "x.xlsx", foreign={FW})
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+fk = {(f["kind"], f["cell"]): f for f in ga["findings"]}
+check("marked a foreign worker and charged as a local: the wrong EPF, the employee SOCSO and EIS are each to fix",
+      ga["foreign"] is True and set(fk) == {("epf", "D17"), ("epf", "L17"), ("socso", "E17"), ("socso", "M17"), ("eis", "F17"), ("eis", "N17")}
+      and all(f["severity"] == "fix" for f in ga["findings"]), sorted(fk))
+check("...in plain words: EPF at 2% for a foreign worker",
+      fk[("epf", "D17")]["expected_sen"] == 12000 and "for a foreign worker (2%)" in fk[("epf", "D17")]["what"]
+      and fk[("epf", "L17")]["expected_sen"] == 12000 and "at 2% for a foreign worker" in fk[("epf", "L17")]["what"], fk[("epf", "D17")])
+check("...a foreign worker pays no SOCSO share; the employer pays the second category",
+      "a foreign worker pays no SOCSO share" in fk[("socso", "E17")]["what"] and fk[("socso", "E17")]["expected_sen"] == 0
+      and fk[("socso", "M17")]["expected_sen"] == 7440 and "second category" in fk[("socso", "M17")]["what"], fk[("socso", "E17")])
+check("...and EIS isn't paid for a foreign worker, employee or employer",
+      all("EIS isn't paid for a foreign worker" in fk[("eis", c)]["what"] and fk[("eis", c)]["expected_sen"] == 0 for c in ("F17", "N17")))
+check("...the lines say what was taken", any("Marked a foreign worker" in ln for ln in ga["lines"])
+      and any("EPF: foreign worker" in ln for ln in ga["lines"]) and any("second category" in ln and "a foreign worker" in ln for ln in ga["lines"])
+      and any("EIS: none" in ln for ln in ga["lines"]))
+FOREIGN_RIGHT = dict(nric="K1234567", epf=120, er_epf=120, socso=0, er_socso=74.40, eis=0, epf_typed=True, er_typed=True)
+r = pc.check(build(False, people=with_person("Staff A", **FOREIGN_RIGHT)), "2026-10", "x.xlsx", foreign={FW})
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+check("a foreign worker's right figures give nothing to fix", not ga["findings"] and r["counts"]["fix"] == 0, ga["findings"])
+r = pc.check(build(False, people=with_person("Staff A", **dict(FOREIGN_RIGHT, skbbk=0))), "2026-10", "x.xlsx", foreign={FW})
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+check("SKBBK 0 for a foreign worker is to check, as it is compulsory for them (a local may opt out)",
+      [(f["kind"], f["severity"]) for f in ga["findings"]] == [("skbbk_zero", "check")] and "compulsory for foreign workers" in ga["findings"][0]["what"],
+      ga["findings"])
+SEPT_PEOPLE = with_person("Staff A", **dict(FOREIGN_RIGHT, epf=0, er_epf=0))
+r = pc.check(build(False, people=SEPT_PEOPLE, month_line="SALARY FOR THE MONTH OF SEPTEMBER 2025",
+                   sheet_months={p["sheet"]: "September 2025" for p in SEPT_PEOPLE}), "2025-09", "x.xlsx", foreign={FW})
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+check("before October 2025's wages a foreign worker's EPF isn't checked", not [f for f in ga["findings"] if f["kind"] == "epf"]
+      and any("starts with October 2025" in ln for ln in ga["lines"]), ga["lines"])
+r = pc.check(build(False, people=with_person("Staff A", **dict(FOREIGN_RIGHT, nric="900101-14-5555"))), "2026-10", "x.xlsx",
+             foreign={pc.person_key("Staff A", "900101-14-5555")})
+ga = {x["key"]: x for x in r["groups"]}["Staff A"]
+check("marked a foreign worker with a Malaysian IC number: checked as marked, with a note",
+      [(f["kind"], f["severity"]) for f in ga["findings"]] == [("rate_group", "note")] and "Checked as a foreign worker" in ga["findings"][0]["what"],
+      ga["findings"])
+
 # ---------- 3c. failures the check once missed ----------
 
 def checked(cells=None, month="2026-10", **kw):
@@ -893,6 +948,16 @@ check("the check is in the audit trail", len(tx) == 1 and tx[0]["op"] == "insert
 check("no IC number in full is in the records' trail or report",
       not any(p["nric"] in json.dumps(q("SELECT * FROM audit_row")) or p["nric"] in row["report"] for p in PEOPLE))
 
+# Review R41: the upload raises the bell's "document uploaded", naming the company, the month and the kind of document
+# only: no file name, no person and no pay figure.
+ev = q("SELECT * FROM events WHERE kind = 'upload'")
+check("the workbook upload raises the bell's document uploaded, to the payroll check page", len(ev) == 1
+      and ev[0]["entity_id"] == EID and ev[0]["title"] == "Payroll workbook uploaded to Payroll check, October 2026"
+      and ev[0]["body"] == "AISB · Payroll check for October 2026."
+      and json.loads(ev[0]["go"]) == {"view": "payroll", "entity_id": EID, "month": "2026-10"}, ev)
+check("and its words carry no file name, name or figure", not re.search(r"\d[\d,]*\.\d\d|xlsx|Staff|Example Payroll",
+      ev[0]["title"] + ev[0]["body"]), ev)
+
 # Next up: one line, to the page, with no name or amount.
 rows15 = [x for x in nextup.items(db.connect(), date(2026, 11, 5)) if x["rule"] == 15]
 check("Next up says the payroll check has things to fix, in one line with a link",
@@ -923,6 +988,8 @@ d = upload(GOOD, "Example Payroll - OCT 2026 corrected.xlsx")
 check("Check again keeps the earlier result as an earlier version", len(d["checks"]) == 2 and d["chosen"]["latest"]
       and d["checks"][0]["to_fix"] == 0 and d["checks"][1]["to_fix"] == 9)
 docs = q("SELECT * FROM documents WHERE task_id = ? ORDER BY id", (task["id"],))
+check("a replacing workbook raises the bell's document uploaded again",
+      len(q("SELECT * FROM events WHERE kind = 'upload'")) == 2)
 check("the corrected workbook replaces the earlier one on the payroll item", len(docs) == 2 and docs[0]["replaced_by"] == docs[1]["id"]
       and docs[1]["replaced_by"] is None)
 old = j("get", f"/api/payroll-check?entity_id={EID}&month=2026-10&check={first['id']}")
@@ -947,9 +1014,51 @@ check("October is filed", q("SELECT closed_at FROM months WHERE entity_id = ? AN
 e = upload(GOOD, "Example Payroll - OCT 2026 again.xlsx", expect=400)
 check("in a filed month the payroll workbook is refused, saying to reopen it first",
       "is filed" in e["error"] and "Reopen it on the Monthly checklist first" in e["error"], e)
+check("a refused workbook raises no bell event", len(q("SELECT * FROM events WHERE kind = 'upload'")) == 2)
 check("and the filed month's payroll summary stays as it was",
       q("SELECT * FROM documents ORDER BY id") == docs_before and q("SELECT id FROM payroll_checks") == checks_before)
 j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": False})
+
+# Review R40: Foreign worker, ticked on the page for a person on the latest check, checks the filed workbook again.
+WRONG = build(False, people=with_person("Staff A", nric="K1234567"))
+d = upload(WRONG, "Example Payroll - OCT 2026 passport.xlsx")
+ga = {x["key"]: x for x in d["chosen"]["report"]["groups"]}["Staff A"]
+check("the latest check names each person's key, not marked yet", ga["person"] == FW and ga["foreign"] is False
+      and ga["foreign_now"] is False and d["chosen"]["report"]["counts"]["fix"] == 0, ga)
+n_checks, n_docs, doc_now = len(d["checks"]), q("SELECT COUNT(*) AS n FROM documents")[0]["n"], d["checks"][0]["document_id"]
+e = j("post", "/api/payroll-check/foreign", 400, json={"entity_id": EID, "month": "2026-10", "person": "nobody|0000", "foreign": True})
+check("a person not on the latest check is refused in words, and nothing is kept",
+      "isn't on the latest payroll check" in e["error"] and not q("SELECT 1 FROM payroll_staff"), e)
+d = j("post", "/api/payroll-check/foreign", json={"entity_id": EID, "month": "2026-10", "person": FW, "foreign": True})
+ga = {x["key"]: x for x in d["chosen"]["report"]["groups"]}["Staff A"]
+check("ticking Foreign worker checks the filed workbook again: the employee SOCSO, EIS and EPF are to fix",
+      len(d["checks"]) == n_checks + 1 and d["chosen"]["latest"] and ga["foreign"] is True and ga["foreign_now"] is True
+      and {f["kind"] for f in ga["findings"] if f["severity"] == "fix"} == {"epf", "socso", "eis"}
+      and "marked a foreign worker for AISB" in d["message"] and "checked again" in d["message"], (d.get("message"), ga["findings"]))
+check("...as a newer check of the same document: nothing is filed again",
+      d["checks"][0]["document_id"] == doc_now and q("SELECT COUNT(*) AS n FROM documents")[0]["n"] == n_docs)
+check("...the setting is kept for the company, by name and last 4 only, in the audit trail and the activity log",
+      [(x["person_key"], x["name"], x["foreign_worker"]) for x in q("SELECT * FROM payroll_staff")] == [(FW, "Staff A", 1)]
+      and q("SELECT COUNT(*) AS n FROM audit_row WHERE tbl = 'payroll_staff' AND op = 'insert'")[0]["n"] == 1
+      and q("SELECT 1 FROM activity WHERE what = 'Payroll check for AISB: Staff A marked a foreign worker'")
+      and "K1234567" not in json.dumps(q("SELECT * FROM payroll_staff")))
+d = j("post", "/api/payroll-check/foreign", json={"entity_id": EID, "month": "2026-10", "person": FW, "foreign": True})
+check("ticking it again changes nothing", "Nothing was changed" in d["message"] and len(d["checks"]) == n_checks + 1, d.get("message"))
+d = upload(build(False, people=with_person("Staff A", **FOREIGN_RIGHT)), "Example Payroll - OCT 2026 foreign.xlsx")
+ga = {x["key"]: x for x in d["chosen"]["report"]["groups"]}["Staff A"]
+check("a workbook uploaded after is checked with the setting: the right foreign figures give nothing to fix",
+      ga["foreign"] is True and not ga["findings"] and d["chosen"]["report"]["counts"]["fix"] == 0, ga["findings"])
+j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": True})
+k0 = len(q("SELECT id FROM payroll_checks"))
+d = j("post", "/api/payroll-check/foreign", json={"entity_id": EID, "month": "2026-10", "person": FW, "foreign": False})
+ga = {x["key"]: x for x in d["chosen"]["report"]["groups"]}["Staff A"]
+check("in a filed month the setting is saved but the month's check stays as it was, and the page says so",
+      len(q("SELECT id FROM payroll_checks")) == k0 and "is filed, so its check stays as it was" in d["message"]
+      and ga["foreign"] is True and ga["foreign_now"] is False and q("SELECT foreign_worker FROM payroll_staff")[0]["foreign_worker"] == 0, d.get("message"))
+j("post", "/api/months/close", json={"entity_id": EID, "month": "2026-10", "closed": False})
+src = (Path(__file__).resolve().parent.parent / "static" / "js" / "pages" / "payroll.js").read_text(encoding="utf-8")
+check("the page has a Foreign worker tick on each person of the latest check, sent to the route",
+      'data-pc-foreign="${esc(g.person)}"' in src and "/api/payroll-check/foreign" in src and "Foreign worker</label>" in src)
 with db.connect() as r_:
     v = audit.verify(r_)
 check("the audit trail checks out at the end", v["ok"], v)

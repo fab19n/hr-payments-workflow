@@ -2061,6 +2061,10 @@ def _recon_do(action):
         out = action(c)
         c.commit()
         return jsonify(dict(out or {}, ok=True, **_undo_key(c)))
+    except recon.Ask as ex:  # nothing kept: the page asks the person, and sends it again with their yes
+        c.rollback()
+        undo.forget(c)
+        return jsonify({"error": str(ex), "ask": ex.ask}), 409
     except recon.ReconError as ex:
         c.rollback()
         undo.forget(c)
@@ -2098,7 +2102,35 @@ def recon_book_opening():
     e, a = _recon_account()
     b = request.get_json()
     month = month_from(b.get("month"))
-    return _recon_do(lambda c: recon.set_book_opening(c, e, a, month, b.get("amount")))
+    return _recon_do(lambda c: recon.set_book_opening(c, e, a, month, b.get("amount"), b.get("carried_ok") is True))
+
+
+@app.post("/api/recon/book-opening/remove")
+def recon_book_opening_remove():
+    """Remove a book opening (review R35): {entity_id, account_id, month, preview?}. With preview nothing is kept: the reply
+    is the question naming the account, month and balance, or the refusal (a month it sets marked reconciled or filed).
+    Else it is removed, with Undo on the message."""
+    e, a = _recon_account()
+    b = _body()
+    month = month_from(b.get("month"))
+    c = con()
+    try:
+        out = recon.remove_book_opening(c, e, a, month)
+        if b.get("preview") is True:
+            c.rollback()
+            return jsonify({"question": out["question"]})
+        undo.offer(c, "opening.removed", [{"tbl": "book_openings", "key": f"{a['id']}|{month}", "entity_id": e["id"],
+                                           "name": f"The {a['label']} book opening"}], e["id"])
+        c.commit()
+    except recon.ReconError as ex:
+        c.rollback()
+        undo.forget(c)
+        return err(str(ex), 409)
+    except sqlite3.Error:
+        c.rollback()
+        undo.forget(c)
+        return err("That couldn't be saved, so nothing was changed. Try again.")
+    return jsonify({"ok": True, "words": out["words"], **_undo_key(c)})
 
 
 @app.post("/api/recon/confirm")
@@ -3253,7 +3285,7 @@ def payroll_check_upload():
                    "replaced. Reopen it on the Monthly checklist first.")
     data = f.read(payrollcheck.MAX_BYTES + 1)
     try:
-        report = payrollcheck.check(data, month, f.filename)
+        report = payrollcheck.check(data, month, f.filename, payrollcheck.foreign_keys(c, e["id"]))
         wb = report.get("workbook_month")
         if wb and wb != month:
             raise payrollcheck.Refused(f"This workbook is for {db.month_label(wb)}, but this is the check for "
@@ -3263,8 +3295,53 @@ def payroll_check_upload():
     except ValueError as ex:  # payrollcheck.Refused, or a file type docstore doesn't take
         c.rollback()
         return err(str(ex))
+    # The bell's "document uploaded", as for every other upload (review R41): the company, the month and the kind of
+    # document only, never the file's name or a pay figure.
+    events.raise_(c, "upload", e["id"], go={"view": "payroll", "entity_id": e["id"], "month": month}, what="Payroll workbook",
+                  owner=f"Payroll check, {db.month_label(month)}", code=e["code"], where=f"Payroll check for {db.month_label(month)}")
     c.commit()
     out = payrollcheck.view(c, e, month, cid)
+    return jsonify(out)
+
+
+@app.post("/api/payroll-check/foreign")
+def payroll_check_foreign():
+    """Marks a person on the month's payroll check a foreign worker, or not (entity_id, month, person: the group's person
+    key in the latest check, foreign: true or false; review R40). The setting is the company's, for every month checked
+    from now on. The month's latest workbook is then checked again with it, as filed (a newer check of the same file),
+    unless the month is filed: its check stays as it was."""
+    b = _body()
+    c = con()
+    e = entity(c, id_from(str(b.get("entity_id"))))
+    month = month_from(b.get("month"))
+    if not payrollcheck.ready(c) or not payrollcheck.staff_ready(c):
+        return err("The records need update 53 for the foreign worker setting. Restart the app.")
+    last = payrollcheck.latest(c, e["id"], month)
+    person = str(b.get("person") or "")
+    group = next((g for g in json.loads(last["report"])["groups"] if person and g.get("person") == person), None) if last else None
+    if not group:
+        return err("That person isn't on the latest payroll check of this month. Show the latest check and try again.")
+    on = b.get("foreign") is True
+    name = group.get("name") or group["title"]
+    if not payrollcheck.set_foreign(c, e, person, name, on):
+        c.rollback()
+        out = payrollcheck.view(c, e, month)
+        out["message"] = f"{name} {'is already' if on else 'is not'} marked a foreign worker. Nothing was changed."
+        return jsonify(out)
+    said = f"{name} {'marked' if on else 'no longer marked'} a foreign worker for {e['code']}."
+    if db.closed_at(c, e["id"], month):
+        cid, again = None, f" {db.month_label(month)} is filed, so its check stays as it was; months checked from now on use it."
+    else:
+        try:
+            cid = payrollcheck.recheck(c, e, month)
+        except ValueError as ex:  # payrollcheck.Refused: the filed workbook can't be read now
+            c.rollback()
+            return err(f"{ex} Nothing was changed.")
+        again = (" The workbook was checked again with it." if cid else
+                 " The workbook filed for this month couldn't be read again, so upload it to check it with this.")
+    c.commit()
+    out = payrollcheck.view(c, e, month, cid)
+    out["message"] = said + again
     return jsonify(out)
 
 
@@ -3990,8 +4067,8 @@ def export_recurring():
 def export_books(report):
     """A report of the Books page as an Excel file (booksexcel), for the same period and options as on the screen:
     trial-balance (rollup=), ledger (account=), profit-and-loss (columns=), balance-sheet (as_at=),
-    customers-and-suppliers (side=) or statutory-payables (from= and to= payroll months, or days in them, as
-    /api/statutory takes them). Read-only."""
+    customers-and-suppliers (side=, and view=overdue or due: the page's filter, with as_at=) or statutory-payables
+    (from= and to= payroll months, or days in them, as /api/statutory takes them). Read-only."""
     if report not in booksexcel.REPORTS:
         return err("There is no such report.", 404)
     c = con()
@@ -4019,7 +4096,14 @@ def export_books(report):
             elif report == "profit-and-loss":
                 wb, name = booksexcel.profit_and_loss(c, e, d_from, d_to, (a.get("columns") or "total").strip())
             else:
-                wb, name = booksexcel.parties(c, e, d_from, d_to, a.get("side"))
+                # view=overdue or due: the filter on the page, as at the day the page's view was worked out at (as_at=,
+                # which the page's link carries), else as books_parties: the To date given, else today
+                which = (a.get("view") or "").strip() or None
+                if which and (which, a.get("side")) not in (("overdue", "customers"), ("due", "suppliers")):
+                    return err("The overdue view is of customers, the due view of suppliers.")
+                as_at = (_books_as_at(c, e["id"]) if (a.get("as_at") or "").strip()
+                         else d_to if (a.get("to") or "").strip() else date.today().isoformat())
+                wb, name = booksexcel.parties(c, e, d_from, d_to, a.get("side"), which, as_at)
     except ValueError as ex:
         return err(str(ex))
     return send_file(io.BytesIO(reports.workbook_bytes(wb)), mimetype=XLSX, as_attachment=True, download_name=name)
@@ -4210,7 +4294,8 @@ def backup_status():
     days old the newest is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general
     settings, or more), or gone: the newest backup's file is no longer in the backups folder on this PC and it was never
     copied to a backup folder (last_gone; review R28), so "You are backed up" shows only while a backup file is there; the
-    records and backup folders; and how many documents the document check reads. Reads only."""
+    records and backup folders; how many documents the document check reads; and the copies made before program updates
+    (before_update, review R42). Reads only."""
     c = con()
     b = auditread.backups(c)
     every = appsettings.get("backup_reminder_days")
@@ -4224,7 +4309,70 @@ def backup_status():
     return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
                     "voucher_note_missing": vouchers.missing_note(c),
-                    "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})
+                    "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0], "before_update": _before_update_copies()})
+
+
+# The copies db.copy_before_update makes in the backups folder before a program update changes the records (review R42):
+# full, unencrypted copies of records.db, named by when they were made. Listed on the Backup page, removed only there, one
+# at a time, by the person; nothing removes them automatically.
+BEFORE_UPDATE = re.compile(r"records-before-update-(\d{8})-(\d{6})\.db")
+
+
+def _copy_version(path):
+    """How many updates had run on a copy (PRAGMA user_version), read without changing it; None when it can't be read."""
+    try:
+        s = sqlite3.connect(str(path))  # the plain path, as db.records_version; query_only keeps it from writing anything
+        try:
+            s.execute("PRAGMA query_only = ON")
+            return s.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            s.close()
+    except sqlite3.Error:
+        return None
+
+
+def _before_update_copies():
+    """The copies made before program updates, newest first: {copies: [{name, at, size, version, newest}], count, size}.
+    A copy's time is the one in its name; version is how many updates had run on the records it holds."""
+    copies = []
+    for p in BACKUP_DIR.glob("records-before-update-*.db"):
+        m = BEFORE_UPDATE.fullmatch(p.name)
+        if not m or not p.is_file():
+            continue
+        d, t = m.groups()
+        try:
+            at = datetime.strptime(d + t, "%Y%m%d%H%M%S").isoformat()
+        except ValueError:
+            continue
+        copies.append({"name": p.name, "at": at, "size": p.stat().st_size, "version": _copy_version(p), "newest": False})
+    copies.sort(key=lambda x: x["at"], reverse=True)
+    if copies:
+        copies[0]["newest"] = True
+    return {"copies": copies, "count": len(copies), "size": sum(x["size"] for x in copies)}
+
+
+@app.post("/api/backup/before-update/remove")
+def remove_before_update_copy():
+    """Deletes one copy made before a program update ({name}: its file name alone, never a path), for good: the page asks
+    first. The newest is removed only this way too; nothing is ever removed automatically (review R42)."""
+    b = _body()
+    name = b.get("name") if isinstance(b.get("name"), str) else ""
+    if not name or Path(name).name != name or not BEFORE_UPDATE.fullmatch(name):
+        return err("That isn't a copy made before an update.")
+    target = BACKUP_DIR / name
+    if not target.is_file():
+        return err("That copy is no longer in the backups folder. Show the Backup page again.", 404)
+    size = target.stat().st_size
+    c = con()
+    db.log(c, f"Removed the copy of the records made before an update: backups\\{name}")
+    audit.event(c, "backup_removed", name, {"file": name, "size": size})
+    try:
+        target.unlink()
+    except OSError as ex:  # still there (open in another program): nothing noted
+        c.rollback()
+        return err(f"The copy wasn't removed: {ex}", 409)
+    c.commit()
+    return jsonify({"removed": name, "before_update": _before_update_copies()})
 
 
 @app.post("/api/settings/backup-dir")
