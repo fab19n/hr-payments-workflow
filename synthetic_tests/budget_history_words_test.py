@@ -1,6 +1,7 @@
 """History's words for a budget line changed or removed (review R34), on made-up records only, through the real routes:
   - a line changed names each field that changed with its before and after: "amount RM 1,200.00 to RM 1,350.00",
-    "description 'A' to 'B'", "no amount" when blank; a field sent with the value it had is left out;
+    "description 'A' to 'B'", "no amount" when blank; a field sent with the value it had is left out, and a line sent
+    back as it was writes nothing and no History entry;
   - a line removed names its month, its description and its amount ("no amount" when blank);
   - several lines removed at once name each one, up to ten, then "and N more".
 
@@ -83,6 +84,13 @@ j("patch", f"/api/budget/lines/{lid}", json={"description": "Made-up lamp wick",
 h = last_history()
 check("a description changed says 'A' to 'B', and the amount sent unchanged is left out",
       "description 'Made-up lamp oil' to 'Made-up lamp wick'" in h and "amount" not in h, h)
+
+n_activity = q("SELECT COUNT(*) AS n FROM activity")[0]["n"]
+n_rows = q("SELECT COUNT(*) AS n FROM audit_row WHERE tbl = 'budget_lines'")[0]["n"]
+j("patch", f"/api/budget/lines/{lid}", json={"description": "Made-up lamp wick", "amount": 1350})
+check("a line sent back as it was writes no History entry", q("SELECT COUNT(*) AS n FROM activity")[0]["n"] == n_activity,
+      last_history())
+check("...and changes nothing in the trail", q("SELECT COUNT(*) AS n FROM audit_row WHERE tbl = 'budget_lines'")[0]["n"] == n_rows)
 
 j("patch", f"/api/budget/lines/{lid}", json={"amount": ""})
 h = last_history()

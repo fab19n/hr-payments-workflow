@@ -1081,11 +1081,14 @@ def update_line(con, lid, fields):
         if figures(ln) != (None, None) or not {"gross", "allowance"} & set(sets):
             for k, v in taken.items():
                 sets.setdefault(k, v)
+    # Only what differs is written, and History says it only when something it names changed: a line sent back as it was
+    # writes nothing (review R34 follow-up).
+    sets = {k: v for k, v in sets.items() if v != ln[k]}
     if sets:
         con.execute(f"UPDATE budget_lines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), lid))
         said = _changes(con, ln, sets)
-        db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'}: "
-                    f"{'; '.join(said) if said else 'nothing different'}")
+        if said:
+            db.log(con, f"Budget {db.month_label(ln['month'])}: changed {ln['description'] or 'a line'}: {'; '.join(said)}")
 
 
 def _line_amount(n, currency):
@@ -1119,7 +1122,7 @@ def _changes(con, ln, sets):
              "section": ("part", lambda v: text(SECTIONS.get(v, v)) if v else "none")}
     out = []
     for k, (name, say) in words.items():
-        if k in sets and sets[k] != ln[k]:
+        if k in sets and sets[k] != ln[k] and say(sets[k]) != say(ln[k]):  # (an empty field is "none" either way)
             out.append(f"{name} {say(ln[k])} to {say(sets[k])}")
     return out
 

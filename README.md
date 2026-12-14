@@ -579,7 +579,7 @@ account are set to the first one).
   export follows them. The check's result stays on the page until the next check. **Open in the audit trail** in Check
   this pack opens the trail on that entry (`#/admin/audit-trail?entry=<id>`). Payments and recurring payments have a **History** section, and budget
   lines a **History** button. History for a budget line changed names each field that changed with its before and after
-  ("amount RM 1,200.00 to RM 1,350.00"); a line removed names its month, description and amount (several at once: up to
+  ("amount RM 1,200.00 to RM 1,350.00"), and a line saved with nothing changed writes nothing; a line removed names its month, description and amount (several at once: up to
   ten named, then "and N more"). Audit pack covers carry the trail's check code, and each backup zip a `manifest.json`.
   **Check this pack** under Recent packs on the Audit pack page (`hrp/packcheck.py`) says whether the file is still the
   one built and what changed since in what it reads, each change with its trail entry; a pack's entry records what
