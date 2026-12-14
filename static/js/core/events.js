@@ -327,6 +327,7 @@ document.addEventListener("click", async ev => {
     if (t.id === "doBackup" || t.id === "doBackupEnc") return await backupMake(t.id === "doBackupEnc");  // the Backup page (pages/backup.js)
     if (t.id === "saveBackupDir" || t.id === "clearBackupDir") return await backupDir(t.id === "clearBackupDir", t);
     if (t.id === "doCheck") return await docsCheck(t);
+    if (ds.bkPre) return await bkBeforeRemove(ds.bkPre);  // a copy made before an update (review R42)
 
   } catch (e) { toast(e.message, true); }
 });

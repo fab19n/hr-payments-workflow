@@ -2,17 +2,17 @@
 /* ---------------- Backup (slice 9b: design/canvas/Backup.dc.html) ----------------
    Am I backed up (from the audit trail's backup events, /api/backup/status), the encrypted backup with its password checks
    and strength meter, a backup on this PC only behind a question, the documents check, the activity log with who did each,
-   the backup folder, the recent backups and how to restore. A result is written in its card while the page is on show,
+   the backup folder, the recent backups, the copies made before program updates (review R42) and how to restore. A result is written in its card while the page is on show,
    drawn whole; with the page left or being read again it is said in a message that stays. */
 // Backup, with the focus on the password once the page is drawn: it is typed there (Next up's backup row, Mark as filed's offer).
 const goToBackupPassword = () => navigate(goPlace("settings"), { fresh: true, then: () => $("#bkPw")?.focus() });
 // What the page keeps while it is open: the passwords shown or hidden, the PC-only question open, a backup or check going on.
-const BK = { show: false, pcAsk: false, busy: null, docBusy: false, docs: 0 };
+const BK = { show: false, pcAsk: false, busy: null, docBusy: false, docs: 0, pre: null, preBusy: false };
 
 async function viewSettings(main) { return pageDraw("main", page => backupDraw(page, main)); }
 async function backupDraw(page, main) {
   const [log, st] = await page.read(Promise.all([api("/api/activity"), api("/api/backup/status").catch(e => ({ error: e.message }))]));
-  BK.pcAsk = false; BK.docs = st.documents ?? 0;
+  BK.pcAsk = false; BK.docs = st.documents ?? 0; BK.pre = st.before_update || null;
   const dir = st.data_dir || state.meta.data_dir;
   main.innerHTML = `<div class="bkp">
     <div class="pg-head"><div class="pg-words"><span class="eyebrow">Records folder · <span class="mono">${esc(dir)}</span></span><h1 id="pg-h1" tabindex="-1">Backup</h1></div></div>
@@ -50,6 +50,7 @@ async function backupDraw(page, main) {
           <button class="ghost" id="saveBackupDir" type="button">Save folder</button><button class="ghost" id="clearBackupDir" type="button">Clear folder</button></div>
         <div id="bkDirMsg" role="status"></div></section>
       <section class="card bkp-recent" aria-labelledby="bk-rec-title"><div class="ap-sec-head"><h2 id="bk-rec-title">Recent backups</h2></div><div id="bkRecent">${bkRecentHtml(st)}</div></section>
+      <section class="card bkp-recent" aria-labelledby="bk-pre-title"><div class="ap-sec-head"><h2 id="bk-pre-title">Copies made before updates</h2></div><div id="bkBefore">${bkBeforeHtml(st)}</div></section>
       <section class="card bkp-restore">${icon("help")}<div><b>Restoring</b> · Close HR Payments, open the zip with 7-Zip (Windows Explorer cannot open AES zips) and type the password, then copy <span class="mono">records.db</span>, <span class="mono">documents</span>, <span class="mono">company-assets</span>, <span class="mono">audit-packs</span>, <span class="mono">exports</span> and <span class="mono">${esc(st.voucher_note || "voucher-numbers (from backup).json")}</span> into <span class="mono">${esc(dir)}</span>. Each backup includes that last file: the highest voucher number given in each series, so no number is given twice after a restore.</div></section>
     </div></div></div>`;
 }
@@ -88,7 +89,42 @@ function bkRecentHtml(st) {
     const sub = [fmtWhen(b.at), b.size != null ? pdSize(b.size) : "", enc ? "every file checked" : "saved on this PC only, not copied because it is not encrypted",
       enc && b.copied_to ? `copied to ${b.copied_to}` : "", enc && bad ? "not copied: the copy failed" : "", gone ? "no longer in the backups folder on this PC" : ""].filter(Boolean).join(" · ");
     return `<li class="bkp-rec${bad || gone ? " warn" : enc ? " ok" : ""}">${icon(enc ? (bad || gone ? "alert" : "verified") : "lock")}<div><b>${esc(fmtDate(b.at))} · ${enc ? "encrypted" : "this PC only"}</b><span class="note">${esc(sub)}</span></div></li>`;
-  }).join("")}</ul>${st.count > st.recent.length ? `<div class="note bkp-none">${st.count - st.recent.length} older in the audit trail.</div>` : ""}`;
+  }).join("")}</ul>${st.count > st.recent.length ? `<div class="note bkp-none">${st.count - st.recent.length} older in the audit trail.</div>` : ""}${bkBeforeCount(st)}`;
+}
+// The copies made before program updates, counted under the recent backups too (review R42): they are listed apart, as
+// they are not backups made here and are never encrypted.
+function bkBeforeCount(st) {
+  const n = st.before_update?.count || 0;
+  return n ? `<div class="note bkp-none">Also ${n === 1 ? "1 copy" : `${n} copies`} of the records made before program updates (${esc(pdSize(st.before_update.size))} in all), listed below.</div>` : "";
+}
+// Copies made before updates (review R42): each with when it was made, its size and how many updates the records in it had,
+// said plainly to be a full, unencrypted copy, with Remove (asked first, deleted for good). None is ever removed automatically.
+function bkBeforeHtml(st) {
+  const b = st.before_update;
+  if (st.error || !b) return `<div class="note bkp-none">${esc(st.error || "Not known just now.")}</div>`;
+  if (!b.count) return `<div class="note bkp-none">None. Before a program update changes the records, a copy of them is saved in the backups folder and listed here.</div>`;
+  const items = b.copies.map(x => {
+    const sub = [fmtWhen(x.at), pdSize(x.size), x.version != null ? `records at update ${x.version}` : "", x.newest ? "the newest" : ""].filter(Boolean).join(" · ");
+    return `<li class="bkp-rec warn">${icon("lock")}<div><b>${esc(fmtDate(x.at))} · before an update</b><span class="note">${esc(sub)}</span></div>
+      <button type="button" class="ghost small" data-bk-pre="${esc(x.name)}" aria-label="Remove the copy made ${esc(fmtWhen(x.at))}">Remove</button></li>`;
+  }).join("");
+  return `<div class="note bkp-none">${b.count === 1 ? "1 copy" : `${b.count} copies`}, ${esc(pdSize(b.size))} in all. Each is a full copy of the records as they were before a program update, staff records and pay included. They are not encrypted: anyone who can open this PC can read them. Remove the ones you no longer need; the newest is kept unless you remove it.</div>
+    <ul class="bkp-list">${items}</ul>`;
+}
+// Remove a copy made before an update: asked first, naming it; deleted for good. The list and the counts are drawn again.
+async function bkBeforeRemove(name) {
+  if (BK.preBusy) return;
+  const x = BK.pre?.copies?.find(c => c.name === name), when = x ? fmtWhen(x.at) : "";
+  const newest = x?.newest ? " It is the newest copy made before an update." : "";
+  if (!(await ask(`This copy is deleted for good. It is the full copy of the records saved${when ? ` on ${when}` : ""} before a program update${x ? `, ${pdSize(x.size)}` : ""}.${newest}`,
+    { title: "Remove this copy made before an update?", yes: "Remove copy", no: "Cancel", danger: true, tone: "bad", glyph: "trash" }))) return;
+  BK.preBusy = true;
+  try {
+    const r = await api("/api/backup/before-update/remove", { json: { name } });
+    BK.pre = r.before_update;
+    toast(`Removed the copy made before an update${when ? ` on ${when}` : ""}. It is deleted for good.`);
+  } finally { BK.preBusy = false; }
+  bkSideRead();
 }
 const bkLogRows = log => log.map(a => `<tr><td class="mono muted bkp-when">${esc(a.at.replace("T", " ").slice(0, 16))}</td><td>${esc(a.what)}</td><td class="muted">${esc(a.who || "")}</td></tr>`).join("")
   || `<tr><td colspan="3" class="empty">Nothing yet.</td></tr>`;
@@ -172,7 +208,11 @@ function bkSideRead() {
   return pageDraw("bk-side", async draw => {
     const [log, st] = await draw.read(Promise.all([api("/api/activity").catch(() => null), api("/api/backup/status").catch(() => null)]));
     if (!pageWhole() || state.view !== "settings") return;
-    if (st && !st.error) { if ($("#bkStatus")) $("#bkStatus").innerHTML = bkStatusHtml(st); if ($("#bkRecent")) $("#bkRecent").innerHTML = bkRecentHtml(st); }
+    if (st && !st.error) {
+      BK.pre = st.before_update || null;
+      if ($("#bkStatus")) $("#bkStatus").innerHTML = bkStatusHtml(st); if ($("#bkRecent")) $("#bkRecent").innerHTML = bkRecentHtml(st);
+      if ($("#bkBefore")) $("#bkBefore").innerHTML = bkBeforeHtml(st);
+    }
     if (log && $("#bkLog")) $("#bkLog").innerHTML = bkLogRows(log);
   });
 }

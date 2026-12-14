@@ -38,7 +38,8 @@ TABLE_LABELS = {
     "voucher_numbers": ("Voucher number", "voucher numbers"), "voucher_series": ("Voucher number series", "voucher number series"),
     "payment_lines": ("Account line", "account lines"),
     # events
-    "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"), "export": ("Export", "exports"),
+    "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"),
+    "backup_removed": ("Copy before an update removed", "copies before an update removed"), "export": ("Export", "exports"),
     "settings": ("Setting", "settings"), "audit": ("Audit trail", "audit trail notes"), "read": ("Opened file", "opened files"),
     "restore": ("Put back", "records put back"), "undo": ("Undo", "undos"),
 }
@@ -62,7 +63,7 @@ RECORD_GROUPS = {
                                   "ledger_lines", "ledger_openings", "myinvois_docs"), ("books export",)),
     "advance": ("Salary advances", ("advances",), ()),
     "payroll": ("Payroll checks", ("payroll_checks", "payroll_staff"), ("payroll check export",)),
-    "files": ("Packs, backups and exports", ("pack", "backup", "export", "read"), ()),
+    "files": ("Packs, backups and exports", ("pack", "backup", "backup_removed", "export", "read"), ()),
     "setup": ("Setup", ("entities", "accounts", "payment_types", "doc_types", "required_sets", "checklist_items",
                         "checklist_terms", "people_tasks", "people_task_terms", "guess_words", "hint_words", "filing_words",
                         "parties", "gl_accounts", "statutory_accounts"), ("setup export",)),

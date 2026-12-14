@@ -4294,7 +4294,8 @@ def backup_status():
     days old the newest is, and state: never, today, recent or stale (as many days old as the reminder in Setup's general
     settings, or more), or gone: the newest backup's file is no longer in the backups folder on this PC and it was never
     copied to a backup folder (last_gone; review R28), so "You are backed up" shows only while a backup file is there; the
-    records and backup folders; and how many documents the document check reads. Reads only."""
+    records and backup folders; how many documents the document check reads; and the copies made before program updates
+    (before_update, review R42). Reads only."""
     c = con()
     b = auditread.backups(c)
     every = appsettings.get("backup_reminder_days")
@@ -4308,7 +4309,70 @@ def backup_status():
     return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
                     "voucher_note_missing": vouchers.missing_note(c),
-                    "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0]})
+                    "documents": c.execute("SELECT COUNT(*) FROM documents").fetchone()[0], "before_update": _before_update_copies()})
+
+
+# The copies db.copy_before_update makes in the backups folder before a program update changes the records (review R42):
+# full, unencrypted copies of records.db, named by when they were made. Listed on the Backup page, removed only there, one
+# at a time, by the person; nothing removes them automatically.
+BEFORE_UPDATE = re.compile(r"records-before-update-(\d{8})-(\d{6})\.db")
+
+
+def _copy_version(path):
+    """How many updates had run on a copy (PRAGMA user_version), read without changing it; None when it can't be read."""
+    try:
+        s = sqlite3.connect(str(path))  # the plain path, as db.records_version; query_only keeps it from writing anything
+        try:
+            s.execute("PRAGMA query_only = ON")
+            return s.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            s.close()
+    except sqlite3.Error:
+        return None
+
+
+def _before_update_copies():
+    """The copies made before program updates, newest first: {copies: [{name, at, size, version, newest}], count, size}.
+    A copy's time is the one in its name; version is how many updates had run on the records it holds."""
+    copies = []
+    for p in BACKUP_DIR.glob("records-before-update-*.db"):
+        m = BEFORE_UPDATE.fullmatch(p.name)
+        if not m or not p.is_file():
+            continue
+        d, t = m.groups()
+        try:
+            at = datetime.strptime(d + t, "%Y%m%d%H%M%S").isoformat()
+        except ValueError:
+            continue
+        copies.append({"name": p.name, "at": at, "size": p.stat().st_size, "version": _copy_version(p), "newest": False})
+    copies.sort(key=lambda x: x["at"], reverse=True)
+    if copies:
+        copies[0]["newest"] = True
+    return {"copies": copies, "count": len(copies), "size": sum(x["size"] for x in copies)}
+
+
+@app.post("/api/backup/before-update/remove")
+def remove_before_update_copy():
+    """Deletes one copy made before a program update ({name}: its file name alone, never a path), for good: the page asks
+    first. The newest is removed only this way too; nothing is ever removed automatically (review R42)."""
+    b = _body()
+    name = b.get("name") if isinstance(b.get("name"), str) else ""
+    if not name or Path(name).name != name or not BEFORE_UPDATE.fullmatch(name):
+        return err("That isn't a copy made before an update.")
+    target = BACKUP_DIR / name
+    if not target.is_file():
+        return err("That copy is no longer in the backups folder. Show the Backup page again.", 404)
+    size = target.stat().st_size
+    c = con()
+    db.log(c, f"Removed the copy of the records made before an update: backups\\{name}")
+    audit.event(c, "backup_removed", name, {"file": name, "size": size})
+    try:
+        target.unlink()
+    except OSError as ex:  # still there (open in another program): nothing noted
+        c.rollback()
+        return err(f"The copy wasn't removed: {ex}", 409)
+    c.commit()
+    return jsonify({"removed": name, "before_update": _before_update_copies()})
 
 
 @app.post("/api/settings/backup-dir")
