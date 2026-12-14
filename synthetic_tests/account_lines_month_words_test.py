@@ -9,13 +9,17 @@ records only, through the real routes, for a company kept in SQL Account with tw
     through an SQL voucher linked to an earlier payment comes before a month-free one booked to another account;
   - with no bank account chosen, the booked side is filled and the bank side waits: the dialog shows Booked to with its
     note that no bank account is chosen; the booked line follows the amount, and choosing the bank account makes the
-    bank's line, as a two-line entry.
+    bank's line, as a two-line entry; so does giving the chosen bank account its code in Setup later, unless the
+    payment's month is filed, whose dialog then says the bank's line is missing (and Booked to saved again makes it).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.account_lines_month_words_test
 """
 import json
 import os
+import re
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -26,12 +30,15 @@ os.environ["HRP_DATA_DIR"] = str(tmp)
 
 from hrp import acctlines, config, db  # noqa: E402
 from hrp.app import app  # noqa: E402
+from synthetic_tests.appsource import app_source  # noqa: E402
 
 assert config.DATA_DIR == tmp, "the test must never open the real records folder"
 config.SETTINGS_FILE = tmp / "settings.json"
 (tmp / "seed.json").write_text(json.dumps({"entities": [
     {"code": "QLM", "name": "Quillmarsh Lamps Sdn Bhd", "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-776"},
-                                                                    {"label": "Spare", "bank": "Sample Bank", "number": "000-777"}]},
+                                                                    {"label": "Spare", "bank": "Sample Bank", "number": "000-777"},
+                                                                    {"label": "Petty", "bank": "Sample Bank", "number": "000-778"},
+                                                                    {"label": "Reserve", "bank": "Sample Bank", "number": "000-779"}]},
 ]}), encoding="utf-8")
 
 failures = []
@@ -69,11 +76,13 @@ assert config.SETTINGS["port"] != 8626
 EID = q("SELECT id FROM entities WHERE code = 'QLM'")[0]["id"]
 MAIN = q("SELECT id FROM accounts WHERE label = 'Main'")[0]["id"]
 SPARE = q("SELECT id FROM accounts WHERE label = 'Spare'")[0]["id"]
+PETTY = q("SELECT id FROM accounts WHERE label = 'Petty'")[0]["id"]
+RESERVE = q("SELECT id FROM accounts WHERE label = 'Reserve'")[0]["id"]
 run("UPDATE accounts SET gl_code = '3100-001' WHERE id = ?", (MAIN,))
 run("UPDATE accounts SET gl_code = '3100-002' WHERE id = ?", (SPARE,))
 for code, name in (("3100-001", "Bank Main"), ("3100-002", "Bank Spare"), ("6100-01", "Electricity"), ("6200-01", "Phone line A"),
                    ("6200-02", "Phone line B"), ("6300-01", "Water"), ("6300-02", "Water other"), ("6400-01", "Decor"),
-                   ("6500-01", "Repairs"), ("6900-02", "Sundry")):
+                   ("6500-01", "Repairs"), ("6900-02", "Sundry"), ("3100-003", "Bank Petty"), ("3100-004", "Bank Reserve")):
     run("INSERT INTO gl_accounts (entity_id, code, name, active) VALUES (?, ?, ?, 1)", (EID, code, name))
 
 
@@ -210,6 +219,56 @@ check("...and choosing the bank account makes the bank's line on its code, as a 
       and not view(mar)["notes"], (short(mar), view(mar)))
 src = q("SELECT fill_source FROM payment_lines WHERE payment_id = ? ORDER BY line_no", (mar,))
 check("...the bank's line said to come from where the booked one came from", [r["fill_source"] for r in src] == ["same", "same"], src)
+
+# ---------- the chosen bank account gets its code later ----------
+apr = add("Electricity April 2027", "2027-04-10", 55, account=None)
+j("patch", f"/api/payments/{apr}", json={"account_id": PETTY})
+check("moved to a bank account with no code, the booked line still waits", short(apr) == [("6100-01", 55, 0, "booked")], short(apr))
+check("...saying the bank account has no code", [n["kind"] for n in view(apr)["notes"]] == ["no_code"], view(apr))
+j("patch", f"/api/setup/accounts/{PETTY}", json={"fields": {"gl_code": "3100-003"}})
+check("giving that bank account its code in Setup makes the waiting payment's bank line on it",
+      short(apr) == [("6100-01", 55, 0, "booked"), ("3100-003", 0, 55, "bank")] and not view(apr)["notes"], (short(apr), view(apr)))
+may = add("Electricity May 2027", "2027-05-10", 60, account=None)
+j("patch", f"/api/payments/{may}", json={"account_id": RESERVE})
+run("INSERT INTO months (entity_id, month, generated_at, closed_at) VALUES (?, '2027-05', ?, ?) "
+    "ON CONFLICT (entity_id, month) DO UPDATE SET closed_at = excluded.closed_at", (EID, db.now(), db.now()))
+j("patch", f"/api/setup/accounts/{RESERVE}", json={"fields": {"gl_code": "3100-004"}})
+v = view(may)
+check("a filed month's waiting payment is left as it is when its bank account gets a code",
+      short(may) == [("6100-01", 60, 0, "booked")], short(may))
+check("...and its dialog says the bank's line is missing and the lines don't balance, with no Save to suggest",
+      [n["kind"] for n in v["notes"]] == ["bank_missing"] and "Reserve" in v["notes"][0]["text"]
+      and "don't balance" in v["notes"][0]["text"] and "Save" not in v["notes"][0]["text"], v)
+run("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = '2027-05'", (EID,))
+v = view(may)
+check("...once reopened, it says Booked to saved again makes it", [n["kind"] for n in v["notes"]] == ["bank_missing"]
+      and "Save Booked to again" in v["notes"][0]["text"], v)
+# The dialog, as the page has it (enSum and enStale run in Node): a waiting booked line whose bank account has its code now
+# is said to be missing its bank line, and Save sends Booked to again (enBankStale).
+APP = app_source()
+grab = lambda pat: re.search(pat, APP, re.S | re.M).group(0)  # noqa: E731
+src = "\n".join([grab(r"^const enCode = .*?;$"), grab(r"^const enName = .*?;$"), grab(r"^const enShow = .*?;$"), grab(r"^function enTwo\(.*?^\}$"),
+                 grab(r"^const enMoney = .*?;$"), grab(r"^function enStale\(C\) \{.*?^\}$"), grab(r"^function enMoved\(C\) \{.*?^\}$"),
+                 grab(r"^function enSum\(C\) \{.*?^\}$"), grab(r"^function enNote\(.*?^\}$")])
+probe = tmp / "page.js"
+probe.write_text(f"""
+const state = {{ meta: {{ entities: [] }} }}, esc = s => String(s), icon = () => "", addrOf = () => "#/setup", enDirty = () => false;
+const money = (n, cur) => "RM " + Number(n).toFixed(2);
+const enCharts = {{}};
+{src}
+const view = {json.dumps(v)};
+const C = {{ k: "pd", eid: {EID}, D: {{ mode: "booked", account: "6100-01", description: "" }}, cur: "MYR", amount: 60, dir: "out",
+  payDesc: "Electricity May 2027", bank: view.bank, view }};
+console.log(JSON.stringify({{ stale: enStale(C), sum: enSum(C) }}));
+""", encoding="utf-8")
+out = subprocess.run([shutil.which("node") or "node", str(probe)], capture_output=True, text=True, encoding="utf-8")
+check("(the page's code runs in Node)", out.returncode == 0, out.stderr[-800:])
+page = json.loads(out.stdout or "{}")
+check("...the dialog counts it as to save again and says Save makes the bank's line on Reserve's code",
+      page.get("stale") == {"missing": True} and "wasn't made" in page.get("sum", "") and "3100-004" in page.get("sum", ""), page)
+j("patch", f"/api/payments/{may}", json={"entry": {"mode": "booked", "account": "6100-01"}})
+check("...and it does", short(may) == [("6100-01", 60, 0, "booked"), ("3100-004", 0, 60, "bank")] and not view(may)["notes"],
+      (short(may), view(may)))
 
 print()
 if failures:

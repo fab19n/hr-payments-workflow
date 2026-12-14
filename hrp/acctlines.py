@@ -30,7 +30,9 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
   (4) else none. A two-line entry filled for a
   payment with no bank account (and no one account in its currency) is its booked line alone, the bank side waiting:
   the dialog says no bank account is chosen, the line follows the amount (acctline_wait_amount), and the bank's line is
-  made once a bank account with a code is chosen (acctline_wait_bank). Each filled line says where it
+  made once a bank account with a code is chosen (acctline_wait_bank), or once the bank account chosen gets its code in
+  Setup (acctline_wait_code; a filed month's lines stay as they are, and the dialog then says the bank's line is
+  missing). Each filled line says where it
   came from (fill_source, fill_note). Nothing is guessed otherwise. It is done once, at the commit of the save that
   created the payment (fill_new, from audit.Connection.commit), so a refused or previewed creation fills nothing. Add
   payment sends lines a person chose or typed, which are kept as sent (mark_done).
@@ -72,6 +74,9 @@ _BANK_CODE = "UPPER(TRIM(COALESCE((SELECT gl_code FROM accounts WHERE id = NEW.a
 _WAITING = ("(SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id) = 1 "
             "AND (SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked') = 1")
 _BOOKED = "(SELECT {col} FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked')"
+_NEW_CODE, _OLD_CODE = "UPPER(TRIM(COALESCE(NEW.gl_code, '')))", "UPPER(TRIM(COALESCE(OLD.gl_code, '')))"
+_PA = "ROUND(COALESCE(p.amount, 0), 2)"
+_PPOS, _PNEG = f"(CASE WHEN {_PA} > 0 THEN {_PA} ELSE 0 END)", f"(CASE WHEN {_PA} < 0 THEN -{_PA} ELSE 0 END)"
 TRIGGERS = {
     # a two-line entry follows the payment's amount, whatever changes it
     "acctline_amount": ("CREATE TRIGGER IF NOT EXISTS acctline_amount AFTER UPDATE OF amount ON payments "
@@ -96,6 +101,16 @@ TRIGGERS = {
                            f"fill_source, fill_note) VALUES (NEW.id, NEW.entity_id, {_BOOKED.format(col='line_no')} + 1, {_BANK_CODE}, NULL, "
                            f"CASE WHEN NEW.direction = 'in' THEN {_POS} ELSE {_NEG} END, CASE WHEN NEW.direction = 'in' THEN {_NEG} ELSE {_POS} END, "
                            f"'bank', {_BOOKED.format(col='fill_source')}, {_BOOKED.format(col='fill_note')}); END"),
+    # or once the bank account chosen gets its GL code in Setup (review R37 follow-up), a filed month's left as they are
+    "acctline_wait_code": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_code AFTER UPDATE OF gl_code ON accounts "
+                           f"WHEN {_NEW_CODE} <> '' AND {_OLD_CODE} IS NOT {_NEW_CODE} BEGIN "
+                           "INSERT INTO payment_lines (payment_id, entity_id, line_no, account_code, description, debit, credit, role, "
+                           f"fill_source, fill_note) SELECT p.id, p.entity_id, l.line_no + 1, {_NEW_CODE}, NULL, "
+                           f"CASE WHEN p.direction = 'in' THEN {_PPOS} ELSE {_PNEG} END, CASE WHEN p.direction = 'in' THEN {_PNEG} ELSE {_PPOS} END, "
+                           "'bank', l.fill_source, l.fill_note FROM payments p JOIN payment_lines l ON l.payment_id = p.id AND l.role = 'booked' "
+                           "WHERE p.account_id = NEW.id AND (SELECT COUNT(*) FROM payment_lines x WHERE x.payment_id = p.id) = 1 "
+                           "AND NOT EXISTS (SELECT 1 FROM months m WHERE m.entity_id = p.entity_id AND m.month = p.month "
+                           "AND m.closed_at IS NOT NULL); END"),
 }
 
 
@@ -610,6 +625,7 @@ def view(c, p, ch=None):
     """For the payment dialog: {mode, account (the booked one), lines: [{line_no, code, name, description, debit, credit,
     role, source, source_note}], totals {debit, credit, difference}, bank {account_id, label, code} or None, notes:
     [{kind, text}]}. Amounts in the payment's currency."""
+    from . import db
     ch = chart(c, p["entity_id"]) if ch is None else ch
     rows = lines_of(c, p["id"])
     cur = p.get("currency") or "MYR"
@@ -633,6 +649,10 @@ def view(c, p, ch=None):
     elif not bank["code"]:
         notes.append({"kind": "no_code", "text": f"The bank account {bank['label']} has no account code, so Booked to can't make the bank's line. "
                       "Set it in Setup › Bank accounts, or use Split."})
+    elif waiting(rows):  # the bank account has its code now, but its line wasn't made (a filed month's, review R37 follow-up)
+        notes.append({"kind": "bank_missing", "text": f"The bank's line wasn't made: {bank['label']} had no account code when the "
+                      f"lines were filled, so the lines don't balance (debit {money(dr, cur)}, credit {money(cr, cur)})."
+                      + ("" if p.get("month") and db.closed_at(c, p["entity_id"], p["month"]) else " Save Booked to again to make it.")})
     notes += bank_notes(c, p, rows, ch, bank)
     # The bank's line on a code the company's chart doesn't have (a typo in Setup › Bank accounts, review R15).
     off = sorted({norm(r["account_code"]) for r in rows if r["role"] == "bank" and off_chart(ch, r["account_code"])})

@@ -544,7 +544,7 @@ lines of the latest SQL voucher linked to a payment with the same description or
 of the same type whose description is the same once month names (full or short, any case) and years are left out
 ("Electricity Jan" from "Electricity Dec 2026"), only when they all agree on the accounts; else none. Nothing else is
 guessed, and each filled line says where it came from. With no bank account chosen, Booked to is filled and the bank's
-line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code. **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
+line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code, as does giving the chosen bank account its code in Setup later (a filed month's lines stay as they are, and the dialog says the bank's line is missing; once the month is reopened, Save makes it). **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
 Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
 too), which are copied when the payment is saved; what is typed there is never written into the console's log. A
 filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
