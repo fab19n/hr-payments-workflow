@@ -4,8 +4,10 @@ The server's own answers for a made-up company are fed to the page script, which
 month (Locked, Reopen month, the sign-off note, the signed statement to file; no Undo sign-off); a month open for
 sign-off (the optional note, Prepared by, Mark reconciled, Not ready); the review of the locked month (the locked
 banner, a line linked to 3 payments, the No money moved pair, the "best done on a computer" note) and of the open month;
-the Reopen month dialog (a reason is required and nothing is sent without one; with one, the reopen is sent); and the
-Explain dialog choosing several payments for one line (a running total, "Link 2 payments", sent as payment_ids).
+the Reopen month dialog (a reason is required and nothing is sent without one; with one, the reopen is sent); the
+Explain dialog choosing several payments for one line (a running total, "Link 2 payments", sent as payment_ids); and
+the Book opening card (review R35): Remove beside each opening, asking with the server's question first, and a save the
+server asks about sent again only with the yes.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.bank_rec_page_test
 """
@@ -134,6 +136,12 @@ async function fetch(path, init = {}) {
   if (init.method && init.method !== "GET") {
     posts.push([init.method, path, init.body && typeof init.body === "string" ? JSON.parse(init.body) : null]);
     if (watch) busyAtPost = watch.disabled && watch.attrs["aria-busy"] === "true";
+    const sent = init.body && typeof init.body === "string" ? JSON.parse(init.body) : {};
+    if (path === "/api/recon/book-opening" && !sent.carried_ok)  // the server asks first (review R35)
+      return { ok: false, status: 409, json: async () => ({ error: "Your books carry RM 6,990.00 into December 2026; this opening says RM 700.00. Save it anyway?", ask: "carried" }) };
+    if (path === "/api/recon/book-opening/remove")
+      return { ok: true, status: 200, json: async () => (sent.preview ? { question: "Remove the book opening of Operating for October 2026, RM 10,000.00?" }
+        : { ok: true, words: "Book opening of Operating for October 2026 removed.", undo: { offers: ["x"], until: "2099-01-01T00:00:00" } }) };
     const body = path === "/api/recon/print" ? fx.print : path === "/api/sql/entries/create-all"
       ? { created: 1, linked: 0, left: 0, corrections: [], bank_lines_matched: 0, held: HELD } : { ok: true };
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) };
@@ -212,6 +220,20 @@ const out = {};
   try { await run(`sqAsk("all-yes")`); } catch (e) { /* the page drawn again after it needs routes this stand-in lacks */ }
   out.heldToast = toasts().map(x => x.m);
   out.heldImport = run(`sqDone({ records: [1], filename: "listing.xlsx" }, { added: 3, linked: 1, skipped: 0, held: ${JSON.stringify(HELD)} }).text`);
+  // Book opening (review R35): each opening set so far has Remove, which asks with the server's question, then removes;
+  // a save the server asks about is sent again only with the yes
+  run(`state.entity = ${fx.entity}; state.view = "bank"`);
+  out.openings = (await year("2026-11")).list;
+  run(`var ASKED = [], SAY = true; ask = async m => { ASKED.push(m); return SAY; }`); posts.length = 0; toasts();
+  const asked = () => JSON.parse(run("JSON.stringify(ASKED.splice(0))"));
+  await fire("click", fake({ dataset: { rcOpeningRemove: "2026-10" } }));
+  out.openRemove = { posts: posts.filter(p => p[1] === "/api/recon/book-opening/remove"), asked: asked(), toasts: toasts() };
+  posts.length = 0;
+  await run(`rcOpeningSave("2026-12", 700)`);
+  out.openSave = { posts: posts.filter(p => p[1] === "/api/recon/book-opening"), asked: asked(), toasts: toasts() };
+  posts.length = 0; run("SAY = false");
+  await run(`rcOpeningSave("2026-12", 700)`);
+  out.openSaveNo = { posts: posts.filter(p => p[1] === "/api/recon/book-opening"), asked: asked(), toasts: toasts() };
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -305,6 +327,19 @@ check("...and linking sends both payments for the one line", lp and lp[0][2] == 
 check("Link or create all says which entries the lock kept from being linked, and why",
       any(m.endswith("; 0 bank lines matched. 2 entries were not linked: Operating September 2026 is marked reconciled and locked") for m in o["heldToast"]), o["heldToast"])
 check("...and so does an import's result", o["heldImport"].endswith(". 2 entries were not linked: Operating September 2026 is marked reconciled and locked."), o["heldImport"])
+check("Book opening lists each opening set so far with its own Remove (review R35)",
+      'data-rc-opening-remove="2026-10"' in o["openings"] and "Set so far:" in o["openings"], o["openings"][-1500:])
+orm = o["openRemove"]
+check("...Remove asks with the server's question (a preview first), then removes, with Undo on the message",
+      [p[2] for p in orm["posts"]] == [{"entity_id": EID, "account_id": AID, "month": "2026-10", "preview": True},
+                                       {"entity_id": EID, "account_id": AID, "month": "2026-10"}]
+      and orm["asked"] == ["Remove the book opening of Operating for October 2026, RM 10,000.00?"]
+      and orm["toasts"] and orm["toasts"][-1]["undo"] is True, orm)
+osv = o["openSave"]
+check("...a save that differs from what the books carry asks with both figures, and is sent again with the yes",
+      [p[2].get("carried_ok") for p in osv["posts"]] == [None, True] and osv["asked"] and "Your books carry RM 6,990.00" in osv["asked"][0]
+      and osv["toasts"][-1]["m"] == "Book opening saved.", osv)
+check("...and with a no, nothing more is sent", len(o["openSaveNo"]["posts"]) == 1 and not o["openSaveNo"]["toasts"], o["openSaveNo"])
 
 if failures:
     print("\n%d failed: %s" % (len(failures), "; ".join(failures)))
