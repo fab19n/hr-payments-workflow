@@ -33,6 +33,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -203,6 +204,9 @@ def month_numbers(con, entity_id, month):
 # ---------- the note in the records folder ----------
 
 _cache = None  # what FILE holds, {key: highest}, once read
+# Pages ask for the next number (next_no) side by side with a save writing FILE (review R16): FILE is read and written by one
+# thread at a time, so a read never meets a half-replaced file and a replace never fails on a file open for reading.
+_FILE_LOCK = threading.RLock()
 
 
 def _key(entity_id, kind, period):
@@ -211,13 +215,14 @@ def _key(entity_id, kind, period):
 
 def _read():
     global _cache
-    if _cache is None:
-        try:
-            got = json.loads(FILE.read_text(encoding="utf-8")).get("series", {})
-            _cache = {k: int(v) for k, v in got.items() if isinstance(k, str) and isinstance(v, int)}
-        except (OSError, ValueError, AttributeError):
-            _cache = {}
-    return _cache
+    with _FILE_LOCK:
+        if _cache is None:
+            try:
+                got = json.loads(FILE.read_text(encoding="utf-8")).get("series", {})
+                _cache = {k: int(v) for k, v in got.items() if isinstance(k, str) and isinstance(v, int)}
+            except (OSError, ValueError, AttributeError):
+                _cache = {}
+        return _cache
 
 
 def forget_file():
@@ -254,8 +259,9 @@ def _folder_note():
 
 def _put(path, have):
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"note": NOTE_WORDS, "series": dict(sorted(have.items()))}, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    with _FILE_LOCK:
+        tmp.write_text(json.dumps({"note": NOTE_WORDS, "series": dict(sorted(have.items()))}, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
 
 
 def _write(have):

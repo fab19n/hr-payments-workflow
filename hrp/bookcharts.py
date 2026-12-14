@@ -109,7 +109,7 @@ def _income_expenses(con, eid, B, cover, months, d_from, upto):
     """(months with their figures, totals, whether any income or expense account moved, whether the profit and loss
     account reconciles to the trial balance)."""
     shown = [dict(m, income_sen=None, expense_sen=None, net_sen=None) for m in months]
-    pl = finstatements.profit_and_loss(con, eid, d_from, upto, "month")
+    pl = finstatements.profit_and_loss(con, eid, d_from, upto, "month", B=B)
     cols, figures = pl["columns"], pl["figures"]
     at = {c["from"]: i for i, c in enumerate(cols) if c["role"] == "month"}
     moved = any(b["kind"] == "section" and b["key"] in INCOME + EXPENSES for b in pl["blocks"])

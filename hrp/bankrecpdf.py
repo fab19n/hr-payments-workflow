@@ -10,6 +10,7 @@ Nothing here posts anything to SQL Account.
 """
 import calendar
 import io
+import threading
 from datetime import date
 
 from fpdf import FPDF
@@ -23,6 +24,7 @@ UNICODE = {"−": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"
 # Whether the PDF being drawn has a Unicode font (one the printed invoices use: Tahoma, or a free look-alike on this
 # computer), and whether a character had to print as '?' without one. Set by render (one PDF at a time).
 _FONT = {"uni": False, "lost": False, "cmap": set()}
+_DRAWING = threading.Lock()  # _FONT belongs to the sheet being drawn: two statements printed side by side wait in turn (review R16)
 
 
 def _t(s):
@@ -339,6 +341,11 @@ class _Sheet(FPDF):
 
 def render(data):
     """The statement as a PDF (A4 portrait, the header repeated from page 2), as bytes."""
+    with _DRAWING:
+        return _render(data)
+
+
+def _render(data):
     d = data
     pdf = _Sheet(d)
     pdf.alias_nb_pages()

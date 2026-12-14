@@ -23,7 +23,7 @@ SPEC = {
     "backup_reminder_days": (7, "Remind me to back up after", "number", "Days without a backup."),
 }
 DEFAULTS = {k: v[0] for k, v in SPEC.items()}
-_values = dict(DEFAULTS)
+_values = dict(DEFAULTS)  # replaced whole, never changed in place: a page answered meanwhile sees the old or the new (review R16)
 
 
 def get(key):
@@ -40,12 +40,13 @@ def present(con):
 
 def load(con):
     """Reads the settings saved in this records.db (defaults for any not saved)."""
-    _values.clear()
-    _values.update(DEFAULTS)
+    global _values
+    new = dict(DEFAULTS)
     if present(con):
         for k, v in con.execute("SELECT key, value FROM app_settings"):
             if k in SPEC:
-                _values[k] = json.loads(v)
+                new[k] = json.loads(v)
+    _values = new
     return values()
 
 
@@ -96,7 +97,8 @@ def save(con, changes):
     for k, v in changes.items():
         con.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                     (k, json.dumps(v)))
-    _values.update(changes)
+    global _values
+    _values = {**_values, **changes}
 
 
 def install(con):

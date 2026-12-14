@@ -244,6 +244,7 @@ document.addEventListener("click", async ev => {
         document.querySelector(`[data-rc-by="${id}"]`)?.value.trim() || ""));
     }
     if (ds.rcReopen) return reopenDialog(+ds.rcReopen);
+    if (ds.rcRemove) return await busy(() => rcRemove(+ds.rcRemove));
     if (t.id === "bk-dlg-go") return await reopenGo(t);
     if (t.id === "bk-dlg-cancel") return closeDrawer();
     if (ds.rcPrint) return await busy(() => openPrint(ds.rcPrint));
@@ -405,7 +406,7 @@ document.addEventListener("submit", async ev => {
     const fd = new FormData(); fd.append("file", f); fd.append("account_id", acct);
     let r;
     try { r = await api("/api/statements", { form: fd }); } catch (e) { return toast(changeError(e), true); }
-    toast(`Imported ${r.lines} lines for ${monthName(r.month)}; ${r.matched} matched, ${r.no_docs} bank charges or own transfers.`);
+    toast(`Imported ${r.lines} lines for ${monthName(r.month)}; ${r.matched} matched, ${r.no_docs} bank charges or own transfers.`, false, undoOffer(r));
     if (here()) Object.assign(state.recon, { rv: null, account: +acct, year: r.month.slice(0, 4), open: r.month });  // shown, if the page still is
     await afterSaved(render);
   }

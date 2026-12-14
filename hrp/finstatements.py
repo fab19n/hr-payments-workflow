@@ -249,13 +249,14 @@ def _rows(codes, chart, names, rolled, sign, ncols, groups=None):
 
 # ---------- the profit and loss account ----------
 
-def _movements(con, eid, d_from, d_to):
+def _movements(con, eid, d_from, d_to, B):
     """The trial balance for the period (rolled up) and {code: {kind, name, rolled, amount}}, amount the period's
     movement (closing less opening, less what a year start moved), debit above 0; None when an opening is unknown. From
     a financial year start, a profit and loss account opens at 0 (it starts again there), so its closing is the movement
-    even when the only opening kept for it is later in the year (SQL's trial balance printed for a later From date)."""
-    tb = books.trial_balance(con, eid, d_from, d_to, rollup=True)
-    year_start = books.year_start(con, eid, d_from) == d_from
+    even when the only opening kept for it is later in the year (SQL's trial balance printed for a later From date). B:
+    the books, loaded once for every column of the report (review R16)."""
+    tb = books.trial_balance(con, eid, d_from, d_to, rollup=True, B=B)
+    year_start = B.year_start(d_from) == d_from
     out = {}
     for r in tb["accounts"]:
         o, c = r["opening_sen"], r["closing_sen"]
@@ -303,16 +304,18 @@ def _moved_words(codes, data):
     return ", ".join(out)
 
 
-def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
+def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total", B=None):
     """The profit and loss account for a period (default: this financial year to date). columns: 'total' (one column)
     or 'month' (one column per month of the period, then the total). When the period lies in one financial year and
     the books cover the same period a year before, that is added as a comparative column (else comparative.why says
     why not). Returns {from, to, columns: [{key, label, from, to, role}], blocks, figures, comparative, check, notes}:
     blocks are the sections (rows of accounts, sub-accounts under their parent, a total) and the totals between them,
-    every amount a list with one figure per column, in sen, shown the section's way round."""
+    every amount a list with one figure per column, in sen, shown the section's way round. The books are read once
+    (B: already loaded by the report asking, else loaded here) and every column is worked out from them (review R16)."""
     if columns not in ("total", "month"):
         raise ValueError("Columns are 'total' or 'month'.")
-    B = books._Books(con, eid)
+    if B is None:
+        B = books._Books(con, eid)
     d_from, d_to = books._period_of(B, d_from, d_to)
     chart = _chart(con, eid)
     cols = []
@@ -322,7 +325,7 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
             raise ValueError(f"Months are shown for up to {MAX_MONTHS} months at a time. Choose a shorter period.")
         cols += [{"key": f"m{i}", "label": f"{_day(a):%b %Y}", "from": a, "to": b, "role": "month"} for i, (a, b) in enumerate(ms)]
     cols.append({"key": "total", "label": f"{_dmy(d_from)} to {_dmy(d_to)}", "from": d_from, "to": d_to, "role": "total"})
-    data = [_movements(con, eid, c["from"], c["to"]) for c in cols]
+    data = [_movements(con, eid, c["from"], c["to"], B) for c in cols]
     tb = data[-1][0]
     notes = []
 
@@ -340,7 +343,7 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
         elif cover:
             comp["why"] = f"Not compared with {_dmy(p_from)} to {_dmy(p_to)}: " + cover[0]
         else:
-            got = _movements(con, eid, p_from, p_to)
+            got = _movements(con, eid, p_from, p_to, B)
             missing = _unknown(got[1], ("pl",))
             if missing:
                 comp["why"] = (f"No opening balance is kept for {', '.join(missing)} on {_dmy(p_from)}, so the same period a year "
@@ -461,10 +464,10 @@ def profit_and_loss(con, eid, d_from=None, d_to=None, columns="total"):
 
 # ---------- the balance sheet ----------
 
-def _position(con, eid, as_at):
+def _position(con, eid, as_at, B):
     """The trial balance from the financial year start to as_at (rolled up) and {code: {kind, name, rolled, closing}}."""
-    fy = books.year_start(con, eid, as_at)
-    tb = books.trial_balance(con, eid, fy, as_at, rollup=True)
+    fy = B.year_start(as_at)
+    tb = books.trial_balance(con, eid, fy, as_at, rollup=True, B=B)
     return tb, {r["code"]: {"kind": r["kind"], "name": r["name"], "rolled": r["rolled"], "amount": r["closing_sen"]}
                 for r in tb["accounts"]}
 
@@ -480,7 +483,7 @@ def balance_sheet(con, eid, as_at=None):
     chart = _chart(con, eid)
     fy_from = B.year_start(as_at)
     cols = [{"key": "now", "label": f"At {_dmy(as_at)}", "as_at": as_at, "role": "total"}]
-    data = [_position(con, eid, as_at)]
+    data = [_position(con, eid, as_at, B)]
     prev_at = (_day(fy_from) - timedelta(days=1)).isoformat()
     prev_from = B.year_start(prev_at)
     comp = {"shown": False, "as_at": prev_at, "why": None}
@@ -496,7 +499,7 @@ def balance_sheet(con, eid, as_at=None):
     elif prev_cover:
         comp["why"] = (f"Not compared with {_dmy(prev_at)}: that year's profit can't be worked out. " + prev_cover[0])
     else:
-        got = _position(con, eid, prev_at)
+        got = _position(con, eid, prev_at, B)
         missing = _unknown(got[1])
         if missing:
             comp["why"] = (f"No opening balance is kept for {', '.join(missing)} on or before {_dmy(prev_at)}, the end of the "
@@ -565,7 +568,7 @@ def balance_sheet(con, eid, as_at=None):
             texts.append(words)
 
     # Ties: the year's profit in the balance sheet is the profit and loss account's; every closing is placed once.
-    pl = profit_and_loss(con, eid, fy_from, as_at)
+    pl = profit_and_loss(con, eid, fy_from, as_at, B=B)
     pl_net = pl["figures"]["after_tax"][0]
     if profit[0] is None or pl_net is None:
         ties = None

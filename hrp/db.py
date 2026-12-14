@@ -107,7 +107,9 @@ BOOK_OPENINGS = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS book_openings"):
 def connect():
     """A connection whose writes are captured in the audit trail (audit.Connection). Request handlers arm it with who
     and why (app.con); the update steps and the seed are armed in init."""
-    con = sqlite3.connect(DB_PATH, factory=audit.Connection)
+    # Pages and reports read side by side with the one request that writes (app.WRITES): a commit waits for the reads
+    # still under way to finish their statement, so it is given longer than sqlite's 5 seconds before "database is locked".
+    con = sqlite3.connect(DB_PATH, factory=audit.Connection, timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA recursive_triggers = ON")  # so a future INSERT OR REPLACE still records the row it replaces

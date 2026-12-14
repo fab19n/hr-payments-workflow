@@ -290,7 +290,7 @@ def balances(con, eid, d_from=None, d_to=None, side=None):
     B = P.B
     d_from, d_to = books._period_of(B, d_from, d_to)
     sides = _side_arg(side)
-    tb = {r["code"]: r for r in books.trial_balance(con, eid, d_from, d_to, rollup=True)["accounts"] if r["code"]}
+    tb = {r["code"]: r for r in books.trial_balance(con, eid, d_from, d_to, rollup=True, B=B)["accounts"] if r["code"]}
     controls, notes = [], []
     for ctl, info in P.controls.items():
         s = info["side"]

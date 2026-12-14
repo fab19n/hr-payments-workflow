@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import threading
 import zipfile
 from datetime import date, datetime
 from pathlib import Path, PureWindowsPath
@@ -20,7 +21,7 @@ from flask import Flask, abort, g, jsonify, make_response, request, send_file
 
 from . import (appsettings, audit, auditpack, auditread, books, booksexcel, budgetexcel, checklistbook, config, budget as stored, db, finstatements, invoicepdf, ledger, masters, nextup, pages, recon, reports,
                monthly, myinvois, packcheck, partybook, payrollcheck, receivables, restore, rulebook, rules, setupfile, sqlfetch,
-               sqlimport, statements, statutory, bankrecpdf, formcode)
+               sqlimport, statements, statutory, stmtremove, bankrecpdf, formcode)
 from . import einvoicebook
 from . import events
 from . import undo
@@ -36,6 +37,45 @@ app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.json.sort_keys = False  # lists such as the payment types keep the order in rules.py
 
 ALLOWED_HOSTS = {f"127.0.0.1:{SETTINGS['port']}", f"localhost:{SETTINGS['port']}"}
+
+# The app answers more than one request at a time (review R16): pages and reports, which only read, run side by side, each
+# with its own query_only connection (con()), so a long report never holds up another page. Every request that can change
+# the records, or anything kept beside them, runs one at a time behind WRITES, from before its first read to after its
+# connection is closed: undo.py's offer and its check-then-mark, the audit trail's "exactly one more entry" (undo.reply),
+# the voucher numbers given and the files written beside records.db (the head file, the voucher note, settings.json,
+# backups, packs) rely on that.
+THREADED = True
+WRITES = threading.RLock()
+
+
+def writes(environ):
+    """Whether a request can change the records or anything beside them, so it runs behind WRITES: every request other
+    than a GET or HEAD, and a GET that notes in the audit trail that a file was handed over (audited_read, log_read).
+    Every other GET only reads: its connection is query_only and it writes no file, setting or record."""
+    if environ.get("REQUEST_METHOD", "GET").upper() not in ("GET", "HEAD"):
+        return True
+    try:
+        endpoint, _args = app.url_map.bind_to_environ(environ).match(method="GET")
+    except Exception:  # no such page (404), or a redirect: nothing is read or written
+        return False
+    return bool(getattr(app.view_functions.get(endpoint), "audited_read", None))
+
+
+class _OneWriter:
+    """WSGI wrapper round the app: a request that writes waits for WRITES and holds it until Flask has run its
+    after_request and teardown steps (log_read's entry, the connection closed)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __call__(self, environ, start_response):
+        if not writes(environ):
+            return self.inner(environ, start_response)
+        with WRITES:
+            return self.inner(environ, start_response)
+
+
+app.wsgi_app = _OneWriter(app.wsgi_app)
 
 
 @app.before_request
@@ -1721,9 +1761,49 @@ def import_statement():
     events.raise_(c, "statement" if info["check_ok"] else "statement_unchecked", e["id"],
                   go={"view": "bank", "entity_id": e["id"], "month": month, "account_id": acct["id"]}, month=db.month_label(month),
                   code=e["code"], account=acct["label"], lines=events.counted(len(info["lines"]), "line"), matched=f"{matched:,}")
+    # Undo straight after (review R31): takes the whole import back, as Remove statement would (undo.py, statement.imported).
+    # Not offered when the import changed a filed month's payment (an earlier month's bill its line paid): that Undo would
+    # be refused at once.
+    if not undo.touches_filed(c):
+        undo.offer(c, "statement.imported", [{"tbl": "statements", "key": sid, "entity_id": e["id"],
+                                              "name": f"{acct['label']} {db.month_label(month)}"}], e["id"])
     c.commit()
     return jsonify({"id": sid, "lines": len(info["lines"]), "matched": matched, "no_docs": no_docs, "month": month,
-                    "check_ok": info["check_ok"]})
+                    "check_ok": info["check_ok"], **_undo_key(c)})
+
+
+@app.post("/api/statements/<int:sid>/remove")
+def remove_statement(sid):
+    """Remove statement (review R31, stmtremove.py): {entity_id, preview?}. With preview, nothing is kept: the reply is the
+    question naming what would go ({question}), or the refusal. Else the statement is removed, in one entry of the audit
+    trail whose reason says what went, and an Undo is offered."""
+    b = _body()
+    c = con()
+    st = stmtremove.find(c, sid)
+    try:
+        eid = int(b.get("entity_id"))
+    except (TypeError, ValueError):
+        return err("Say which company the statement is for.")
+    if not st or st["entity_id"] != eid:
+        return err("This statement is no longer in the records: reload the page.", 404)
+    preview = b.get("preview") is True
+    try:
+        c.arm("user", f"POST /api/statements/{sid}/remove", route="/api/statements/<int:sid>/remove", entity_id=eid,
+              reason=f"Statement removed: {st['label']}, {db.month_label(st['month'])}")
+        out = stmtremove.remove(c, st)
+        if preview:
+            if c.guard is not None:  # what the commit's lock would refuse is said now, not after the question
+                c.guard.check(c)
+            c.rollback()
+            return jsonify({"question": stmtremove.question(out), "lines": out["lines"]})
+        c.ctx["reason"] = stmtremove.reason(out)  # the History's words, with the count of lines
+        undo.offer(c, "statement.removed", [{"tbl": "statements", "key": sid, "entity_id": eid, "name": out["name"]}], eid)
+        c.commit()
+    except recon.ReconError as ex:
+        c.rollback()
+        undo.forget(c)
+        return err(str(ex), 409)
+    return jsonify({"ok": True, "words": stmtremove.words(out), "month": out["month"], **_undo_key(c)})
 
 
 @app.get("/api/statements")
@@ -5000,7 +5080,7 @@ def main():
     for line in audit_warnings(trail):
         print("\n  Audit trail: " + line)
     print(f"\n  HR Payments is running at http://127.0.0.1:{SETTINGS['port']}\n  Records folder: {DATA_DIR}\n  Close this window to stop it.\n")
-    app.run(host="127.0.0.1", port=SETTINGS["port"], debug=False, threaded=False)
+    app.run(host="127.0.0.1", port=SETTINGS["port"], debug=False, threaded=THREADED)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ import os
 import re
 import socket
 import sqlite3
+import threading
 import uuid
 from datetime import datetime
 
@@ -528,18 +529,26 @@ def file_sha256(path):
 
 # ---------- the head file ----------
 
+# The head file is read by pages (the audit status, the bell) while a save may be writing it: on Windows, replacing a file
+# another thread has open fails, so the save would leave the head one entry behind. One at a time (review R16).
+_HEAD_LOCK = threading.Lock()
+
+
 def write_head(head):
     tmp = HEAD_FILE.with_name(HEAD_FILE.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(head), encoding="utf-8")
-        os.replace(tmp, HEAD_FILE)
+        with _HEAD_LOCK:
+            tmp.write_text(json.dumps(head), encoding="utf-8")
+            os.replace(tmp, HEAD_FILE)
     except OSError:
         pass  # the head file is a check from outside records.db; failing to write it never stops a save
 
 
 def read_head():
     try:
-        h = json.loads(HEAD_FILE.read_text(encoding="utf-8"))
+        with _HEAD_LOCK:
+            text = HEAD_FILE.read_text(encoding="utf-8")
+        h = json.loads(text)
     except (OSError, ValueError):
         return None
     ok = (isinstance(h, dict) and isinstance(h.get("last_tx"), int) and isinstance(h.get("hash"), str)
