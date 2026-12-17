@@ -633,7 +633,9 @@ def sheet(con, eid, month, as_at=None):
       adds up to section_totals, and the two together to totals['MYR'], what is still to pay in ringgit;
       other: the rows in another currency, never in a ringgit figure, by currency and then in the sheet's order (their
       totals are in totals, per currency);
-      already_paid: what was actually paid by then, per currency;
+      already_paid: what was actually paid by then, per currency (payments with no line that the sheet leaves out
+      because they are done are in it too);
+      bottom_date: the latest day among the bottom part's payments still to pay or paid (None: no date among them);
       balance: the bank balance that counts at this date (None: none entered, or the one kept is for another date),
       saved_balance and saved_as_at: the one kept with the stored budget and its date;
       funds_to_request, requisition (fund_requisition) and bank (bank_account);
@@ -643,6 +645,14 @@ def sheet(con, eid, month, as_at=None):
     as_at = as_at or default_as_at(hdr)
     rows, totals = rows_as_at(con, eid, month, as_at)
     rows = [r for r in rows if not r["payment_removed"]]  # a line whose payment was deleted counts nothing: not on the sheet
+    # Before any row is left out below: what left the bank, and the latest day among the bottom part's payments still to pay
+    # or paid (the sheet's second balance date), count whether or not the sheet lists them.
+    paid = already_paid(rows)
+    bottom_date = max((r["date"] for r in rows if r["currency"] == "MYR" and r["section"] == "bottom" and r["date"]
+                       and (r["net"] != 0 or r["in_paid"] or r["done"])), default=None)
+    if hdr:  # a stored budget's sheet leaves out a payment with no line once it is paid: it asks for nothing. One with a
+        # gross or an allowance stays, as those are added up on the sheet.
+        rows = [r for r in rows if not (r["kind"] == "payment" and r["done"] and r["gross"] is None and r["allowance"] is None)]
     sections = {s: in_order(R, s, [r for r in rows if r["currency"] == "MYR" and r["section"] == s]) for s in SECTIONS}
     foreign = [r for r in rows if r["currency"] != "MYR"]
     other = [r for cur in sorted({r["currency"] for r in foreign}) for s in SECTIONS
@@ -650,7 +660,7 @@ def sheet(con, eid, month, as_at=None):
     balance = balance_for(hdr, as_at)
     return {"stored": bool(hdr), "as_at": as_at, "sections": sections,
             "section_totals": {s: round(sum(r["net"] or 0 for r in sections[s]), 2) for s in SECTIONS},
-            "other": other, "totals": totals, "already_paid": already_paid(rows),
+            "other": other, "totals": totals, "already_paid": paid, "bottom_date": bottom_date,
             "balance": balance, "saved_balance": balance_of(hdr), "saved_as_at": hdr["as_at"] if hdr else None,
             "funds_to_request": funds_to_request(totals, balance), "requisition": fund_requisition(hdr, totals, as_at),
             "bank": bank_account(con, eid)}

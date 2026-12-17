@@ -545,15 +545,15 @@ check("...it says plainly that it adds the buffer, so a Buffer line would count 
 want = view.get("requisition", {}).get("suggested")
 check("...with no buffer, the suggestion is the shortfall, and is the figure used",
       want == view.get("funds_to_request") is not None and f'<b id="bud-suggested">RM {want:,.2f}</b>' in k
-      and f"Fund requisition on the Excel: RM {want:,.2f} (the suggestion)" in words(k) and valued(k, "bud-pct") == "" and valued(k, "bud-reqfig") == "",
+      and f"Fund requisition on the Excel and the fund request: RM {want:,.2f} (the suggestion)" in words(k) and valued(k, "bud-pct") == "" and valued(k, "bud-reqfig") == "",
       (want, words(k)))
 check("...and Funds to request still shows the exact shortfall as before",
       want is not None and f'id="bud-short">RM {want:,.2f}</b><span class="n">Fund requisition needed.' in page, want)
 nb = card(get("nobal", "typed", "html"))
 check("with no balance there is no suggestion, said why, and a typed figure still shows as the one used",
       '<b id="bud-suggested">Not worked out</b>' in nb and "No suggestion until a bank balance is entered" in nb
-      and "Fund requisition on the Excel: RM 800.00 (your figure)" in words(nb) and valued(nb, "bud-reqfig") == "800.00", words(nb))
-check("...emptied, the figure used is not worked out", "Fund requisition on the Excel: not worked out" in words(card(get("nobal", "cleared", "html")))
+      and "Fund requisition on the Excel and the fund request: RM 800.00 (your figure)" in words(nb) and valued(nb, "bud-reqfig") == "800.00", words(nb))
+check("...emptied, the figure used is not worked out", "Fund requisition on the Excel and the fund request: not worked out" in words(card(get("nobal", "cleared", "html")))
       and sent("nobal", "cleared") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": None})],
       words(card(get("nobal", "cleared", "html"))))
 saved = get("buffer", "saved", default={})
@@ -580,7 +580,7 @@ fk = card(get("figure", "saved", "html"))
 check("your own figure is saved exactly as typed, and shown as the one used beside the suggestion",
       sent("figure", "saved") == [("POST", "/api/budget/header", {"entity_id": PQA, "month": M, "requisition": 12345.67})]
       and c and c["budget"][0]["requisition"] == 12345.67 and valued(fk, "bud-reqfig") == "12,345.67"
-      and "Fund requisition on the Excel: RM 12,345.67 (your figure)" in words(fk)
+      and "Fund requisition on the Excel and the fund request: RM 12,345.67 (your figure)" in words(fk)
       and f'<b id="bud-suggested">RM {c["view"]["requisition"]["suggested"]:,.2f}</b>' in fk and 'id="bud-tick-reqfig"' in get("figure", "saved", "html"),
       (sent("figure", "saved"), words(fk)))
 check("...the shortfall above stays the shortfall, not your figure",
@@ -593,7 +593,7 @@ check("...emptied, it goes back to the suggestion",
       and "(the suggestion)" in words(card(get("figure", "cleared", "html"))), words(card(get("figure", "cleared", "html"))))
 sk = card(get("servers", "html"))
 check("the page shows the server's suggestion and figure used, working out neither itself",
-      '<b id="bud-suggested">RM 31,415.92</b>' in sk and "Fund requisition on the Excel: RM 27,182.81 (the suggestion)" in words(sk), words(sk))
+      '<b id="bud-suggested">RM 31,415.92</b>' in sk and "Fund requisition on the Excel and the fund request: RM 27,182.81 (the suggestion)" in words(sk), words(sk))
 u = get("unsure", default={})
 check("a save with no clear answer says it isn't known whether it was saved, shows no Saved and reads the records again",
       "It isn't known whether it was saved" in u.get("toast", "") and "bud-tick-reqfig" not in u.get("html", "")
@@ -625,10 +625,12 @@ ok = card(get("other", "html"))
 check("a balance kept for another date: no suggestion, saying which date the balance is for",
       '<b id="bud-suggested">Not worked out</b>' in ok and re.search(r"The balance is for \d+ \w+, not \d+ \w+", words(ok)), words(ok))
 prints = get("prints", default={})
-check("the budget and fund request prints carry no section, gross, allowance or requisition",
+check("the fund request asks for a fund requisition and the budget print doesn't",
+      "Fund requisition: <b>" in prints.get("fund", "") and "Fund requisition: <b>" not in prints.get("budget", ""), prints.get("fund", "")[:600])
+check("the budget and fund request prints carry no section, gross or allowance, nor the requisition card",
       prints.get("budget") and prints.get("fund") and not any(w in prints["budget"] + prints["fund"] for w in
-                                                            ("Follow the payment type", "Gross", "Allowance", "bud-req", "Buffer", "Section")),
-      [w for w in ("Follow", "Gross", "Allowance", "bud-req", "Buffer", "Section") if w in str(prints)])
+                                                            ("Follow the payment type", "Gross", "Allowance", "bud-req", "Section")),
+      [w for w in ("Follow", "Gross", "Allowance", "bud-req", "Section") if w in str(prints)])
 ns = get("notset", "html")
 check("a month with no stored budget has no card and no line boxes", "Not set up yet" in ns and "bud-req" not in ns and "bl-sheet" not in ns
       and "Fund requisition on the Excel" not in ns)

@@ -278,7 +278,7 @@ t_top = add_line(TFN, "Typed at the top - sample", 100)
 patch(t_top, section="top", gross=111, allowance=22)
 add_line(TFN, "Dollar typed - sample", 12, "USD")
 add_line(TFN, "Singapore typed - sample", 7.5, "SGD")
-pay(TFN, "Travel claim - sample", "claim", None, "2031-11-08", "2031-11-07")
+travel = pay(TFN, "Travel claim - sample", "claim", None, "2031-11-08", "2031-11-07")
 pay(TFN, "Site claim - sample", "claim", 220.10, "2031-11-18")
 water = pay(TFN, "Water - sample", "utility", 110, "2031-12-20", payee=P_WATER)
 write("the water bill's amount is an estimate", ("UPDATE payments SET amount_is_estimate = 1 WHERE id = ?", (water,)))
@@ -287,8 +287,11 @@ covered = pay(TFN, "Covered transfer - sample", "transfer", 300, "2031-11-16")
 cash(TFN, ("2031-11-08", -400, fitting), ("2031-11-25", -600, fitting), ("2031-11-15", -300, covered))
 pay(TFN, "Paid later - sample", "other", 75, "2031-11-11", "2031-11-24")
 pay(TFN, "Overseas tool - sample", "other", 45, "2031-11-21", cur="USD")
-pay(TFN, "Overseas paid - sample", "other", 30, "2031-11-10", "2031-11-10", cur="USD")
+abroad = pay(TFN, "Overseas paid - sample", "other", 30, "2031-11-10", "2031-11-10", cur="USD")
 pay(TFN, "Money received - sample", "receipt", 999, "2031-11-05", "2031-11-05")
+# A paid payment is on the sheet through its budget line (one with no line is left out once done).
+for paid_one in (travel, covered, abroad):
+    j("post", "/api/budget/lines", json={"entity_id": TFN, "month": MAIN, "payment_id": paid_one})
 header(TFN, balance=5000, as_at=AT, buffer_pct=5)
 
 page = view(TFN)
@@ -649,9 +652,10 @@ check("a balance kept for another date: F5 says which, across F to H on two line
       t.text("F5") == "Not entered for this date: the balance kept is as at 20 Nov 2031" and "F5:H5" in t.merges()
       and align(t.built["F5"]) == ("center", True) and t.heights().get(5) == 30, (t.text("F5"), sorted(t.merges()), t.heights().get(5)))
 check("...the box keeps its edges", not boxed(t.built, 5, 11), boxed(t.built, 5, 11)[:4])
+# Paid later - sample is paid by then and has no line, so it is off the sheet and the rows below move up one.
 check("...and no figure is worked out from it",
-      [t.v(x) for x in ("F7", "F8", "F11", "F22", "F37")] == [NW] * 5 and later_page["funds_to_request"] is None,
-      [t.v(x) for x in ("F7", "F8", "F11", "F22", "F37")])
+      [t.v(x) for x in ("F7", "F8", "F11", "F22", "F36")] == [NW] * 5 and later_page["funds_to_request"] is None,
+      [t.v(x) for x in ("F7", "F8", "F11", "F22", "F36")])
 check("...as at that date the rows and totals are the page's as at it, paid by then",
       near(t.v("F6"), later_page["totals"]["MYR"]) and later_page["totals"]["MYR"] == round(total - 600 - 75, 2)
       and "Fitting works - sample - (Paid) RM 1,000.00" in [t.ws[f"C{r}"].value for r in range(26, 36)]
@@ -808,6 +812,23 @@ check("...both parts empty, the other currency below, never in a ringgit figure"
       (u.text("C15"), u.v("F6")))
 check("no bank details or account numbers in these files either", not [x for z in (n, o, s, u, g25, t) for x in leaks(z)],
       [x for z in (n, o, s, u) for x in leaks(z)])
+
+# paid payments with no budget line: left out, unless they carry a gross or an allowance; the second balance date still counts them
+LATER = "2032-03"
+j("post", "/api/budget/setup", json={"entity_id": TFN, "month": LATER})
+add_line(TFN, "Held rent - sample", 100, month=LATER)
+header(TFN, LATER, balance=900, as_at="2032-03-17")
+pay(TFN, "Gone claim - sample", "claim", 40, "2032-03-02", "2032-03-03", month=LATER)
+pay(TFN, "Gone water - sample", "utility", 55, "2032-03-20", "2032-03-15", month=LATER)
+pay(TFN, "Kept director - sample", "director", 70, "2032-03-04", "2032-03-05", month=LATER,
+    payee=payee(TFN, "Kept director payee - sample", "director", gross=12000, allowance=350.5))
+with db.connect() as con:
+    later = budget.sheet(con, TFN, LATER, "2032-03-17")
+shown = [r["description"] for rows in later["sections"].values() for r in rows]
+check("a paid payment with no line is left off, one with a gross or allowance stays, and the figures still count them all",
+      "Gone claim - sample" not in shown and "Gone water - sample" not in shown and "Kept director - sample" in shown
+      and later["already_paid"]["MYR"]["total"] == 165, (shown, later["already_paid"]))
+check("...and the second balance date still counts a row left off", later["bottom_date"] == "2032-03-15", later["bottom_date"])
 
 if os.environ.get("HRP_KEEP_SHEETS"):  # for looking at a made-up sheet by hand
     (Path(os.environ["HRP_KEEP_SHEETS"]) / "main.xlsx").write_bytes(g.data)

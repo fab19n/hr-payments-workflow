@@ -338,8 +338,7 @@ def budget_workbook(con, entity, month, as_at=None):
     if s["sections"]["bottom"]:
         _formula(ws, last, G, f"=SUM(F{first}:F{last})", fmt=AMOUNT, shrink=True)
     # The latest day among the bottom part's payments still to pay or paid. With no date among them, none is made up.
-    dates = [x["date"] for x in s["sections"]["bottom"] if x["date"] and (x["net"] != 0 or x["in_paid"] or x["done"])]
-    second_day = _short(_day(max(dates))) if dates else None
+    second_day = _short(_day(s["bottom_date"])) if s["bottom_date"] else None
     second_block = bottom_total + 1
     _balance_block(ws, second_block, f"Balance in {bank} as at {second_day}" if second_day else f"Balance in {bank} after these payments",
                    f'=IF(ISNUMBER(F{first_block}),{_cents(f"F{first_block}-F{bottom_total}")},"{NOT_WORKED_OUT}")',

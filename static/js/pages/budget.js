@@ -477,7 +477,7 @@ function budgetPage(d, here, R) {
 const held = d => d.stored ? d.lines.length : d.to_pay.length + d.paid.length;
 
 // Fund requisition, under the figures: the buffer, the suggestion (the server's), the person's own figure, and which of the
-// two the Excel gets. Funds to request above stays the exact shortfall, and so does the printed fund request.
+// two the Excel and the printed fund request get. Funds to request above stays the exact shortfall.
 function budgetRequisition(d, f) {
   const r = d.requisition || {}, pct = budgetBoxed(d, "buffer_pct"), own = budgetBoxed(d, "typed");
   const tick = w => BUD.tick === w ? `<span class="ok-tick" id="bud-tick-${w}">${icon("check")}Saved</span>` : "";
@@ -492,7 +492,7 @@ function budgetRequisition(d, f) {
           <input id="bud-reqfig" type="text" inputmode="decimal" autocomplete="off" class="num" value="${own == null ? "" : esc(plainNum(own, "MYR"))}" aria-describedby="bud-reqfig-hint"${d.closed_at ? " disabled" : ""}>
           <span class="note" id="bud-reqfig-hint">Empty uses the suggestion</span></div>
       </div>
-      <div id="bud-req-used">Fund requisition on the Excel: ${used}</div>
+      <div id="bud-req-used">Fund requisition on the Excel and the fund request: ${used}</div>
       <div class="note">The suggestion is what is still to pay in ringgit less the bank balance, plus the buffer's percentage of what is still to pay, and never below 0. This card adds the buffer, so a separate “Buffer” line would count it twice.</div></section>`;
 }
 
@@ -660,6 +660,13 @@ function budgetPrint(d, kind) {
       ...noLine.filter(p => p.currency === cur && !p.done && p.net > 0).map(p => [noLineName(p), p.bank_details || "", p.net, p.due_date])]
     : d.to_pay.filter(p => p.currency === cur).map(p => [p.description + (p.amount_is_estimate || p.estimate != null ? " (EST)" : ""), p.bank_details || "", p.to_pay || 0, p.due_date]);
   const lines = cur => picked(cur).map((r, i) => [i + 1, ...r]);
+  // The fund request asks for the figure the Fund requisition card uses (the person's own, else the suggestion with its
+  // buffer), and says which, beside the exact shortfall.
+  // A figure saved since the page was last read (d.taken) makes the one in hand old: none is printed then.
+  const old = fund && !!d.taken;
+  const r = (fund && !old && d.requisition) || {};
+  const asked = r.used == null ? "" : `<span>Fund requisition: <b>${money(r.used)}</b>${r.typed == null && r.buffer_pct
+    ? ` (shortfall plus ${esc(String(r.buffer_pct))}% of still to pay as buffer)` : ""}</span>`;
   const curs = [...new Set(["MYR", ...(d.stored ? [...d.lines.filter(x => !x.payment_removed), ...noLine] : d.to_pay).map(x => x.currency)])].filter(c => c === "MYR" || !fund);
   const tables = curs.map(cur => {
     const rows = lines(cur);
@@ -674,10 +681,11 @@ function budgetPrint(d, kind) {
     <div class="bud-preview-top noprint"><div><span class="eyebrow">Print preview</span><h1 id="bud-print-h" tabindex="-1">${fund ? "Print fund request" : "Print budget"}</h1></div>
       <div class="row tight"><button type="button" class="ghost" id="bud-print-back">Back to budget</button><button type="button" class="btn" id="bud-print-go">${icon("printer")}Print</button></div></div>
     <p class="note noprint">Printing always uses light colours. The menu, the top bar, the buttons and this note are left out, and the Payment picker, the paid figures, the status and the row buttons are not printed. Each line's due date is.</p>
+    ${old ? `<p class="note noprint">The fund requisition is left off: a figure was saved but the budget couldn't be read again. Reload the page, then print.</p>` : ""}
     <div class="sheet">
       <div class="sheet-head"><div><div class="sheet-co">${b.line}</div><div class="sheet-title">${fund ? "Fund request" : "Budget"} for ${esc(d.label)}</div></div><div class="sheet-at">As at ${esc(fmtDate(eff))}</div></div>
       <div class="sheet-figs"><span>Bank balance${b.label ? ` (${esc(b.label)})` : ""}: <b>${f.other ? `not entered for ${esc(shortDate(eff))}` : f.balance == null ? "not entered" : money(f.balance)}</b></span>
-        <span>Still to pay: <b>${money(f.toPay)}</b></span><span>${label}: <b>${esc(value)}</b></span></div>
+        <span>Still to pay: <b>${money(f.toPay)}</b></span><span>${label}: <b>${esc(value)}</b></span>${asked}</div>
       ${tables}
       <div class="sheet-foot">Prepared ${esc(fmtDate(d.today))}. Figures as at ${esc(fmtDate(eff))}.</div>
     </div></div>`;

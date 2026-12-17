@@ -230,7 +230,10 @@ check("funds to request are what is still to pay, payments with no line counted,
 r = call("get", f"/api/export/budget.xlsx?entity_id={VWA}&month={M}&as_at={AT}")
 ws = load_workbook(io.BytesIO(r.data)).worksheets[0]
 names = [str(ws[f"C{n}"].value) for n in range(14, ws.max_row + 1) if ws[f"C{n}"].value]
-held = [x["description"] for x in v["lines"] + v["unlined"]]
+held = [x["description"] for x in v["lines"] + v["unlined"] if x in v["lines"] or not x["done"]]
+gone = [x["description"] for x in v["unlined"] if x["done"]]
+check("...and leaves out a payment with no line that is paid by the date",
+      gone and not any(n == d or n.startswith((d + " - (Paid)", d + " (EST)")) for n in names for d in gone), (gone, names))
 calc = Sheet(ws)  # the sheet's formulas worked out
 check("the budget's Excel lists the payments with no line too, each row once, an estimate marked, and its total and funds to request agree",
       all(sum(n == d or n.startswith((d + " - (Paid)", d + " (EST)")) for n in names) == 1 for d in held)
@@ -297,15 +300,17 @@ def sheet(eid, as_at=AT, month=M):
 s = sheet(VWA)
 top = [r["description"] for r in s["sections"]["top"]]
 bottom = [r["description"] for r in s["sections"]["bottom"]]
+unlisted = {r["description"] for r in view(VWA)["unlined"] if r["done"]}  # paid, with no line: not on the sheet
+listed = lambda names: [n for n in names if n not in unlisted]
 check("the sheet's top part: director, salary, consultant, staff claim, overseas claim, then the others in Setup's order, "
       "rows with no type last, and a line chosen for the top there",
-      top == ["Director - test", "Pay Ilse - test", "Advice - test", "Claim form - test", "Trip claim - test", "Hall rent - test",
-              "Typed put at the top - test"], top)
+      top == listed(["Director - test", "Pay Ilse - test", "Advice - test", "Claim form - test", "Trip claim - test", "Hall rent - test",
+                     "Typed put at the top - test"]), top)
 check("...the bottom part: statutory, utility, rental, transfer, other, added types, no type last; in each, the lines in the "
       "budget's order, then the payments with no line by due date",
-      bottom == ["Statutory - test", "Phone line - test", "Water supply - test", "Metered bill - test", "Power supply - test",
-                 "Rent two - test", "Transfer - test", "Fitting works - test", "Paid later - test", "Other pay - test", "Added - test",
-                 "Typed without a type - test"], bottom)
+      bottom == listed(["Statutory - test", "Phone line - test", "Water supply - test", "Metered bill - test", "Power supply - test",
+                        "Rent two - test", "Transfer - test", "Fitting works - test", "Paid later - test", "Other pay - test",
+                        "Added - test", "Typed without a type - test"]), bottom)
 check("...other currencies apart, never in a ringgit part or figure",
       [r["description"] for r in s["other"]] == ["Overseas tool - test", "Dollar typed - test"]
       and all(r["currency"] == "MYR" for k in s["sections"] for r in s["sections"][k]), [r["description"] for r in s["other"]])
@@ -317,7 +322,8 @@ check("...the parts add up to what is still to pay in ringgit on the Budget page
 keys = ("description", "net", "paid_by", "done", "date", "currency", "section", "gross", "allowance", "unpaid_estimate")
 check("...and every row is the Budget page's row",
       sorted(json.dumps([r.get(k) for k in keys]) for p in s["sections"].values() for r in p) ==
-      sorted(json.dumps([r.get(k) for k in keys]) for r in now["lines"] + now["unlined"] if r["currency"] == "MYR"))
+      sorted(json.dumps([r.get(k) for k in keys]) for r in now["lines"] + now["unlined"]
+             if r["currency"] == "MYR" and not (r in now["unlined"] and r["done"])))
 chosen = next(r for r in now["lines"] if r["id"] == typed_top)
 check("a line gives its section, its own choice and what following its type would give",
       (chosen.get("section"), chosen.get("section_override"), chosen.get("type_section")) == ("top", "top", "bottom"), chosen)
