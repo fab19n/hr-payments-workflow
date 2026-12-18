@@ -32,8 +32,14 @@ copied or started, required documents), a pasted list, Tidy up, a printed compan
 signature (batch 7 C1, owner: "add undo") are put back row by row from the entry (a pasted list through Setup's own delete and
 save); a save of dated wordings is refused once the month it runs from is filed (_check_dated).
 
-Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
-sign-off, imports other than a bank statement's, backups, Recurring and Budget. SQL Linked, Created and Ignored keep their own undo routes (/unlink,
+Recurring saves (a recurring payment added, saved, stopped, used again or deleted, a salary advance added, saved or removed),
+Budget line saves (added, changed, linked, deleted), a payment's amount, estimate, bank account, type or other figures changed
+(with its account lines in the same Save), and a bank line explained again (batch 7 C2) are put back row by row from the entry,
+every table it wrote watched; a payment the save made is taken off again only while nothing was put on it since (_check_made).
+
+Not offered (see the build plan's slice 10 note): a payment removed and the other removals (all but Setup deletes, Remove
+statement, and a recurring payment, salary advance or budget line deleted), filing, set-up, sign-off, imports other than a bank
+statement's, backups, a budget's own figures (balance, date, buffer). SQL Linked, Created and Ignored keep their own undo routes (/unlink,
 /unignore). The server answers pages side by side (app.THREADED), but every request that can change the records runs one
 at a time behind app.WRITES (review R16): the undo route's check and its mark of the offer as used are not one statement, and
 reply's "exactly one more entry" counts the entries sealed since this request began, so both rely on that one-at-a-time.
@@ -484,6 +490,52 @@ def _check_name_free(c, off, rows):
                           f"back here. {NOTHING}")
 
 
+# ---------- Recurring, Budget lines, a payment's figures and a bank line explained again (batch 7 C2) ----------
+# Each is put back row by row from its entry (_rev_rows): every row the save wrote, in any table (the months' payments a recurring
+# payment brought into line, the bank lines and account lines a payment's amount or bank account moved, the payment a bank line
+# was explained with), each watched, so a record changed since refuses it. A payment the save made is removed again only while
+# nothing has been put on it since (_check_made).
+
+def _check_made(c, off, rows):
+    """A payment the save added is taken off again only while no record other than the save's own names it (a document, a
+    bank line, an SQL voucher, account lines or a budget line put on it since)."""
+    own = {(r["tbl"], r["row_key"]) for r in rows if r["op"] in ("insert", "update", "delete")}
+    made = [int(r["row_key"]) for r in rows if r["tbl"] == "payments" and r["op"] == "insert"]
+    if not made:
+        return
+    refs = [("statement_lines", "undone_payment_id")]
+    for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
+        if t in NEVER_WATCHED or t.startswith("audit_") or t == "undo_offers":
+            continue
+        refs += [(t, fk[3]) for fk in c.execute(f"PRAGMA foreign_key_list({audit._q(t)})").fetchall() if fk[2] == "payments"]
+    for pid in made:
+        if not c.execute("SELECT 1 FROM payments WHERE id = ?", (pid,)).fetchone():
+            continue
+        for t, col in refs:
+            key, _, _ = audit._exprs(c, t, "X")
+            for (k,) in c.execute(f"SELECT {key} FROM {audit._q(t)} AS X WHERE X.{audit._q(col)} = ?", (pid,)):
+                if (t, k) not in own:
+                    raise Refused(PUT_ON)
+
+
+def _check_payment(c, off, rows):
+    _check_details(c, off, rows)
+    _check_made(c, off, rows)
+
+
+def _check_line_month(c, off, rows):
+    """A bank line explained again: its statement's company month is not filed now (the line's row names its statement, not
+    its company or month), and a payment it made is still bare."""
+    for r in rows:
+        img = (_img(r["before"]) or _img(r["after"])) if r["tbl"] == "statement_lines" else None
+        st = img and c.execute("SELECT s.month, a.entity_id, e.code FROM statements s JOIN accounts a ON a.id = s.account_id "
+                               "JOIN entities e ON e.id = a.entity_id WHERE s.id = ?", (img.get("statement_id"),)).fetchone()
+        if st and db.closed_at(c, st[1], st[0]):
+            raise Refused(f"{db.month_label(st[0])} is filed for {st[2]}, so this can't be undone. "
+                          f"Reopen it on the Monthly checklist first. {NOTHING}")
+    _check_made(c, off, rows)
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -505,8 +557,13 @@ REMINDER_TABLES = ("people_tasks", "people_task_terms", "tasks")
 TIDY_TABLES = ("payments", "tasks", "budget_lines", "payment_lines")
 
 
+# Every table but these ("-" + table): a payment the save made or removed takes a voucher number and moves its series, which
+# the Undo never puts back (a cancelled number is never given again), so they are not watched either.
+ALL_BUT_VOUCHERS = ALL + tuple("-" + t for t in VOUCHER_TABLES)
+
+
 def _has(tables, tbl):
-    return tbl in tables or ("*" in tables and tbl not in NEVER_WATCHED and tbl != "undo")
+    return tbl in tables or ("*" in tables and tbl not in NEVER_WATCHED and tbl != "undo" and "-" + tbl not in tables)
 KINDS = {
     # (a payment added is given its voucher number in the same save: voucher_numbers and voucher_series, which the Undo cancels, never
     # deletes, so they are not watched. Its account lines, filled or chosen in the same save, are removed with it: watched, so lines
@@ -555,6 +612,12 @@ KINDS = {
     "names.removed": _k("printed company name removed", ("sql_company_names",), ("sql_company_names",), _rev_rows, own=True,
                         check=_check_name_free),
     "image.saved": _k("printed invoice image changed", ("entities",), ("entities",), _rev_rows, own=True),
+    # Batch 7 C2 (owner: "add undo"): every row the save wrote put back and watched (a voucher number aside), a payment it made removed only while
+    # bare. A month filed since refuses each (_filed; a bank line's statement month, _check_line_month).
+    "payee.saved": _k("recurring payment saved", ALL, ALL_BUT_VOUCHERS, _rev_rows, check=_check_made),
+    "budget.line": _k("budget line saved", ALL, ALL_BUT_VOUCHERS, _rev_rows, check=_check_made),
+    "payment.changed": _k("payment changed", ALL, ALL_BUT_VOUCHERS, _rev_rows, check=_check_payment),
+    "line.reexplained": _k("bank line explained again", ALL, ALL_BUT_VOUCHERS, _rev_rows, check=_check_line_month),
 }
 
 
@@ -831,6 +894,10 @@ def words(out, entry):
         what = f"The {out['name'] or 'bank'} statement is back, with its lines and links"
     elif out["kind"] == "setup.pasted":
         what = "The list is back as it was before the paste"
+    elif out["kind"] == "budget.line" and re.fullmatch(r"The \d+ budget lines", out["name"] or ""):
+        what = f"{out['name']} are back as they were"
+    elif out["kind"] == "line.reexplained":
+        what = "The bank line is back as it was explained before"
     elif out["kind"] == "months.tidied":
         what = "The payments and checklist items Tidy up removed are back"
     elif out.get("taken_off"):

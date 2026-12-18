@@ -512,19 +512,38 @@ def _budget_totals(c, eid, month, as_at):
     return _budget(c, eid, month, as_at)[2]
 
 
-def _budget_call(fn):
-    """Runs a change to a stored budget; what it refuses comes back as a plain message."""
+def _budget_call(fn, offer=None):
+    """Runs a change to a stored budget; what it refuses comes back as a plain message. offer(c, out): offers its Undo once
+    it is made (a budget line saved, batch 7 C2), given back with the reply."""
     c = con()
     try:
         out = fn(c)
+        if offer:
+            offer(c, out)
     except LookupError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), 404)
     except ValueError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x))
     c.commit()
-    return jsonify({"ok": True, "result": out})
+    return jsonify({"ok": True, "result": out, **_undo_key(c)})
+
+
+def _offer_lines(lids, name=None):
+    """The Undo of a budget line save (batch 7 C2): every row it wrote put back (undo.py, budget.line). lids: the lines saved,
+    or a function of the change's result giving them."""
+    def offer(c, out):
+        ids = lids(out) if callable(lids) else lids
+        rows_ = [c.execute("SELECT id, entity_id, description FROM budget_lines WHERE id = ?", (i,)).fetchone() for i in ids or []]
+        eid = next((r["entity_id"] for r in rows_ if r), None)
+        one = [r for r in rows_ if r]
+        label = name or (f"The budget line {one[0]['description']}" if len(ids or []) == 1 and one and one[0]["description"]
+                         else "The budget line" if len(ids or []) == 1 else "The budget lines")
+        undo.offer(c, "budget.line", [{"tbl": "budget_lines", "key": i, "entity_id": eid, "name": label} for i in ids or []], eid)
+    return offer
 
 
 def _body():
@@ -568,7 +587,7 @@ def budget_delete():
 def budget_add_line():
     b = _body()
     eid, month = _budget_key(b)
-    return _budget_call(lambda c: stored.add_line(c, eid, month, b))
+    return _budget_call(lambda c: stored.add_line(c, eid, month, b), _offer_lines(lambda lid: [lid]))
 
 
 @app.post("/api/budget/lines/delete")
@@ -576,17 +595,25 @@ def budget_delete_lines():
     ids = _body().get("ids")
     if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
         return err("Choose the lines to delete.")
-    return _budget_call(lambda c: stored.delete_lines(c, ids))
+    return _budget_call(lambda c: stored.delete_lines(c, ids), _deleted_lines(ids))
+
+
+def _deleted_lines(ids):
+    """The Undo of budget lines deleted (batch 7 C2): named before they go, offered once they are gone."""
+    def offer(c, out):
+        n = len(ids)
+        _offer_lines(ids, "The budget line" if n == 1 else f"The {n} budget lines")(c, out)
+    return offer
 
 
 @app.patch("/api/budget/lines/<int:lid>")
 def budget_update_line(lid):
-    return _budget_call(lambda c: stored.update_line(c, lid, _body()))
+    return _budget_call(lambda c: stored.update_line(c, lid, _body()), _offer_lines([lid]))
 
 
 @app.delete("/api/budget/lines/<int:lid>")
 def budget_delete_line(lid):
-    return _budget_call(lambda c: stored.delete_lines(c, [lid]))
+    return _budget_call(lambda c: stored.delete_lines(c, [lid]), _deleted_lines([lid]))
 
 
 @app.get("/api/overview")
@@ -1130,9 +1157,10 @@ def _undo_key(c):
     return {"undo": u} if u else {}
 
 
-# The fields of a payment whose change nothing else follows from: its Undo is offered (a change of amount, estimate, type or
-# bank account moves bank lines, figures and budget lines with it, so it is changed back by hand). The paid date counts when it
-# was typed in by hand or was empty before.
+# The fields of a payment whose change nothing else follows from: its Undo (payment.details) sets them back through the dialog's
+# own Save. The paid date counts when it was typed in by hand or was empty before. A change of amount, estimate, type, bank
+# account or another figure moves bank lines, figures and budget lines with it: its Undo (payment.changed, batch 7 C2) puts back
+# every row the Save wrote.
 PLAIN_FIELDS = ("bank_ref", "sql_ref", "einvoice_ref", "notes", "difference_note")
 
 
@@ -1156,6 +1184,8 @@ def update_payment(pid):
         undo.offer(c, "payment.details", ref, p["entity_id"])
     elif lined and not sets:
         undo.offer(c, "lines.saved", ref, p["entity_id"])
+    elif sets or lined:  # its amount, estimate, bank account, type or another figure (batch 7 C2): put back row by row
+        undo.offer(c, "payment.changed", ref, p["entity_id"])
     c.commit()
     return jsonify({"ok": True, **_undo_key(c)})
 
@@ -1563,8 +1593,15 @@ def save_payee():
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
     changes += stored.fill_from_payee(c, old, new)  # gross and allowance onto its budget lines that have neither
+    _offer_payee(c, new)
     c.commit()
-    return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept})
+    return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept, **_undo_key(c)})
+
+
+def _offer_payee(c, p):
+    """The Undo of a recurring payment saved, stopped, used again or deleted, or of its salary advance (batch 7 C2): every row
+    the save wrote put back (undo.py, payee.saved), the months' payments it brought into line with it."""
+    undo.offer(c, "payee.saved", [{"tbl": "payees", "key": p["id"], "entity_id": p["entity_id"], "name": p["name"]}], p["entity_id"])
 
 
 def _payee(c, pid):
@@ -1600,8 +1637,9 @@ def _payee_active(pid, active):
     new = _payee(c, pid)
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
+    _offer_payee(c, new)
     c.commit()
-    return jsonify({"changes": changes, "kept": kept})
+    return jsonify({"changes": changes, "kept": kept, **_undo_key(c)})
 
 
 @app.post("/api/payees/<int:pid>/stop")
@@ -1628,8 +1666,9 @@ def payee_delete(pid):
         return err(f"Used by {masters._words(used)}, so it can't be deleted. Stop using it instead.", 409)
     c.execute("DELETE FROM payees WHERE id = ?", (pid,))
     db.log(c, f"Deleted recurring payment: {p['name']}")
+    _offer_payee(c, p)
     c.commit()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, **_undo_key(c)})
 
 
 def _advance_change(pid, write):
@@ -1645,8 +1684,9 @@ def _advance_change(pid, write):
         return err(str(x), x.status)
     changes, kept = db.sync_payee(c, p, p, was_plans=was)
     changes += db.sync_reminders(c, p)
+    _offer_payee(c, p)
     c.commit()
-    return jsonify({**(out or {}), "changes": changes, "kept": kept})
+    return jsonify({**(out or {}), "changes": changes, "kept": kept, **_undo_key(c)})
 
 
 def _advance_text(a):
@@ -1864,8 +1904,12 @@ def update_line(lid):
         c.rollback()
         return err(str(ex))
     now_ = c.execute("SELECT payment_id, status FROM statement_lines WHERE id = ?", (lid,)).fetchone()
-    if waiting and (now_["payment_id"] is not None or now_["status"] != "unmatched"):
+    explained = now_["payment_id"] is not None or now_["status"] != "unmatched"
+    if waiting and explained:
         undo.offer(c, "line.explained", [{"tbl": "statement_lines", "key": lid, "entity_id": l["entity_id"], "name": "The bank line"}],
+                   l["entity_id"])
+    elif explained:  # explained again (batch 7 C2): put back as it was explained before, row by row. Taken off to wait is the page's own Undo
+        undo.offer(c, "line.reexplained", [{"tbl": "statement_lines", "key": lid, "entity_id": l["entity_id"], "name": "The bank line"}],
                    l["entity_id"])
     c.commit()
     return jsonify({"ok": True, "removed": removed, **_undo_key(c)})

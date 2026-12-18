@@ -200,8 +200,12 @@ read is kept for each Windows user and is not part of the trail. On a phone-size
 The message that confirms a change offers **Undo** for 8 seconds (longer while the pointer or the keyboard is on it), and
 the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
 Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
-in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
-waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; a payroll check's
+in; a payment's amount, estimate (its amount confirmed), type, bank account, description or due date changed, with the account
+lines, bank lines and budget line that followed it; a bank line explained that was waiting to be explained, and one already
+explained that is explained again (it goes back to how it was explained before; a payment made from it is removed again); in
+Recurring, a recurring payment added, saved, stopped, in use again or deleted and its salary advance added, saved or removed,
+with the months' payments it brought into line (one added is taken off again with them); on the Budget page, a line added,
+changed, linked to a payment or deleted (one or several); a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; a payroll check's
 Allowances as wages tick (the month's workbook is checked again with the setting put back); and in Setup, a record added, saved,
 stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
 statutory accounts added (one Undo for them all), which statutory kinds apply, General settings, a checklist item or reminder
@@ -216,14 +220,17 @@ changed, when it is too late, when it was undone already (a second click or anot
 again since (for a bank line explained, also the payment made or linked with it; the message offers the audit trail entry
 that did it), when the Setup list was changed since, when something
 was put on a payment added (a document, a bank line, an SQL voucher), or a bank line or voucher was put on a payment
-whose paid date the change typed in, when its month is filed (for a checklist, reminder or required documents save, also
+whose paid date the change typed in, or a document, bank line or SQL voucher was put on a payment the save made (Recurring,
+Create payment from a bank line explained again), when its month (for a bank line, its statement's month) is filed (for a checklist, reminder or required documents save, also
 the month the change runs from, so it works again once that month is reopened, within the 2 minutes) or a signed-off bank month
 would change, when a value it would put back is no longer allowed (General settings' default type for new recurring
 payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
 kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
 Setup, the record's window, when still open, shows the record as the undo left it. The Undo of an SQL voucher linked, created or ignored stays as it was (no
-time limit); the trail keeps its reason, "Undone from the message". Removals other than Setup deletes and Remove statement, filing, set-up and sign-off, imports other than a bank statement's
-(a setup file imported too), backups, and Recurring and Budget changes have no Undo: change them back by hand.
+time limit); the trail keeps its reason, "Undone from the message". A payment removed and the other
+removals (all but Setup deletes, Remove statement, and a recurring payment, salary advance or budget line deleted), filing, set-up
+and sign-off, imports other than a bank statement's (a setup file imported too), backups, and a budget's own balance, date and
+buffer have no Undo: change them back by hand.
 
 ## The monthly flow
 
@@ -685,7 +692,7 @@ account are set to the first one, so their books don't move; their bank line wai
   account_lines_test, account_lines_month_words_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_pack_numbers_test, audit_trail_names_test, audit_trail_test, backup_before_update_test, backup_extras_test, backup_gone_test, backup_missing_nextup_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, book_opening_remove_test, books_excel_test, books_left_out_test, books_as_at_bar_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_screens_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filed_bank_line_wait_test, filed_bank_match_test, filed_document_remove_test, filed_payment_delete_test, filed_sql_import_test, filing_pages_test, financial_year_test, firstrun_words_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, kept_here_books_words_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_names_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, nextup_budget_badge_test, one_person_statutory_test, overview_cards_test, overview_funds_not_set_up_test, overview_charts_test, overview_due_months_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_ageing_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_allowances_test, payroll_check_test, payroll_month_wording_test, payroll_phone_note_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, nextup_budget_badge_test, one_person_statutory_test, overview_cards_test, overview_funds_not_set_up_test, overview_charts_test, overview_due_months_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_ageing_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_saves_undo_test, payment_values_test, payroll_allowances_test, payroll_check_test, payroll_month_wording_test, payroll_phone_note_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, register_lines_marker_test, required_matrix_page_test, required_matrix_test, restore_test, search_currency_test, search_register_currency_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statement_import_message_test, statement_remove_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, setup_saves_undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test, tb_first_opening_test and threaded_requests_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on

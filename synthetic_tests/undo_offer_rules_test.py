@@ -2,12 +2,14 @@
 
 Checks:
 - the normal flows offer one: a payment added, its plain details saved (references, notes, a paid date typed in or empty before),
-  a recurring payment added to a month already set up, a bank line waiting to be explained explained;
-- none is offered when the reverse couldn't put everything back: an Add to month that set the month up; a payment's amount,
-  bank account or type changed, or its amount confirmed; a paid date the bank gave changed by hand; a bank line explained again
-  that was already explained or linked; a bank account made the cash book (the other account stops being it), or a new one added
-  as the cash book while another was; a recurring payment put back (its payments come back into the months);
-- the changes kept without Undo give no undo key: a recurring payment saved, a budget line added, a payment removed;
+  a recurring payment added to a month already set up, a bank line waiting to be explained explained; and since batch 7 C2 (owner:
+  "add undo"), put back row by row: a payment's amount, bank account or type changed, or its amount confirmed, a paid date the bank
+  gave changed by hand (payment.changed), a bank line already explained explained again (line.reexplained), a recurring payment
+  saved (payee.saved), a budget line added (budget.line);
+- none is offered when the reverse couldn't put everything back: an Add to month that set the month up; a bank account made the
+  cash book (the other account stops being it), or a new one added as the cash book while another was; a recurring payment put
+  back (its payments come back into the months);
+- the changes kept without Undo give no undo key: a payment removed, a bank line's link taken off (the page's own Undo of a line);
 - SQL Linked, Created and Ignored keep their own Undo (POST /api/sql/entries/<id>/unlink and /unignore, no time limit): their
   replies carry no offer, and the page's Undo is kept in the trail with its reason "Undone from the message".
 
@@ -99,20 +101,21 @@ pid = r["id"]
 offers("references and a note saved", j("patch", f"/api/payments/{pid}", json={"sql_ref": "PV-S1", "einvoice_ref": "E-S1", "notes": "x"}), True)
 offers("a paid date typed in where there was none", j("patch", f"/api/payments/{pid}", json={"paid_date": day(5)}), True)
 offers("a paid date typed in changed again", j("patch", f"/api/payments/{pid}", json={"paid_date": day(6)}), True)
-offers("the amount changed", j("patch", f"/api/payments/{pid}", json={"amount": 41}), False)
-offers("the amount confirmed", j("patch", f"/api/payments/{pid}", json={"amount_confirmed": True}), False)
-offers("the bank account changed", j("patch", f"/api/payments/{pid}", json={"account_id": A2}), False)
-offers("the type changed", j("patch", f"/api/payments/{pid}", json={"category": "utility"}), False)
-offers("a note saved with the amount", j("patch", f"/api/payments/{pid}", json={"notes": "y", "amount": 42}), False)
+offers("the amount changed", j("patch", f"/api/payments/{pid}", json={"amount": 41}), True)
+write("an estimate", ("UPDATE payments SET amount_is_estimate = 1 WHERE id = ?", (pid,)))  # one already confirmed changes nothing: no Undo
+offers("the amount confirmed", j("patch", f"/api/payments/{pid}", json={"amount_confirmed": True}), True)
+offers("the bank account changed", j("patch", f"/api/payments/{pid}", json={"account_id": A2}), True)
+offers("the type changed", j("patch", f"/api/payments/{pid}", json={"category": "utility"}), True)
+offers("a note saved with the amount", j("patch", f"/api/payments/{pid}", json={"notes": "y", "amount": 42}), True)
 pid_b = payment("Sample bank-dated")["id"]
 write("a paid date from the bank", ("UPDATE payments SET paid_date = ?, paid_source = 'bank' WHERE id = ?", (day(3), pid_b)))
-offers("a paid date the bank gave, changed by hand", j("patch", f"/api/payments/{pid_b}", json={"paid_date": day(4)}), False)
+offers("a paid date the bank gave, changed by hand", j("patch", f"/api/payments/{pid_b}", json={"paid_date": day(4)}), True)
 offers("a payment removed", j("delete", f"/api/payments/{pid_b}"), False)
 
 # ---------- Add to month ----------
 pay = j("post", "/api/payees", json={"entity_id": TGM, "name": "Sample Pest Control", "desc_template": "Sample pest control {month}",
                                      "category": "utility", "amount": 90, "due_day": 15, "account_id": A1})
-offers("a recurring payment saved", pay, False)
+offers("a recurring payment saved", pay, True)
 payee = pay.get("id") or q("SELECT id FROM payees WHERE name = 'Sample Pest Control'")[0]["id"]
 for p in q("SELECT id FROM payments WHERE payee_id = ? AND month = ?", (payee, M)):
     j("delete", f"/api/payments/{p['id']}")
@@ -127,7 +130,7 @@ sid, = write("a made-up statement", ("INSERT INTO statements (account_id, month,
 l1, l2 = write("two made-up lines", *[("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status) "
                                        "VALUES (?, ?, ?, ?, ?, 0, 'unmatched')", (sid, n, day(n + 2), f"SAMPLE LINE {n}", -40)) for n in (1, 2)])
 offers("a line waiting, explained as needing no documents", j("post", f"/api/statement-lines/{l1}", json={"status": "no_docs", "note": "Fee"}), True)
-offers("...explained again another way", j("post", f"/api/statement-lines/{l1}", json={"payment_id": pid}), False)
+offers("...explained again another way", j("post", f"/api/statement-lines/{l1}", json={"payment_id": pid}), True)
 offers("a line waiting, linked to a payment", j("post", f"/api/statement-lines/{l2}", json={"payment_id": pid}), True)
 offers("a line's link taken off (today's Undo of a line, never offered again)", j("post", f"/api/statement-lines/{l2}", json={"payment_id": None}), False)
 
@@ -151,9 +154,9 @@ if row:
 else:
     check("a recurring payment deleted is in the trail", False, "no delete row")
 
-# ---------- kept without Undo ----------
+# ---------- a budget line (batch 7 C2) ----------
 j("post", "/api/budget/setup", json={"entity_id": TGM, "month": M})
-offers("a budget line added", j("post", "/api/budget/lines", json={"entity_id": TGM, "month": M, "description": "Sample line", "amount": 5, "currency": "MYR"}), False)
+offers("a budget line added", j("post", "/api/budget/lines", json={"entity_id": TGM, "month": M, "description": "Sample line", "amount": 5, "currency": "MYR"}), True)
 
 # ---------- SQL keeps its own Undo ----------
 imp, = write("a made-up SQL import", ("INSERT INTO sql_imports (entity_id, filename, imported_at, entries, linked) VALUES (?, 'sample.xlsx', ?, 1, 0)", (TGM, db.now())))

@@ -127,7 +127,7 @@ def undone(label, offers, tx, words=None):
     kind = q("SELECT kind FROM undo_offers WHERE id = ?", (offers[0],))[0]["kind"]
     check(f"{label}: ...and whether the record is gone again (the page then closes its dialog rather than open it again)",
           r.get("gone") is (kind in ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")
-                            or kind in ("checklist.saved", "reminders.saved") and " is taken off again" in r["words"]), (kind, r.get("gone")))  # a checklist item or reminder added (batch 7 C1)
+                            or kind in ("checklist.saved", "reminders.saved", "payee.saved", "budget.line") and " is taken off again" in r["words"]), (kind, r.get("gone")))  # a checklist item or reminder added (batch 7 C1)
     return r
 
 
@@ -489,6 +489,37 @@ offers, tx = offered("image.saved", r, "image.saved", "entities")
 seen.add("image.saved")
 undone("image.saved", offers, tx, "The signature on KOB's invoices is back as it was")
 check("image.saved: the company has no signature again, byte for byte", snap("entities") == before)
+
+# ---------- Recurring, Budget lines, a payment's figures, a bank line explained again (batch 7 C2; payment_saves_undo_test checks each more closely) ----------
+C2 = ("payees", "advances", "payments", "budget_lines", "payment_lines", "statement_lines", "statement_line_payments")
+before = snap(*C2)
+r = j("post", "/api/payees", json={"entity_id": KOB, "name": "Sample Aircon Service", "desc_template": "Sample aircon {month}",
+                                   "category": "utility", "amount": 75, "due_day": 11, "account_id": ACC["KOB"]})
+offers, tx = offered("payee.saved", r, "payee.saved", "payees")
+seen.add("payee.saved")
+undone("payee.saved", offers, tx, "Sample Aircon Service is taken off again")
+check("payee.saved: the recurring payment and the month's payment it brought in are gone, byte for byte", snap(*C2) == before)
+bl = j("post", "/api/budget/lines", json={"entity_id": KOB, "month": M, "description": "Sample filter", "amount": 15, "currency": "MYR"})["result"]
+before = snap(*C2)
+r = j("patch", f"/api/budget/lines/{bl}", json={"amount": 18})
+offers, tx = offered("budget.line", r, "budget.line", "budget_lines")
+seen.add("budget.line")
+undone("budget.line", offers, tx, "The budget line Sample filter is back as it was")
+check("budget.line: the line is back as it was, byte for byte", snap(*C2) == before)
+before = snap(*C2)
+r = j("patch", f"/api/payments/{pid}", json={"amount": 37, "category": "utility"})
+offers, tx = offered("payment.changed", r, "payment.changed", "payments")
+seen.add("payment.changed")
+undone("payment.changed", offers, tx, "Sample courier is back as it was")
+check("payment.changed: the amount, type and the account lines that followed are back, byte for byte", snap(*C2) == before)
+lid4, = write("a made-up line explained", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, status, note) "
+                                           "VALUES (?, 4, ?, 'SAMPLE FEE', -3, 0, 'no_docs', 'A made-up fee')", (sid, day(9))))
+before = snap(*C2)
+r = j("post", f"/api/statement-lines/{lid4}", json={"status": "no_docs", "note": "A made-up bank charge"})
+offers, tx = offered("line.reexplained", r, "line.reexplained", "statement_lines")
+seen.add("line.reexplained")
+undone("line.reexplained", offers, tx, "The bank line is back as it was explained before")
+check("line.reexplained: the line is explained as before, byte for byte", snap(*C2) == before)
 
 # ---------- settings.saved ----------
 before = snap("app_settings")

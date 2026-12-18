@@ -848,8 +848,10 @@ def probe_payees():
     step("a salary changed to another type (reminders removed)",
          {"id": payee("Staff Eight (Kilo)"), "category": "consultant"})
     step("refused: last day before the start", {"id": payee("Staff Six (India)"), "end_date": "2026-06-30"}, 400)
-    stopped = {"stop": j("post", f"/api/payees/{payee('Staff Seven (Juliet)')}/stop", json={"reason": "test: left before starting"}),
-               "use": j("post", f"/api/payees/{payee('Staff Seven (Juliet)')}/use", json={"reason": "test: starting after all"})}
+    # (their Undo offer, batch 7 C2, needs update 48's table, so it is left out: what the months got is compared)
+    no_undo = lambda r: {k: v for k, v in r.items() if k != "undo"}
+    stopped = {"stop": no_undo(j("post", f"/api/payees/{payee('Staff Seven (Juliet)')}/stop", json={"reason": "test: left before starting"})),
+               "use": no_undo(j("post", f"/api/payees/{payee('Staff Seven (Juliet)')}/use", json={"reason": "test: starting after all"}))}
     return {"steps": steps, "stop_use": stopped, "reminders": reminder_rows(),
             "usage": {p["name"]: j("get", f"/api/payees/{p['id']}/usage") for p in q("SELECT id, name FROM payees ORDER BY id")},
             "month": {m: month_view(AISB, m) for m in ("2026-09", "2026-10", "2026-11")},
