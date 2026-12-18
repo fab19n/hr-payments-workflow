@@ -587,8 +587,76 @@ def is_zakat_payment(con, p):
     (statutory.kinds_of_name), or by its recurring payment marked as zakat (_names_zakat): the one test every place
     that hides zakat figures goes by. Zakat is about 2.5% of pay, so one payer's amount would tell their pay (owner, 4 December):
     the Overview and Next up keep its name but never its amount, and leave it out of every total they show, as they do
-    pay (is_pay_payment). PCB, EPF and SOCSO are not treated so (a separate owner question)."""
+    pay (is_pay_payment). PCB, EPF and SOCSO are treated so only for a company with one person on its payroll
+    (is_one_person_statutory; owner, 18 December)."""
     return _names_zakat(con, p["description"], p["payee_id"])
+
+
+# The statutory kinds worked out from each person's pay (statutory.kinds_of_name): EPF, SOCSO with EIS and SKBBK (PERKESO
+# collects the three), PCB, and the HRDF levy (1% of wages). Where a company has one person on its payroll, each is that
+# person's deductions or a share of their pay, so it tells their pay (owner, 18 December).
+PERSON_KINDS = frozenset({"epf", "socso", "eis", "skbbk", "pcb", "hrdf"})
+
+
+def head_count(con, eid, month):
+    """How many people a company has on its payroll in a payroll month, or None when it isn't known: the people on the
+    Summary of the month's latest payroll check (its report's pay list); failing that, the staff records, the recurring
+    payments in use of a pay type (a salary, a director's allowance: rulebook.pay_type) that cover the month, each name
+    once (one person paid a salary and an allowance is one). None when neither knows of anyone."""
+    from . import payrollcheck
+    if payrollcheck.ready(con):
+        r = con.execute("""SELECT json_array_length(report, '$.pay.people') FROM payroll_checks
+                           WHERE entity_id = ? AND month = ? ORDER BY id DESC LIMIT 1""", (eid, month)).fetchone()
+        if r and r[0]:
+            return r[0]
+    R = rulebook.get(con)
+    first, last = f"{month}-01", f"{month}-{calendar.monthrange(int(month[:4]), int(month[5:7]))[1]:02d}"
+    names = {" ".join(y["name"].lower().split()) for y in con.execute(
+        """SELECT name, category FROM payees WHERE entity_id = ? AND active = 1 AND direction = 'out'
+           AND (start_date IS NULL OR start_date = '' OR start_date <= ?) AND (end_date IS NULL OR end_date = '' OR end_date >= ?)""",
+        (eid, last, first)) if R.pay_type(y["category"], month, eid)}
+    return len(names) or None
+
+
+def _person_kinds(con, description, payee_id):
+    """Whether a payment or line is a statutory payment worked out from pay (PERSON_KINDS), by the words of its description
+    or its payee's name (statutory.kinds_of_name, as zakat is told). A statutory payment naming no kind (a levy) is not."""
+    from . import statutory
+    if statutory.kinds_of_name(description) & PERSON_KINDS:
+        return True
+    y = payee_id and con.execute("SELECT name FROM payees WHERE id = ?", (payee_id,)).fetchone()
+    return bool(y and statutory.kinds_of_name(y["name"]) & PERSON_KINDS)
+
+
+def one_person(con, eid, month):
+    """True when a company's payroll in the month is one person's, or its head count isn't known (head_count): its
+    statutory amounts are then never shown on the Overview or in Next up (is_one_person_statutory)."""
+    n = head_count(con, eid, month)
+    return not (n and n >= 2)
+
+
+def is_one_person_statutory(con, p):
+    """True when a payment (a payments row) is EPF, SOCSO, EIS, SKBBK, PCB or HRDF (PERSON_KINDS) of a company with one
+    person on its payroll in the payment's month, or whose head count isn't known (one_person; owner, 18 December): its
+    amount is that person's deductions, so the Overview and Next up keep its name but never its amount, and leave it out of
+    every total they show, as they do pay and zakat. The Payments register and the Budget page keep the full figures."""
+    return _person_kinds(con, p["description"], p["payee_id"]) and one_person(con, p["entity_id"], p["month"])
+
+
+def is_one_person_row(con, eid, month, r):
+    """is_one_person_statutory for a budget row (_row) of a company's month: by its payment when it has one, else by its
+    own description and payee (with no month given, its head count isn't known)."""
+    p = r["payment_id"] and con.execute("SELECT * FROM payments WHERE id = ?", (r["payment_id"],)).fetchone()
+    if p:
+        return is_one_person_statutory(con, p)
+    return _person_kinds(con, r["description"], r["payee_id"]) and (not month or one_person(con, eid, month))
+
+
+def hides_amount(con, p):
+    """A payment whose amount the Overview and Next up never show, and leave out of every total, though they name it: zakat
+    (is_zakat_payment) or a one-person company's EPF, SOCSO, EIS, SKBBK, PCB or HRDF (is_one_person_statutory). Pay
+    (is_pay_payment) is hidden too, with its name: callers test it first."""
+    return is_zakat_payment(con, p) or is_one_person_statutory(con, p)
 
 
 def is_zakat_row(con, r):
@@ -599,16 +667,17 @@ def is_zakat_row(con, r):
     return bool(p and is_zakat_payment(con, p))
 
 
-def to_pay_without_pay(con, eid, rows):
+def to_pay_without_pay(con, eid, rows, month=None):
     """What is still to pay in ringgit as at the date the rows were worked out for (_row's net), with every row that is a
     person's pay (is_pay_row) or zakat (is_zakat_row: about 2.5% of pay) left out: everything else still to pay, bills,
     statutory payments other than zakat, claims and consultant fees among it (only a payment type whose documents ask for
     a payslip is pay). The one figure of what is still to pay the Overview gives, as the total with pay or zakat, or the
     funds to request worked out from it, less the other amounts the Overview shows (Due and overdue, Next up) would be one
-    person's pay (the Budget page, which a person opens on purpose, and its prints keep the full figures)."""
+    person's pay (the Budget page, which a person opens on purpose, and its prints keep the full figures). A one-person company's
+    EPF, SOCSO, EIS, SKBBK, PCB and HRDF (is_one_person_row, in the month given; owner, 18 December) are left out too."""
     R = rulebook.get(con)
     return round(sum(r["net"] or 0 for r in rows if r["currency"] == "MYR" and not is_pay_row(con, R, eid, r)
-                     and not is_zakat_row(con, r)), 2)
+                     and not is_zakat_row(con, r) and not is_one_person_row(con, eid, month, r)), 2)
 
 
 def in_order(R, section, rows):

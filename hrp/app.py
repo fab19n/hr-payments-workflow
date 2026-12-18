@@ -1107,15 +1107,15 @@ def entry_suggest():
     src, note, rows = got
     mode = acctlines.mode_of(rows)
     booked = next((r for r in rows if r["role"] == "booked"), None)
-    # An earlier pay or zakat payment's figures never show here: Add payment opens from the Overview too, which never shows a
+    # An earlier pay or zakat payment's figures, or a one-person company's EPF, SOCSO or PCB (budget.hides_amount), never show here: Add payment opens from the Overview too, which never shows a
     # pay or zakat amount. The accounts and where they came from are shown; the amounts are copied when the payment is saved.
     like = {"id": None, "entity_id": e["id"], "category": a.get("category") or "other", "month": due[:7],
             "description": a.get("description") or "", "payee_id": None}
     R = rulebook.get(c)
-    hide = stored.is_pay_payment(c, R, like) or stored.is_zakat_payment(c, like)
+    hide = stored.is_pay_payment(c, R, like) or stored.hides_amount(c, like)
     if not hide and came.get("payment_id"):
         x = c.execute("SELECT * FROM payments WHERE id = ?", (came["payment_id"],)).fetchone()
-        hide = bool(x and (stored.is_pay_payment(c, R, x) or stored.is_zakat_payment(c, x)))
+        hide = bool(x and (stored.is_pay_payment(c, R, x) or stored.hides_amount(c, x)))
     return jsonify({"mode": mode, "account": booked["account_code"] if booked else None, "description": booked["description"] if booked else None,
                     "lines": [{"code": r["account_code"], "description": r["description"], "debit": None if hide else r["debit"],
                                "credit": None if hide else r["credit"], "role": r["role"]} for r in rows],

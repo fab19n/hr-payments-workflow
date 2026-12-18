@@ -146,11 +146,13 @@ def due(con, e, month, today):
     shows one month at a time; review R57). A payment of a pay type (a salary, a
     director's allowance: budget.is_pay_payment, by its own type or its budget line's) is counted but never added to the amounts (pay_n), so no amount shown can be one
     person's pay. Nor is zakat (budget.is_zakat_payment, about 2.5% of pay, owner 4 December): counted apart (zakat_n),
-    never in the amounts, or the amounts less the bills Next up names would give it back."""
+    never in the amounts, or the amounts less the bills Next up names would give it back. Nor is EPF, SOCSO, EIS, SKBBK, PCB
+    or HRDF of a company with one person on its payroll that month, or whose head count isn't known
+    (budget.is_one_person_statutory; owner, 18 December): counted apart (person_n), never in the amounts."""
     iso, ahead = today.isoformat(), (today + timedelta(days=DUE_AHEAD)).isoformat()
     R = rulebook.get(con)
-    over = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
-    soon = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
+    over = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0, "person_n": 0}
+    soon = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0, "person_n": 0}
     months = {}
     for p in con.execute("""SELECT * FROM payments WHERE entity_id = ? AND direction = 'out' AND paid_date IS NULL
                             AND due_date <= ? ORDER BY due_date, id""", (e["id"], ahead)).fetchall():
@@ -165,6 +167,9 @@ def due(con, e, month, today):
         if budget.is_zakat_payment(con, p):
             box["zakat_n"] += 1
             continue
+        if budget.is_one_person_statutory(con, p):
+            box["person_n"] += 1
+            continue
         left = budget.payment_left(con, p, iso)
         if left is not None:
             box["sums"][p["currency"]] = round(box["sums"].get(p["currency"], 0) + left, 2)
@@ -178,7 +183,8 @@ def funds(con, e, month, today):
     """Still to pay for the month, excluding pay: what is still to pay in ringgit as the Budget counts it (budget.rows_as_at,
     its lines and the payments with no line), on the budget's balance date (else today), less every row that is a person's
     pay (budget.to_pay_without_pay: a payment that is pay by budget.is_pay_payment, the rule Due and overdue and Next up use too, and a
-    salary line that lost its payment), and less zakat (budget.is_zakat_row: about 2.5% of pay, owner 4 December), so
+    salary line that lost its payment), less zakat (budget.is_zakat_row: about 2.5% of pay, owner 4 December), and less a
+    one-person company's EPF, SOCSO, EIS, SKBBK, PCB and HRDF (budget.is_one_person_row, owner 18 December), so
     bills_to_pay is everything still to pay except pay and zakat: bills and the other statutory payments (PCB, EPF and
     SOCSO among them), and claims and consultant fees too, as only a type whose documents ask for a payslip is pay. Always given for a month
     that is set up, whatever pay is
@@ -192,7 +198,7 @@ def funds(con, e, month, today):
     hdr = budget.header(con, eid, month)
     as_at = budget.default_as_at(hdr)
     rows, _ = budget.rows_as_at(con, eid, month, as_at)
-    return {"set_up": True, "stored": bool(hdr), "as_at": as_at, "bills_to_pay": budget.to_pay_without_pay(con, eid, rows)}
+    return {"set_up": True, "stored": bool(hdr), "as_at": as_at, "bills_to_pay": budget.to_pay_without_pay(con, eid, rows, month)}
 
 
 def unapproved(con, e, month, today):
