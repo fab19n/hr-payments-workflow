@@ -88,8 +88,10 @@ const OV_CARDS = {
       return { n: t("n"), n2: t("n2"), over: addSums(L.map(x => x.over)), due: addSums(L.map(x => x.due)), days: L[0].days, payN: t("payN"), zakatN: t("zakatN") }; } },
   // The route is still funds. Only the part that is not pay (the server's bills_to_pay: everything still to pay except pay, claims and consultant fees too): never a total with pay, a shortfall, funds
   // to request or the balance, as any of them less what Due and overdue and Next up show would give one person's pay. The pointer
-  // (ovCalm) says the full figure is on the Budget page. A company with its month not set up is as it was.
-  funds: { title: "Still to pay, excluding pay", glyph: "ovWallet", empty: "No checklist for this month yet", open: "Open Budget", where: ", Payments, Budget",
+  // (ovCalm) says the full figure is on the Budget page. A company with its month not set up says so in a sentence of its own,
+  // the server's (review R55).
+  funds: { title: "Still to pay, excluding pay", glyph: "ovWallet", empty: () => `${monthName(state.month)} isn't set up yet: set it up on the Monthly checklist to see what is still to pay`,
+    open: "Open Budget", where: ", Payments, Budget",
     href: c => ovHref("budget", c.entity_id), pointer: true,
     src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Zakat is left out too (about 2.5% of pay, it would tell one person's pay). Bills, the other statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay and zakat, is on the Budget page.`,
     get: c => {

@@ -179,10 +179,11 @@ def funds(con, e, month, today):
     that is set up, whatever pay is
     still to pay. Nothing worked out with pay is here (no total, no funds to request or shortfall, no bank balance): any
     of them less the other bills Due and overdue and Next up show would give that pay. The Budget page has the full
-    figures. A month not set up says so."""
+    figures. A month not set up says so, in a sentence of its own naming the month and where to set it up (review R55)."""
     eid = e["id"]
     if not _set_up(con, eid, month):
-        return {"empty": NO_CHECKLIST, "set_up": False}
+        return {"empty": f"{db.month_label(month)} isn't set up yet: set it up on the Monthly checklist to see what is still to pay",
+                "set_up": False}
     hdr = budget.header(con, eid, month)
     as_at = budget.default_as_at(hdr)
     rows, _ = budget.rows_as_at(con, eid, month, as_at)
