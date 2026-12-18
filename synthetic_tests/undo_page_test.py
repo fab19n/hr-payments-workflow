@@ -312,6 +312,7 @@ OFFERED = {  # file: the messages that pass undoOffer
     "pages/setup-paste.js": ['toast("Saved", false, undoOffer(r, () => {'],
     "pages/setup-checklist.js": ['toast("Item deleted", false, undoOffer(r, '],
     "pages/setup-reminders.js": ['toast("Reminder deleted", false, undoOffer(r, '],
+    "pages/payroll.js": ['toast(out.message || "Saved", false, undoOffer(out, () => savedPagePart(pageHere(), () => viewPayroll(main))))'],  # an allowance tick (review R14)
 }
 for f, wants in OFFERED.items():
     missing = [w for w in wants if w not in src.get(f, "")]
