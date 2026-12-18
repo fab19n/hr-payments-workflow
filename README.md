@@ -560,7 +560,7 @@ scrolls sideways) or **Not yet** (a payment may be saved with no lines). Lines t
 don't balance can't be saved: the page says the difference and nothing is saved. Lines that balance but don't add up to the
 payment's amount are saved, and the payment says so. An amount change never changes a split. The **Payments register** marks a
 payment's row **No account lines** (none yet) or **Lines differ** (its debits or credits don't come to its amount; one whose
-amount isn't known yet is marked only when it has no lines), and its tab **Account lines to sort** lists just those
+amount isn't known yet is marked only when it has no lines; a Booked to entry whose bank line waits for the payment's bank account, or for that account's code, isn't marked, as its bank line is made by itself once one is set), and its tab **Account lines to sort** lists just those
 (review R45). A bank account with no
 account code can't give the bank's line: the page says so, with a link to Setup › Bank accounts. Setup refuses a bank
 account code the company's chart of accounts doesn't have (when it has a chart), naming the code, as it does for a
