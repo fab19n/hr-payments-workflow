@@ -1497,12 +1497,25 @@ def pin_no_account(con, before_sole, before_ids):
     """After a Setup change to bank accounts: the payments with no account of each company and currency whose one
     account (before_sole) no longer counts them (another account in that currency was added, put back or switched to
     it) are set to that account, where their books already counted them, so no book figure moves. Logged. before_ids:
-    the account ids there were before, to name the new ones. Returns how many payments were set."""
+    the account ids there were before, to name the new ones. Returns how many payments were set. A payment of a month
+    marked as filed, for a company kept in SQL Account, is read only until the month is reopened, as a person's change
+    of its bank account is refused (batch 7 A4): when one would be set, the whole change is refused (Locked), naming the
+    month, and nothing is set."""
     now = sole_map(con)
     total = 0
     for (eid, cur), acct_id in before_sole.items():
         if not acct_id or now.get((eid, cur)) == acct_id or not _acct(con, acct_id):
             continue
+        filed = con.execute(
+            """SELECT p.month, COUNT(*) AS n, e.code FROM payments p JOIN entities e ON e.id = p.entity_id
+               JOIN months m ON m.entity_id = p.entity_id AND m.month = p.month
+               WHERE p.entity_id = ? AND p.account_id IS NULL AND COALESCE(p.currency, 'MYR') = ? AND e.uses_sql
+               AND m.closed_at IS NOT NULL GROUP BY p.month ORDER BY p.month""", (eid, cur)).fetchone()
+        if filed:
+            n, label = filed["n"], _acct(con, acct_id)["label"]
+            raise Locked(f"{db.month_label(filed['month'])} is filed for {filed['code']} and has {n} payment{'s' if n > 1 else ''} "
+                         f"with no bank account, which {label} counts: this change would set {'them' if n > 1 else 'it'} to "
+                         f"{label}. Reopen the month on the Monthly checklist first. Nothing was saved.")
         n = con.execute("UPDATE payments SET account_id = ? WHERE entity_id = ? AND account_id IS NULL AND COALESCE(currency, 'MYR') = ?",
                         (acct_id, eid, cur)).rowcount
         if n:

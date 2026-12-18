@@ -3,8 +3,8 @@ on made-up records only.
 
 A payment booked to an account whose bank account had no GL code keeps its booked line alone, waiting for the bank's.
 Giving the bank account its code in Setup made the bank's line of every such payment but a filed month's, without saying
-so; setting a bank account on a filed month's payment by itself (Setup's own fix for payments with no account) made it
-there too, and reopening the month left it to a person to save again. Now, for a company kept in SQL Account:
+so; a bank account set on a filed month's payment by itself (by the records, not through a person's save, which is
+refused there; Setup no longer sets one either: filed_pin_account_test) made it there too, and reopening the month left it to a person to save again. Now, for a company kept in SQL Account:
 1. Setup's save of the code makes the open month's bank line, leaves the filed month's waiting, and says "1 payment in
    filed months left: they get their bank line when the month is reopened."
 2. A bank account set on a filed month's waiting payment by itself (the trigger acctline_wait_bank) makes no bank line,
