@@ -2159,7 +2159,10 @@ def view(con, e, month, check_id=None):
                 if g.get("person"):  # whether they are marked now, beside whether they were when this check ran
                     g["foreign_now"] = g["person"] in marked
     task = payroll_task(con, e["id"], month)
-    return {"ready": True, "entity": {"id": e["id"], "code": e["code"], "name": e["name"]}, "month": month,
+    # Whether the month is set up and filed (review R60): the page says no checklist item asks for the payroll summary in a
+    # month that is set up, never that the month isn't set up, and says when it is filed (an upload is refused then).
+    mo = con.execute("SELECT closed_at FROM months WHERE entity_id = ? AND month = ?", (e["id"], month)).fetchone()
+    return {"ready": True, "set_up": mo is not None, "filed": mo["closed_at"] if mo else None, "entity": {"id": e["id"], "code": e["code"], "name": e["name"]}, "month": month,
             "label": db.month_label(month), "checks": checks, "chosen": chosen,
             "allowances": allowance_list(con, e["id"]) if allowances_ready(con) else None,
             "task": {"id": task["id"], "title": task["title"]} if task else None, "rates_as_at": RATES["as_at"]}

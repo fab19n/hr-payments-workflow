@@ -16,8 +16,12 @@ async function payrollDraw(page, main, checkId) {
   const r = await page.read(api(`/api/payroll-check?entity_id=${state.entity}&month=${state.month}${checkId ? `&check=${checkId}` : ""}`));
   const ch = r.chosen, rep = ch?.report, code = esc(r.entity.code), label = esc(r.label);
   const f = rep && state.pcFilter && rep.counts[state.pcFilter] ? state.pcFilter : "all";
-  const where = r.task ? `It is filed as the month's payroll summary on the checklist item <b>${esc(r.task.title)}</b>.`
-    : `${label} isn't set up for ${code}, so the workbook is kept but not filed on a checklist item.`;
+  // Where the workbook goes (review R60): on the checklist item asking for the payroll summary; in a month set up with no such
+  // item, or one not set up, kept but not filed on one, each said as it is; and a filed month says so, as an upload is refused then.
+  const where = (r.task ? `It is filed as the month's payroll summary on the checklist item <b>${esc(r.task.title)}</b>.`
+    : r.set_up === false ? `${label} isn't set up for ${code}, so the workbook is kept but not filed on a checklist item.`
+    : `No checklist item of ${label} asks for the payroll summary, so the workbook is kept but not filed on a checklist item.`)
+    + (r.filed ? ` ${label} is filed for ${code} (${esc(fmtDate(r.filed))}), so its workbook can't be checked again or replaced until it is reopened on the Monthly checklist.` : "");
   const upload = `<form class="row" id="pcForm"><label class="field"><span>${ch ? "Corrected workbook (.xlsx)" : "Payroll workbook (.xlsx)"}</span>
       <input id="pcFile" type="file" accept=".xlsx"></label><button class="btn" type="submit" id="pcGo">${ch ? "Check again" : "Check the workbook"}</button></form>
     <div id="pcRefused"></div>
