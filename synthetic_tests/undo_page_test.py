@@ -302,7 +302,7 @@ OFFERED = {  # file: the messages that pass undoOffer
                       "toast(r.words, false, undoOffer(r, () => bankAgain()))",  # Remove statement (review R31)
                       "toast(r.words, false, undoOffer(r, () => bankAgain()))"],  # Remove book opening (review R35), the same words
     "core/events.js": ["`Added to ${monthName(month)}`, false, undoOffer(r)",
-                       "bank charges or own transfers.`, false, undoOffer(r)"],  # a bank statement imported (review R31)
+                       'check the PDF." : ""}`, false, undoOffer(r)'],  # a bank statement imported (review R31; R51 adds the closing balance sentence)
     "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)))',
                        "`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind, D.id))", '"In use again", false, undoOffer(r, suUndoAgain(D.kind, D.id))',
                        'toast("Saved", false, undoOffer(r));'],
