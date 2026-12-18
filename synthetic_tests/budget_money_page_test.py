@@ -279,7 +279,7 @@ check("the TOTAL row says how many lines with an amount are not paid yet, not Ma
 check("...and Matched once every line with an amount is paid", "Matched" in tot(get("allpaid", "html")) and "not paid yet" not in tot(get("allpaid", "html")),
       tot(get("allpaid", "html")))
 check("...and the count under Still to pay leaves the removed line out (the fence only)",
-      re.search(r'Still to pay after [^<]*</span><b[^>]*>RM 100\.00</b><span class="n">1 payment</span>', get("total", "html") or "") is not None,
+      re.search(r'Still to pay after [^<]*</span><b[^>]*>RM 100\.00</b><span class="n">1 line</span>', get("total", "html") or "") is not None,
       re.findall(r"Still to pay after[\s\S]{0,200}", get("total", "html") or "")[:1])
 gone = re.search(rf'<tr data-line="{L_GONE}">[\s\S]*?</tr>', get("total", "html") or "")
 check("a line whose payment was deleted says it is not counted, and is not one of the lines not paid yet",

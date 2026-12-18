@@ -3,7 +3,7 @@
    View key budget, address #/<CODE>/<YYYY-MM>/payments/budget (?as_at= from a Next up row). Built to design/canvas/Budget.dc.html:
    the head with Excel and Print budget, the bank balance and its date, the figures (balance, still to pay, funds to request,
    already paid, other currencies), Budget vs paid, the stored budget's lines (edited in place, saved when you leave a box),
-   Paid but not in the budget, Budget against paid, Already paid (in the balance), and the print preview (the budget, or the
+   Payments not in the budget, Budget against paid, Already paid (in the balance), and the print preview (the budget, or the
    fund request while there is a shortfall).
    The bank balance and its date are read only from the stored budget (hrp/budget.py): nothing is kept in this browser. With no
    ringgit balance entered, Funds to request reads "Enter the bank balance to see funds to request", there is no fund request
@@ -155,6 +155,8 @@ async function budgetDraw(page, main) {
   };
   const eid = d.entity.id, month = d.month;
   const header = body => api("/api/budget/header", { json: { entity_id: eid, month, ...body } });
+  // A line in Delete line's list: its amount, or "no amount set" for a line with none (review R50: never RM 0.00, which looks safe).
+  const delItem = x => ({ glyph: "trash", tone: "muted", text: `${x.description || "New line"} · ${x.amount == null ? "no amount set" : money(x.amount, x.currency)}` });
   const remove = async (ids, title, text, list) => (await ask(text, { title, yes: ids.length === 1 ? "Delete line" : `Delete ${ids.length} lines`, no: "Cancel", danger: true, tone: "bad", glyph: "trash",
     list, note: "The payments themselves are not changed. Each deleted line keeps its History." })) && change(() => api("/api/budget/lines/delete", { json: { ids } }));
   let opener = null, saving = false;
@@ -330,15 +332,14 @@ async function budgetDraw(page, main) {
     }
     if (ds.del) {
       const x = d.lines.find(l => l.id === +ds.del);
-      return remove([+ds.del], "Delete this line?", "The line comes out of the budget. This cannot be undone here.",
-        x ? [{ glyph: "trash", tone: "muted", text: `${x.description || "New line"} · ${money(x.amount || 0, x.currency)}` }] : []);
+      return remove([+ds.del], "Delete this line?", "The line comes out of the budget. This cannot be undone here.", x ? [delItem(x)] : []);
     }
     if (t.id === "bud-delsel") {
       const gone = d.lines.filter(x => BUD.sel.has(x.id) && BUD.visible.has(x.id)), ids = gone.map(x => x.id);  // only lines shown
       if (!ids.length) return;
       return remove(ids, ids.length === 1 ? "Delete this line?" : `Delete ${ids.length} lines?`,
         ids.length === 1 ? "The line comes out of the budget. This cannot be undone here." : `These ${ids.length} lines come out of the budget. This cannot be undone here.`,
-        gone.map(x => ({ glyph: "trash", tone: "muted", text: `${x.description || "New line"} · ${money(x.amount || 0, x.currency)}` })));
+        gone.map(delItem));
     }
   });
 }
@@ -389,11 +390,12 @@ function budgetFigures(d) {
   const other = budgetOther(d);
   const balance = other ? null : d.balance, funds = other ? null : d.funds_to_request;
   const toPay = d.totals.MYR || 0;
-  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && x.net != null && !x.payment_removed) : d.to_pay.filter(p => p.currency === "MYR");
+  // The lines still to pay in ringgit, those with no amount set among them (review R49: counted, and said, not left out).
+  const rows = d.stored ? budgetRows(d).filter(x => x.currency === "MYR" && !x.done && !x.payment_removed) : d.to_pay.filter(p => p.currency === "MYR");
   const paid = d.already_paid?.MYR || { total: 0, count: 0, unknown: 0 };  // the money actually paid by the date
   const noBal = balance == null || funds == null;
   const short = noBal ? null : funds > 0.005;
-  return { other, balance, funds, toPay, nPay: rows.length, paidSum: paid.total, nPaid: paid.count, nUnknown: paid.unknown, noBal, short,
+  return { other, balance, funds, toPay, nPay: rows.length, nBlank: rows.filter(x => x.net == null).length, paidSum: paid.total, nPaid: paid.count, nUnknown: paid.unknown, noBal, short,
     left: noBal ? null : Math.round((balance - toPay) * 100) / 100,
     others: Object.entries(d.totals).filter(([cur]) => cur !== "MYR") };
 }
@@ -453,7 +455,7 @@ function budgetPage(d, here, R) {
   const cards = `<div class="bud-stats noprint">
       <div class="stat bud-stat"><span class="t">Balance on ${esc(shortDate(eff))}</span><b class="v" id="bud-balance">${f.balance == null ? "Not entered" : money(f.balance)}</b>
         <span class="n">${f.balance != null ? (b.label ? esc(b.label) : code) : f.other ? `The saved balance is as at ${esc(shortDate(d.saved_as_at))}` : d.stored ? "No balance saved yet" : "Not set up yet"}</span></div>
-      <div class="stat bud-stat"><span class="t">Still to pay after ${esc(shortDate(eff))}</span><b class="v" id="bud-total">${money(f.toPay)}</b><span class="n">${f.nPay} payment${f.nPay === 1 ? "" : "s"}</span></div>
+      <div class="stat bud-stat"><span class="t">Still to pay after ${esc(shortDate(eff))}</span><b class="v" id="bud-total">${money(f.toPay)}</b><span class="n">${f.nPay} line${f.nPay === 1 ? "" : "s"}${f.nBlank ? `, ${f.nBlank} with no amount` : ""}</span></div>
       ${fundCard}
       <div class="stat bud-stat" id="bud-paid-stat"><span class="t">Already paid (in the balance)</span><b class="v">${money(f.paidSum)}</b><span class="n">${f.nPaid} payment${f.nPaid === 1 ? "" : "s"} on or before ${esc(shortDate(eff))}${f.nUnknown ? `. ${f.nUnknown} with no amount recorded ${f.nUnknown === 1 ? "is" : "are"} not in this figure` : ""}</span></div>
       ${f.others.length ? `<div class="stat bud-stat" id="bud-other"><span class="t">Other currencies (not in the shortfall)</span><b class="v">${f.others.map(([cur, n]) => money(n, cur)).join(" · ")}</b><span class="n">Each currency on its own</span></div>` : ""}
@@ -466,7 +468,7 @@ function budgetPage(d, here, R) {
     if (!f.noBal) items.push(["Funds to request", f.short ? money(f.funds) : "None: covered by the balance"]);
     return `<section class="card noprint bud-bvp" aria-labelledby="bud-bvp-h"><div class="bud-bvp-t"><h2 id="bud-bvp-h">Budget vs paid</h2><span class="note">As at ${esc(shortDate(eff))}</span></div>
       <dl>${items.map(([t, v]) => `<div><dt>${esc(t)}</dt><dd>${v}</dd></div>`).join("")}</dl>
-      <span class="note small">Paid counts the payments on budget lines paid on or before ${esc(shortDate(eff))}. Already paid (in the balance) also counts paid payments that have no line, listed under Paid but not in the budget.${d.unlined?.length ? " Budgeted counts the lines only; Still to pay and Funds to request count the payments with no line too." : ""}</span></section>`;
+      <span class="note small">Paid counts the payments on budget lines paid on or before ${esc(shortDate(eff))}. Already paid (in the balance) also counts paid payments that have no line, listed under Payments not in the budget.${d.unlined?.length ? " Budgeted counts the lines only; Still to pay and Funds to request count the payments with no line too." : ""}</span></section>`;
   })() : "";
   const main = d.stored ? budgetLines(d) : budgetWorked(d);
   return `${budgetHead(d, true)}${filedBanner}${monthCard}${notSet}${balBox}${cards}${reqCard}${bvp}
@@ -497,7 +499,7 @@ function budgetRequisition(d, f) {
 }
 
 // "Best done on a computer" (MobileDesktopOnly.dc.html), shown only at narrow widths: the table scrolls inside its frame.
-const budgetPhone = () => desktopNote("Budget", "The budget is a wide grid of figures, easier to read and enter on a computer. The table scrolls sideways here.");
+const budgetPhone = () => desktopNote("Budget", "The budget is a wide grid of figures, easier to read and enter on a computer. Here each line is shown as a block of its own.");
 
 // The stored budget's lines: one table per currency, every figure a box that saves when you leave it.
 function budgetLines(d) {
@@ -525,35 +527,39 @@ function budgetLines(d) {
           <label class="bl-sec"><span>Section</span><select class="cell" id="bl-s-${x.id}" data-f="section" aria-label="Section, line ${no}"${dis}><option value="">Follow the payment type (${esc(sectionName(x.type_section))})</option>${Object.entries(d.section_names || {}).map(([k, label]) =>
             `<option value="${esc(k)}"${k === x.section_override ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
           ${sheetBox(x, no, "gross", "g", "Gross")}${sheetBox(x, no, "allowance", "w", "Allowance / Insurances")}</div>${carriedNote(x, no)}`;
+  // Where the table doesn't fit (a laptop with the side menu open, a phone), each line is a small block (app.css, @container budl,
+  // review R47): every cell has a class for its place in the block, and the block's own words (.bl-lab) are only seen there, the
+  // boxes' names being in their aria-label. History and Delete line stay at the block's top, always in view.
+  const lab = t => `<span class="bl-lab" aria-hidden="true">${t}</span>`;
   const row = (x, i) => {
     const no = i + 1, name = x.description || `line ${no}`;
     return `<tr data-line="${x.id}">
-      <td class="noprint">${ro ? "" : `<input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}>`}</td><td class="bl-no">${no}</td>
-      <td><input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}"${dis}>
+      <td class="noprint bl-c-sel">${ro ? "" : `<input type="checkbox" data-sel="${x.id}" aria-label="Select line ${no}, ${esc(name)}"${sel.has(x.id) ? " checked" : ""}>`}</td><td class="bl-no bl-c-no">${lab("Line")}${no}</td>
+      <td class="bl-c-d">${lab("Description")}<input class="cell" id="bl-d-${x.id}" data-f="description" maxlength="200" autocomplete="off" value="${esc(x.description)}" aria-label="Description, line ${no}"${dis}>
         ${x.in_balance ? `<div class="note">Paid ${shortDate(x.paid_date)}, already in the balance</div>` : ""}${x.payment_removed
           ? `<div class="note">Its payment was removed, so this line is not counted. Link it to a payment or delete it.</div>` : ""}${x.from_payment
           ? `<div class="note bl-frompay" id="bl-fp-${x.id}">No amount on this line: counted at what its payment still has to pay (${money(x.to_pay || 0, x.currency)}).</div>` : ""}${sheetBoxes(x, no)}</td>
-      <td><input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"${dis}></td>
-      <td class="num"><input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"${dis}></td>
-      <td><div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
-      <td class="bl-pay noprint"><select class="cell" data-f="payment_id" aria-label="Linked payment, line ${no}"${dis}><option value="">Not linked</option>${d.payments.filter(p => p.currency === x.currency && (!p.line_id || p.line_id === x.id)).map(p =>
+      <td class="bl-c-k">${lab("Bank / details")}<input class="cell" id="bl-k-${x.id}" data-f="details" maxlength="200" autocomplete="off" value="${esc(x.details)}" placeholder="Bank / details" aria-label="Bank or details, line ${no}"${dis}></td>
+      <td class="num bl-c-a">${lab(`${curHead(x.currency)} budget`)}<input class="cell amt num" id="bl-a-${x.id}" data-f="amount" inputmode="decimal" autocomplete="off" value="${x.amount == null ? "" : esc(plainNum(x.amount, x.currency))}" aria-label="Budget amount, line ${no}"${dis}></td>
+      <td class="bl-c-p">${lab("Paid · against budget")}<div class="bl-paid"><b>${x.paid == null ? "—" : plainNum(x.paid, x.currency)}</b><span class="pill ${x.status.tone}">${esc(x.status.text)}</span></div></td>
+      <td class="bl-pay bl-c-pay noprint">${lab("Payment · date")}<select class="cell" data-f="payment_id" aria-label="Linked payment, line ${no}"${dis}><option value="">Not linked</option>${d.payments.filter(p => p.currency === x.currency && (!p.line_id || p.line_id === x.id)).map(p =>
         `<option value="${p.id}"${p.id === x.payment_id ? " selected" : ""}>${esc(p.description)} · ${plainNum(p.amount, p.currency)} · ${p.paid_date ? "paid " + shortDate(p.paid_date) : "due " + shortDate(p.due_date)}</option>`).join("")}</select>
         <div class="note">${x.due_date ? fmtDate(x.due_date) : ""}</div></td>
-      <td class="noprint"><div class="row tight bl-act"><button type="button" class="ghost small" data-hist-open="budget_lines:${x.id}" data-hist-title="${esc(x.description || `Line ${no}`)}" aria-label="History of line ${no}, ${esc(name)}">${icon("history")}History</button>
+      <td class="noprint bl-c-x"><div class="row tight bl-act"><button type="button" class="ghost small" data-hist-open="budget_lines:${x.id}" data-hist-title="${esc(x.description || `Line ${no}`)}" aria-label="History of line ${no}, ${esc(name)}">${icon("history")}History</button>
         ${ro ? "" : `<button type="button" class="ghost small icon-only" data-del="${x.id}" aria-label="Delete line ${no}, ${esc(name)}" title="Delete line">${icon("trash")}</button>`}</div></td></tr>`;
   };
   // A payment with no line: counted, marked, and changed only once it is added to the budget.
   const noLine = p => `<tr class="bud-noline" data-unlined="${p.payment_id}">
-      <td class="noprint"></td><td class="bl-no">–</td>
-      <td><div>${esc(p.description)}${p.unpaid_estimate ? " · EST" : ""} <span class="pill warn">No budget line</span></div>
+      <td class="noprint bl-c-sel"></td><td class="bl-no bl-c-no">–</td>
+      <td class="bl-c-d"><div>${esc(p.description)}${p.unpaid_estimate ? " · EST" : ""} <span class="pill warn">No budget line</span></div>
         <div class="note">${p.done ? `Paid ${esc(shortDate(p.paid_date))}, already in the balance`
           : p.net == null ? "No amount set yet" : `Counted: ${money(p.net, p.currency)} still to pay`}</div>
         <div class="note noprint">Section: ${esc(sectionName(p.section))}${p.gross == null ? "" : ` · Gross ${plainNum(p.gross, p.currency)}`}${p.allowance == null ? "" : ` · Allowance / Insurances ${plainNum(p.allowance, p.currency)}`}. Add it to the budget to change ${p.gross == null && p.allowance == null ? "its section" : "these"}.</div></td>
-      <td>${p.bank_details ? `<div class="note mono">${esc(p.bank_details)}</div>` : ""}</td>
-      <td class="num">—</td>
-      <td><div class="bl-paid"><b>${!p.in_paid ? "—" : p.paid_by == null ? "No amount recorded" : plainNum(p.paid_by, p.currency)}</b></div></td>
-      <td class="bl-pay noprint"><div class="note">${p.due_date ? fmtDate(p.due_date) : ""}</div></td>
-      <td class="noprint">${ro ? "" : `<button type="button" class="ghost small" data-add-payment="${p.payment_id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button>`}</td></tr>`;
+      <td class="bl-c-k">${p.bank_details ? `${lab("Bank / details")}<div class="note mono">${esc(p.bank_details)}</div>` : ""}</td>
+      <td class="num bl-c-a">${lab(`${curHead(p.currency)} budget`)}—</td>
+      <td class="bl-c-p">${lab("Paid · against budget")}<div class="bl-paid"><b>${!p.in_paid ? "—" : p.paid_by == null ? "No amount recorded" : plainNum(p.paid_by, p.currency)}</b></div></td>
+      <td class="bl-pay bl-c-pay noprint">${p.due_date ? `${lab("Payment · date")}<div class="note">${fmtDate(p.due_date)}</div>` : ""}</td>
+      <td class="noprint bl-c-x">${ro ? "" : `<button type="button" class="ghost small" data-add-payment="${p.payment_id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button>`}</td></tr>`;
   const table = cur => {
     const list = d.lines.filter(x => x.currency === cur), sums = d.sums[cur] || { budget: 0, paid: 0, diff: 0 };
     const extra = (d.unlined || []).filter(x => x.currency === cur);
@@ -596,7 +602,7 @@ function budgetLines(d) {
       ${ro ? "" : `<div class="bud-delete noprint"><button type="button" class="ghost small danger" id="bud-delbudget">${icon("trash")}Delete budget</button>
         <span class="note">Removes the lines, the balance and the fund requisition, so the budget can be set up again. The payments are not changed.</span></div>`}
     </section>
-    <section class="card noprint bud-nib" aria-labelledby="bud-nib-h"><div class="bud-sec-h">${icon("alert")}<h2 id="bud-nib-h">Paid but not in the budget</h2></div>
+    <section class="card noprint bud-nib" aria-labelledby="bud-nib-h"><div class="bud-sec-h">${icon("alert")}<h2 id="bud-nib-h">Payments not in the budget</h2></div>
       ${nib.length ? `<div class="note">This month's payments with no budget line, paid or still to pay. They are counted, and each shows in its table above.</div><div class="tbl-wrap"><table><thead><tr><th>Description</th><th class="num">Amount</th><th>Paid on</th><th><span class="sr-only">Action</span></th></tr></thead><tbody>
         ${nib.map(p => `<tr><td>${esc(p.description)}</td><td class="num">${money(p.amount, p.currency)}</td><td>${p.paid_date ? fmtDate(p.paid_date) : "Not paid yet"}</td>
         <td class="num">${ro ? "" : `<button type="button" class="ghost small" data-add-payment="${p.id}" aria-label="Add ${esc(p.description)} to the budget">Add to budget</button>`}</td></tr>`).join("")}</tbody></table></div>`

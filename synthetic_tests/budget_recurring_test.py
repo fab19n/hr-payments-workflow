@@ -484,8 +484,8 @@ if o:
     check("...the fund request print: its title, the shortfall and the bank by its label",
           "Fund request for" in o["fund_print"] and "Shortfall = fund requisition needed: <b>RM 800.00</b>" in o["fund_print"]
           and "Bank balance (Operating account): <b>RM 1,000.00</b>" in o["fund_print"], o["fund_print"][:600])
-    check("...Budget vs paid and Paid but not in the budget are there", "Budget vs paid" in o["short"] and "Paid against the budget" in o["short"]
-          and "Paid but not in the budget" in o["short"])
+    check("...Budget vs paid and Payments not in the budget are there", "Budget vs paid" in o["short"] and "Paid against the budget" in o["short"]
+          and "Payments not in the budget" in o["short"])
     check("...the wide table carries the 'best done on a computer' note (shown at narrow widths only)", "Best done on a computer" in o["short"])
     check("a company with only a dollar account: the page says no ringgit balance is entered, naming its account",
           "only account is Dollar only (USD), so no RM balance is entered" in o["usd"] and NOBAL in o["usd"], o["usd"][:500])

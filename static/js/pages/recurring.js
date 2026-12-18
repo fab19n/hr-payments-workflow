@@ -40,6 +40,8 @@ async function payeesDraw(page, main) {
     return pt ? `<div class="note">${esc(PARTY_KIND[pt.kind] || "Supplier or customer")}: ${esc(pt.name)}${pt.sql_code ? ` · <span class="mono">${esc(pt.sql_code)}</span>` : ""}</div>` : ""; };
   const monthCell = p => p.in_month ? `<span class="rc-in">${icon("check")}In ${mon} ✓</span>`
     : !p.employed ? `<span class="muted small">Not employed in ${mon}</span>`
+    // A filed month takes no new payment (review R46): said, with the way to reopen it, rather than an Add the server refuses.
+    : m.closed_at ? `<span class="muted small rc-filed">Filed · <a href="${pageAddr("checklist", m)}">reopen on the Monthly checklist</a> to add it to ${mon}</span>`
     : m.set_up ? `<button type="button" class="ghost small" data-add-month="${p.id}">Add to ${mon}</button>` : "";  // a stopped one too: its last payment
   const payeeRow = p => `<tr class="${p.active ? "" : "rc-stopped"}"><td><div class="rc-name"><span class="rc-glyph" aria-hidden="true">${icon(rcGlyph(p))}</span><div>
       <button type="button" class="pname" data-edit-payee="${p.id}">${esc(p.name)}</button><div class="note">${esc(p.desc_template)}</div>${partyNote(p)}
