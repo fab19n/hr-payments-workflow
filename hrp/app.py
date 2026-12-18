@@ -897,6 +897,19 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "changed")
 
 
+def _filed_month_of(c, e, pid):
+    """The month of payment pid when it is marked as filed for e, a company kept in SQL Account (the payment is read
+    only until it is reopened, as refuse_filed_payment says), else None."""
+    p = c.execute("SELECT month FROM payments WHERE id = ?", (pid,)).fetchone() if pid else None
+    return p["month"] if p and e["uses_sql"] and db.closed_at(c, e["id"], p["month"]) else None
+
+
+def _filed_said(per, words):
+    """What an import or Create payments says of what it left in filed months (batch 7 A2, A3): per, {month: set of what
+    it left there}; words(n, month label): the sentence for one month. A list of {month, count, text}, oldest month first."""
+    return [{"month": m, "count": len(per[m]), "text": words(len(per[m]), db.month_label(m))} for m in sorted(per)]
+
+
 def pay_amount(v):
     """A payment's amount as sent (review R20): None for empty; else a finite number within the app's usual cap
     (rules.MOST_BUDGET_FIGURE either way). Anything else is refused (masters.Refused) in plain words, so text such as "abc",
@@ -2661,6 +2674,7 @@ def sql_apply():
     sqlimport.propose(c, eid, recs)  # for the checklist task of journals and invoices
     added = linked = skipped = revived = 0
     touched, held = set(), []  # held: entries a lock kept from linking to their payment
+    filed = {}  # {month: payments of that filed month a voucher wasn't linked to} (batch 7 A2)
     einv_ready = myinvois.ready(c)
     can_supersede = sqlimport.supersede_ready(c)
     for r in recs:
@@ -2733,6 +2747,14 @@ def sql_apply():
         if pid and r["kind"] == "invoice":
             linked += 1  # the invoice is the receipt's sales invoice; nothing is added to its SQL ref (that is the OR's)
         elif pid:
+            # A payment of a month marked as filed is read only (batch 7 A2): SQL's entry is imported, not linked to it, so
+            # its paid date, SQL ref and amount stay as filed; the import says how many per month.
+            closed = _filed_month_of(c, e, pid)
+            if closed:
+                c.execute("UPDATE sql_entries SET payment_id = NULL, status = 'unlinked' WHERE id = ?", (cur.lastrowid,))
+                filed.setdefault(closed, set()).add(int(pid))
+                db.log(c, f"Imported SQL entry {r['doc_no']} not linked: {db.month_label(closed)} is filed for {e['code']}")
+                continue
             # A link that would change a signed-off month's books (the lock) isn't made: the entry is imported not
             # linked, for a person to link once the month is reopened, and the import says so.
             _, why = _held_by_lock(c, lambda: _add_sql_ref(c, pid, r["doc_no"], r["amount"], r.get("einvoice"), r["date"], cur.lastrowid), [pid])
@@ -2789,8 +2811,11 @@ def sql_apply():
     _pending_fetch.pop(b["token"], None)
     _pending_sql.pop(b["token"], None)
     _preview_made.pop(b["token"], None)
+    filed = _filed_said(filed, lambda n, m: f"{n} payment{'s' if n > 1 else ''} in filed {m} not linked: reopen the month, then link "
+                                            f"{'them' if n > 1 else 'it'} with Link on the SQL page")
     return jsonify({"added": added, "linked": linked, "skipped": skipped, "bank_lines_matched": matched,
                     "recon_changed": changed or [], **({"replaced": replaced} if replaced else {}), **({"held": held} if held else {}),
+                    **({"filed": filed} if filed else {}),
                     **({"changed_linked": waiting} if waiting else {}), **({"ledger": kept} if kept else {}), **({"myinvois": einv} if einv else {})})
 
 
@@ -3623,6 +3648,15 @@ def sql_create_all():
     created = linked = left = 0
     skipped, held, choose = [], [], []
     filed = _filed_pays(c)  # a payment of a filed month is read only: its link is held, as Link by hand refuses it
+    closed = {}  # {filed month: the entries left in it, not added or linked} (batch 7 A3)
+
+    def in_filed(s, pid=None):
+        """The filed month the entry would go into (its payment's, or the month a new payment from it is in), else None."""
+        m = _filed_month_of(c, e, pid) if pid else db.entry_month(e, s["description"], s["doc_date"])
+        if m and (pid or db.closed_at(c, eid, m)):
+            closed.setdefault(m, []).append(s["doc_no"])
+            return True
+        return False
 
     def link(s, pid):
         def run():
@@ -3638,6 +3672,8 @@ def sql_create_all():
         # A voucher already named on a payment (its number typed in the SQL ref box) is linked, not added again. One
         # whose link or new payment would change a signed-off month's books is left for a person (the lock), and said.
         if no in by_ref:
+            if in_filed(s, by_ref[no]["id"]):
+                continue
             _, why = link(s, by_ref[no]["id"])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
@@ -3652,12 +3688,16 @@ def sql_create_all():
             continue
         elif s["id"] in matches:
             pid = matches[s["id"]][0]
+            if in_filed(s, pid):
+                continue
             _, why = link(s, pid)
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
                 continue
             linked += 1
         else:
+            if in_filed(s):
+                continue
             _, why = _held_by_lock(c, lambda: [_payment_from_entry(c, s)], [])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
@@ -3666,12 +3706,16 @@ def sql_create_all():
         done.add(no)
     for h in held:
         db.log(c, f"Left SQL entry {h['doc_no']} not linked: {h['why']}")
+    for m, nos in sorted(closed.items()):
+        db.log(c, f"Left SQL entries in filed {db.month_label(m)} of {e['code']} not added or linked: {', '.join(nos)}")
     if choose:
         db.log(c, f"Left SQL entries for a person to choose their payment: {', '.join(x['doc_no'] for x in choose)}")
     matched = _rematch(c, eid)  # the new payments can now explain bank lines imported earlier
     c.commit()
+    closed = _filed_said(closed, lambda n, m: f"{n} SQL entr{'ies' if n > 1 else 'y'} in filed {m} not added or linked: reopen the "
+                                              "month, then Create payments again")
     return jsonify({"created": created, "linked": linked, "left": left, "corrections": skipped, "bank_lines_matched": matched,
-                    "choose": choose, **({"held": held} if held else {})})
+                    "choose": choose, **({"held": held} if held else {}), **({"filed": closed} if closed else {})})
 
 
 @app.post("/api/sql/entries/ignore")

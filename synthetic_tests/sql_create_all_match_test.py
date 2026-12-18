@@ -108,7 +108,8 @@ r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
 check("run again, nothing is made and the unclear one is still left", r["created"] == 0 and r["linked"] == 0
       and [x["doc_no"] for x in r["choose"]] == ["PV2610-002"] and len(q("SELECT 1 FROM payments")) == 4, r)
 
-# A voucher that matches one payment of a filed month is held, never linked: Link by hand is refused there too.
+# A voucher that matches one payment of a filed month is skipped, never linked: Link by hand is refused there too, and
+# the answer names the month (batch 7 A3).
 filed = pay("Example Supplier Ltd maintenance fee", 230, "2026-11-09")
 call("post", "/api/months/open", json={"entity_id": EID, "month": "2026-11"})
 call("post", "/api/months/close", json={"entity_id": EID, "month": "2026-11", "closed": True})
@@ -119,8 +120,8 @@ r = call("post", "/api/sql/entries/create-all", json={"entity_id": EID})
 check("the filed month's payment is not linked and is left as it was",
       q("SELECT * FROM payments WHERE id = ?", (filed,))[0] == was
       and q("SELECT status, payment_id FROM sql_entries WHERE doc_no = 'PV2611-001'")[0] == {"status": "unlinked", "payment_id": None}, r)
-check("the answer holds the voucher and says the month is filed", r["linked"] == 0 and r["created"] == 0
-      and [x["doc_no"] for x in r.get("held", [])] == ["PV2611-001"] and "filed" in r["held"][0]["why"], r)
+check("the answer skips the voucher and names the filed month", r["linked"] == 0 and r["created"] == 0 and not r.get("held")
+      and [(x["month"], x["count"]) for x in r.get("filed", [])] == [("2026-11", 1)] and "filed November 2026" in r["filed"][0]["text"], r)
 
 # One bill that two estimate payments could equally be (within half their amount, same words, near both dates) is left
 # for a person, never linked to one of them at its amount.
