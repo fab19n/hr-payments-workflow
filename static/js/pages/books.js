@@ -30,8 +30,8 @@ const bkHead = (title, intro) => `<div class="pg-head"><div class="pg-words"><sp
 // The period bar: From, To, Show, This financial year to date and the Excel link (with its error in place, below it).
 function bkBar({ from = "", to = "", excelTitle = "This report as an Excel file, for the dates and options shown", label = "Period and report", tabs = "" } = {}) {
   return `<section class="bk-bar card" aria-label="${esc(label)}"><div class="row bk-period">
-      <label class="field"><span>From</span><input type="date" id="bk-from" value="${esc(from || "")}"></label>
-      <label class="field"><span>To</span><input type="date" id="bk-to" value="${esc(to || "")}"></label>
+      <label class="field" id="bk-from-f"><span>From</span><input type="date" id="bk-from" value="${esc(from || "")}"></label>
+      <label class="field"><span id="bk-to-w">To</span><input type="date" id="bk-to" value="${esc(to || "")}"></label>
       <button class="btn" type="button" id="bk-show" data-bk-show="1">Show</button>
       <button class="ghost" type="button" id="bk-fy" data-bk-year="1">This financial year to date</button>
       <a class="ghost bk-excel" id="bk-excel" data-bk-excel="1" hidden title="${esc(excelTitle)}">${icon("sheet")}Excel</a></div>
@@ -56,6 +56,13 @@ async function bkExcelGet(a) {
   const cd = (r.headers && r.headers.get && r.headers.get("Content-Disposition")) || "";
   const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
   eiSave(await r.blob(), m ? decodeURIComponent(m[1] || m[2]) : "Report.xlsx");
+}
+// The Balance sheet is at one day (review R53): its tab hides From, which it doesn't use, and calls To "As at"; the other
+// tabs show From and To. The From typed stays in its box for them.
+function bkAsAtBar(on) {
+  const f = $("#bk-from-f"), w = $("#bk-to-w");
+  if (f) f.hidden = !!on;
+  if (w) w.textContent = on ? "As at" : "To";
 }
 // The From and To on the bar, read back after a draw (the server fills in the dates it used).
 function bkDatesBack(from, to) { const f = $("#bk-from"), t = $("#bk-to"); if (f) f.value = from || ""; if (t) t.value = to || ""; }
@@ -106,6 +113,7 @@ async function booksDraw(page, saved) {
   if (!body) return;
   body.innerHTML = bkLoading("Loading the report");
   bkExcel(null);
+  bkAsAtBar(B.tab === "bs");
   try {
     let d;
     if (B.tab === "pl") d = await page.read(api(`/api/books/profit-and-loss?${booksQuery()}&columns=${B.months ? "month" : "total"}`));
