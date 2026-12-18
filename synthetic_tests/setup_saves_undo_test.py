@@ -9,6 +9,8 @@ Checks, through the app's own routes:
 - a preview carries no Undo;
 - the Undo is refused, with nothing changed, once the month the change runs from is filed since (and works again once it is
   reopened, within the 2 minutes), once the record was changed again since, and for a printed name once a company took it since;
+- a chart of accounts pasted with a child row before its parent's, or an account already there put under a new parent,
+  is undone (each account deleted before the one it sits under);
 - a payment Tidy up removed comes back with a new voucher number: the one cancelled stays cancelled, never given again;
 - the hash chain checks out and every record agrees with the trail (auditread.replay).
 
@@ -227,6 +229,28 @@ check("the paste added one and changed one", r["counts"]["add"] == 1 and r["coun
 offers = offered("setup.pasted", r, "setup.pasted")
 undo_ok("setup.pasted", offers, "The list is back as it was before the paste")
 check("setup.pasted: the record it added is gone and the one it changed is back, byte for byte", snap("parties") == before)
+
+# A chart of accounts pasted with a child row before its parent's (review C1): the parent is added second, so it was deleted
+# first while the child still sat under it, and the whole Undo was refused ("Used by 1 account under it").
+before = snap("gl_accounts")
+paste = "Code\tDescription\tType\tParent\n9100-01\tSample child\texpense\t9100-00\n9100-00\tSample parent\texpense\t\n"
+r = j("post", "/api/setup/gl_accounts/paste", json={"entity_id": KOB, "text": paste})
+check("a chart pasted child first adds both accounts", r["counts"]["add"] == 2, r["counts"])
+offers = offered("setup.pasted (a chart, child first)", r, "setup.pasted")
+undo_ok("setup.pasted (a chart, child first)", offers, "The list is back as it was before the paste")
+check("setup.pasted (a chart, child first): both accounts are gone, the chart as it was, byte for byte", snap("gl_accounts") == before)
+# An account already there listed before a new parent it is put under (a changed field too): its parent is put back before
+# the new parent is deleted.
+j("post", "/api/setup/gl_accounts/paste", json={"entity_id": KOB, "text": "Code\tDescription\tType\n9200-05\tSample kept account\texpense\n"})
+before = snap("gl_accounts")
+paste = ("Code\tDescription\tType\tParent\n9200-05\tSample kept account renamed\texpense\t9200-00\n"
+         "9200-00\tSample new parent\texpense\t\n")
+r = j("post", "/api/setup/gl_accounts/paste", json={"entity_id": KOB, "text": paste})
+check("the second chart paste adds the parent and changes the account under it", r["counts"]["add"] == 1 and r["counts"]["update"] == 1, r["counts"])
+offers = offered("setup.pasted (a kept account under a new parent)", r, "setup.pasted")
+undo_ok("setup.pasted (a kept account under a new parent)", offers, "The list is back as it was before the paste")
+check("setup.pasted (a kept account under a new parent): the parent is gone and the account is back, byte for byte",
+      snap("gl_accounts") == before)
 
 # ---------- months.tidied ----------
 EARLY = db.shift_month(M, -2)

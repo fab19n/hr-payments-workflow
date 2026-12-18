@@ -442,19 +442,34 @@ def _rev_rows(c, off, rows):
 
 
 def _rev_pasted(c, off, rows):
-    """A pasted list put back through Setup's own edits: each record it added deleted again (refused when in use since), each
-    one it changed saved back to its values before, newest first."""
+    """A pasted list put back through Setup's own edits: each record it changed saved back to its values before, newest
+    first, then each one it added deleted again (refused when in use since). Saved back first, so no record kept still sits
+    under an account the paste added; and an added account is deleted before the added account it sits under, whatever
+    order the pasted rows came in (a child row may come before its parent's), as an account with one under it can't be
+    deleted."""
     tbl = off["refs"][0]["tbl"]
     kind = _kind_of(tbl)
     keys = list(dict.fromkeys(r["row_key"] for r in rows if r["tbl"] == tbl and r["op"] in ("insert", "update")))
+    added = {}
     for key in reversed(keys):
         before, after = _first_before(rows, tbl, key), _last_after(rows, tbl, key)
         if before is None:
-            masters.delete(c, kind, int(key))
+            added[key] = after or {}
         elif after is not None:
             changed = {k for k in before if before.get(k) != after.get(k)}
             if changed:
                 masters.update(c, kind, int(key), fields_from_row(kind, before, only=changed))
+    by_code = {img.get("code"): key for key, img in added.items() if img.get("code")}
+
+    def depth(key):
+        """How many added accounts the record sits under (0 for a record with no parent among them)."""
+        n, seen, img = 0, {key}, added[key]
+        while img.get("parent_code") in by_code and by_code[img["parent_code"]] not in seen:
+            seen.add(by_code[img["parent_code"]])
+            n, img = n + 1, added[by_code[img["parent_code"]]]
+        return n
+    for key in sorted(added, key=depth, reverse=True):  # the deepest first; otherwise newest first, as before (a stable sort)
+        masters.delete(c, kind, int(key))
 
 
 def _check_dated(c, off, rows):
