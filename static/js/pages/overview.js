@@ -72,7 +72,7 @@ const OV_CARDS = {
     sum: L => { const n = L.reduce((s, x) => s + x.n, 0), t = L.reduce((s, x) => s + x.t, 0); return { head: `${n} of ${t}`, bar: [n, t], note: t - n ? `${t - n} still to do` : "All done" }; } },
   due: { title: "Due and overdue", glyph: "ovClock", chip: "Today", empty: "Nothing due", open: "Open payments not paid", where: ", Payments, Payments register, Not paid",
     href: c => ovHref("entity", c.entity_id, { tab: "unpaid" }, c.link_month || state.month),
-    src: () => "Payments out not paid yet, as at today: what is overdue, and what falls due in the next 7 days, from every month still open.",
+    src: () => "Payments out not paid yet, as at today: what is overdue, and what falls due in the next 7 days, from every month still open. The link opens the oldest of those months; when they are in more than one month, each month has a link of its own.",
     get: c => {
       const n = c.overdue.n, n2 = c.soon.n, soon = n2 ? `${n2} due in the next ${c.days} days` : `nothing due in the next ${c.days} days`;
       const payN = (c.overdue.pay_n || 0) + (c.soon.pay_n || 0), zakatN = (c.overdue.zakat_n || 0) + (c.soon.zakat_n || 0);
@@ -262,6 +262,18 @@ function ovDueFigs(H) {
     ${left.length ? `<span class="ov-fine">Amounts leave out ${left.join(" and ")}.</span>` : ""}`;
 }
 
+// Due and overdue counts every open month, but the register shows one month at a time (review R57): when a company's count
+// spans more than one month, a link per month to its Not paid tab, oldest first, with how many each holds. With All
+// companies each such company's links are named by its code. Nothing when every count is in one month (the card's link
+// opens it).
+function ovDueMonths(cs, many) {
+  const lines = cs.filter(c => (c.months || []).length > 1).map(c => {
+    const links = c.months.map(m => `<a class="link" id="ov-due-m-${c.entity_id}-${esc(m.month)}" href="${esc(ovHref("entity", c.entity_id, { tab: "unpaid" }, m.month))}">${esc(monthName(m.month))}</a> (${m.n})`).join(", ");
+    return `<span class="ov-fine">${many ? `${esc(c.code)}: ` : "By month: "}${links}</span>`;
+  });
+  return lines.length ? `<div class="ov-due-months">${lines.join("")}</div>` : "";
+}
+
 // Whether a card has nothing to show: every company in view empty or zero.
 const ovNothing = (id, d) => d.companies.every(c => { const v = OV_CARDS[id].get(c); return v.empty || v.zero; });
 
@@ -316,7 +328,7 @@ function ovCalm(id, d, grouped) {
   let figs;
   if (none) figs = `<span class="ov-why">${esc(emptyText)}</span>${note("ov-lbl")}${warn}`;
   else if (item) figs = `<b class="ov-num ov-sm${tone}">${esc(H.head)}</b>${note("ov-why")}${tag}${warn}`;
-  else if (id === "due") figs = ovDueFigs(H);
+  else if (id === "due") figs = ovDueFigs(H) + ovDueMonths(cs, many);
   else if (id === "pl") figs = `<div>${H.label ? `<span class="ov-over${H.headTone === "bad" ? "" : " plain"}">${H.label}</span>` : ""}<b class="ov-big${tone}${ovLong(H.amt)}">${esc(H.amt)}</b>${note("ov-lbl ov-gap")}${warn}</div>`;
   else {
     const [done, total] = H.bar || [];

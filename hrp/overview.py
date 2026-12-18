@@ -141,7 +141,9 @@ def due(con, e, month, today):
     """Due and overdue, from today (not the month on show): payments out not paid yet that are overdue, and those that
     fall due in the next 7 days, each counted with what is still to pay per currency (as the Budget page has it as at
     today). Every open month counts (not filed, not before tracking). link_month: the month of the oldest of them, which
-    the card's link opens (the register's Not paid tab until To pay comes with slice 11). A payment of a pay type (a salary, a
+    the card's link opens (the register's Not paid tab until To pay comes with slice 11). months: every month the card
+    counts, oldest first, each with how many it counts there ([{month, n}]), so the card links to each (the register
+    shows one month at a time; review R57). A payment of a pay type (a salary, a
     director's allowance: budget.is_pay_payment, by its own type or its budget line's) is counted but never added to the amounts (pay_n), so no amount shown can be one
     person's pay. Nor is zakat (budget.is_zakat_payment, about 2.5% of pay, owner 4 December): counted apart (zakat_n),
     never in the amounts, or the amounts less the bills Next up names would give it back."""
@@ -149,7 +151,7 @@ def due(con, e, month, today):
     R = rulebook.get(con)
     over = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
     soon = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
-    first = None
+    first, months = None, {}
     for p in con.execute("""SELECT * FROM payments WHERE entity_id = ? AND direction = 'out' AND paid_date IS NULL
                             AND due_date <= ? ORDER BY due_date, id""", (e["id"], ahead)).fetchall():
         if db.before_tracking(e, p["month"]) or db.closed_at(con, e["id"], p["month"]):
@@ -157,6 +159,7 @@ def due(con, e, month, today):
         box = over if p["due_date"] < iso else soon
         box["n"] += 1
         first = first or p["month"]
+        months[p["month"]] = months.get(p["month"], 0) + 1
         if budget.is_pay_payment(con, R, p):
             box["pay_n"] += 1
             continue
@@ -166,7 +169,8 @@ def due(con, e, month, today):
         left = budget.payment_left(con, p, iso)
         if left is not None:
             box["sums"][p["currency"]] = round(box["sums"].get(p["currency"], 0) + left, 2)
-    return {"overdue": over, "soon": soon, "link_month": first, "days": DUE_AHEAD}
+    return {"overdue": over, "soon": soon, "link_month": first, "days": DUE_AHEAD,
+            "months": [{"month": m, "n": months[m]} for m in sorted(months)]}
 
 
 def funds(con, e, month, today):
