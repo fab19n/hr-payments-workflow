@@ -67,7 +67,8 @@ async function payrollDraw(page, main, checkId) {
       ${al.map(a => `<tr><td>${esc(a.heading)}</td><td>${allowTick(a, "epf", "EPF wages")}</td><td>${allowTick(a, "socso", "SOCSO, EIS and SKBBK wages")}</td>
         <td class="muted">${a.set ? `Set for ${code}${a.is_default ? " (the same as the default)" : ""}` : "The default"}</td></tr>`).join("")}
       </tbody></table></div></div>` : "";
-  const pay = rep ? `<div class="card"><h2>Amounts to pay · as the Summary has them</h2><div class="tbl-wrap"><table aria-label="Amounts to pay for ${label}, per person and per authority, from the Summary sheet"><thead><tr><th>Name</th><th>NRIC</th><th class="num">To pay</th>
+  const pay = rep ? `<div class="card"><h2>Amounts to pay · as the Summary has them</h2>
+      ${desktopNote("The amounts to pay", "The amounts to pay are a wide table, a column for each authority: it scrolls sideways in its own frame.")}<div class="tbl-wrap"><table aria-label="Amounts to pay for ${label}, per person and per authority, from the Summary sheet"><thead><tr><th>Name</th><th>NRIC</th><th class="num">To pay</th>
       ${rep.pay.authorities.map(a => `<th class="num">${esc(a)}</th>`).join("")}</tr></thead><tbody>
       ${rep.pay.people.map(p => `<tr><td>${esc(p.name)}</td><td class="mono">${esc(p.nric)}</td><td class="num">${sen2rm(p.to_pay)}</td>${rep.pay.authorities.map(a => `<td class="num">${sen2rm(p[a])}</td>`).join("")}</tr>`).join("")}
       <tr><td><b>Total</b></td><td></td><td class="num"><b>${sen2rm(rep.pay.totals.to_pay)}</b></td>${rep.pay.authorities.map(a => `<td class="num"><b>${sen2rm(rep.pay.totals[a])}</b></td>`).join("")}</tr>
