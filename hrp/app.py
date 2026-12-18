@@ -4412,8 +4412,9 @@ def backup_status():
     days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
     for x in b["recent"]:
         x["exists"] = _backup_on_pc(x["file"])
-    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged
-    gone = bool(last and last.get("entry") is not None and not _backup_on_pc(last.get("file")) and not last.get("copied_to"))
+    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged; an
+    # empty file counts as gone, as Next up has it (auditread.backup_missing, the one rule of the two)
+    gone = auditread.backup_missing(last)
     state = "never" if last is None else "gone" if gone else "today" if days <= 0 else "stale" if days >= every else "recent"
     return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,

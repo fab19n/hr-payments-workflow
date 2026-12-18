@@ -667,9 +667,14 @@ def _backup(con, today):
     day given). Any backup counts, encrypted or on this PC only (owner, 4 December), read from the audit trail's backup
     events (auditread.last_backup, which falls back to the activity log when the trail holds no backup at all), the one
     source the Backup page's status and the Audit pack's Next step read too. A backup known not to be encrypted says
-    "on this PC only"."""
+    "on this PC only". A backup whose file is gone (auditread.backup_missing: no longer in the backups folder on this PC, or
+    empty there, and never copied to a backup folder; review R28, owner 18 December) counts as no backup: the row always
+    shows and says the last backup file is missing."""
     end = f"{today.isoformat()}T23:59:59"
     newest = auditread.last_backup(con, upto=end)
+    if auditread.backup_missing(newest):
+        return [_row(13, None, None, f"Last backup file is missing (made {db.short_day(newest['at'][:10])}): make a new backup",
+                     None, P3, {"view": "settings"}, "backup")]
     last = newest["at"][:19] if newest else None
     if not last:
         return [_row(13, None, None, "Last backup: never", None, P3, {"view": "settings"}, "backup")]
