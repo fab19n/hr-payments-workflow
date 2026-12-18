@@ -3211,12 +3211,13 @@ def books_parties():
         return err("The overdue view is of customers, the due view of suppliers.")
     try:
         d_from, d_to = _books_period(c, eid)
-        out = receivables.balances(c, eid, d_from, d_to, side)
+        # The view is as at the To date given, else today: what the Overview's card counts as at, while the period's To
+        # stays the last day SQL's reports reach. Its rows are aged at that same day (review R52), so a row never reads
+        # Current where the card counts it older than 30 days.
+        as_at = (d_to if (request.args.get("to") or "").strip() else date.today().isoformat()) if which else None
+        out = receivables.balances(c, eid, d_from, d_to, side, age_at=as_at)
         out["has_books"] = books.has_books(c, eid)
         if which:
-            # as at the To date given, else today: what the Overview's card counts as at, while the period's To stays
-            # the last day SQL's reports reach (the balances and their ageing are at that)
-            as_at = d_to if (request.args.get("to") or "").strip() else date.today().isoformat()
             out["view"] = receivables.view(c, eid, side, as_at, ovcards.SUPPLIERS_AHEAD)
         return jsonify(out)
     except ValueError as ex:

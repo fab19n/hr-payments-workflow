@@ -127,7 +127,7 @@ function partiesHtml(d) {
   }
   return `${fsBanner(d.ties, d.ties === true ? "Ties to the control accounts" : d.ties === false ? "Doesn't tie to the control accounts" : "Not fully checked", d.text)}
     ${head}${strip}
-    <p class="note">Each amount is what is owed: ${sup ? "what the company owes the supplier" : "what the customer owes the company"}; a figure in brackets is the other way round. Invoiced is what the ${sup ? "purchase" : "sales"} book added, ${sup ? "paid" : "received"} what the bank book took off, other everything else (credit notes, journals). The ageing is at ${esc(fmtDate(d.to))}.</p>
+    <p class="note">Each amount is what is owed: ${sup ? "what the company owes the supplier" : "what the customer owes the company"}; a figure in brackets is the other way round. Invoiced is what the ${sup ? "purchase" : "sales"} book added, ${sup ? "paid" : "received"} what the bank book took off, other everything else (credit notes, journals). The ageing is at ${esc(fmtDate(d.aged_at || d.to))}${V && d.aged_at && d.aged_at !== d.to ? `, the day the card counts at` : ""}.</p>
     <p class="note">${esc(d.ageing_note)}</p>
     ${d.controls.map(ctl).join("")}
     ${bkNotes(d.notes)}`;

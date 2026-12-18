@@ -235,8 +235,9 @@ class _Parties:
                                "days": days, "bucket": bucket, "bucket_words": BUCKET_WORDS[bucket]})
         return {"closing_sen": closing, "credit": False, "items": open_items, "ageing": ageing}
 
-    def figures(self, code, d_from, d_to, side):
-        """One line of the list: opening, invoiced, received or paid, other and closing, in what is owed."""
+    def figures(self, code, d_from, d_to, side, age_at=None):
+        """One line of the list: opening, invoiced, received or paid, other and closing, in what is owed, aged at age_at
+        (default the To date)."""
         B, sign = self.B, SIGN[side]
         after = books._next(d_to)
         opening, closing = B.balance(code, d_from), B.closing(code, d_to)
@@ -262,7 +263,7 @@ class _Parties:
         if closing != opening + sign * (inv - got + other):
             row["notes"].append(f"A later opening kept for {code} says {_money(sign * closing)} at {books._dmy(d_to)}, but "
                                 f"the opening and the lines come to {_money(sign * opening + inv - got + other)}.")
-        ag = self.ageing(code, d_to, side)
+        ag = self.ageing(code, age_at or d_to, side)
         if ag is not None:
             row["credit"] = ag["credit"]
             row["ageing"] = ag["ageing"]
@@ -279,13 +280,15 @@ def _side_arg(side):
     return (side,)
 
 
-def balances(con, eid, d_from=None, d_to=None, side=None):
+def balances(con, eid, d_from=None, d_to=None, side=None, age_at=None):
     """Who owes what for a period (default: this financial year to date): per debtor or creditor control account, one
     line per customer's or supplier's code (and one for what the control account holds itself), with its opening,
     invoiced, received or paid, other and closing, and its ageing at the To date; the totals checked against the control
     account's figures in the trial balance with customers and suppliers added in. side: 'customers', 'suppliers' or
-    None for both. Amounts in sen, as what is owed. Returns {from, to, sides, controls: [{code, name, side, rows,
-    totals, tb, ties, text}], ties, text, ageing_note, notes}."""
+    None for both. age_at: the day the rows are aged at instead of the To date (the Customers overdue and Suppliers due
+    views: the day their card counts at, so a row never reads current where the card counts it overdue; review R52).
+    Amounts in sen, as what is owed. Returns {from, to, aged_at, sides, controls: [{code, name, side, rows, totals, tb,
+    ties, text}], ties, text, ageing_note, notes}."""
     P = _Parties(con, eid)
     B = P.B
     d_from, d_to = books._period_of(B, d_from, d_to)
@@ -299,7 +302,7 @@ def balances(con, eid, d_from=None, d_to=None, side=None):
         sign = SIGN[s]
         rows = []
         for code in [ctl] + [m for m in info["members"] if m != ctl]:
-            r = P.figures(code, d_from, d_to, s)
+            r = P.figures(code, d_from, d_to, s, age_at)
             keep = r["opening_sen"] is None or r["closing_sen"] is None or any(
                 r[k] for k in ("opening_sen", "invoiced_sen", "received_sen", "other_sen", "closing_sen"))
             if keep:
@@ -362,7 +365,7 @@ def balances(con, eid, d_from=None, d_to=None, side=None):
     if unnamed:
         notes.append(f"Not in Setup › Customers and suppliers, so named from the chart or the name SQL printed: {', '.join(unnamed)}.")
     notes += books._coverage_notes(con, B, d_from, d_to)
-    return {"from": d_from, "to": d_to, "sides": list(sides), "controls": controls, "ties": ties, "text": text,
+    return {"from": d_from, "to": d_to, "aged_at": age_at or d_to, "sides": list(sides), "controls": controls, "ties": ties, "text": text,
             "ageing_note": FIFO_NOTE, "buckets": [{"key": b, "words": BUCKET_WORDS[b]} for b in BUCKETS], "notes": notes}
 
 
