@@ -151,9 +151,10 @@ function menuFoldToggle(key) {
 
 // The menu as HTML: groups with their headings (Overview has none), items as links with their address, the page on show marked
 // aria-current, a number on each item that has Next up rows (the area's number shows on its heading only while the area is folded).
+// Each link's title is its full name, shown on hover, and a long name wraps to a second line rather than being cut off (review R56).
 function menuHtml() {
   const { e } = menuScope(), vis = menuVisible(e), counts = menuCounts(), cur = MENU_BY_VIEW[state.view], fold = menuFolded(), out = [];
-  const link = i => `<a class="nv${cur && cur.item === i ? " on" : ""}" href="${esc(menuHref(i))}" data-menu="${esc(i.page)}"${cur && cur.item === i ? ` aria-current="page"` : ""}>${icon(i.glyph)}<span>${esc(i.label)}</span>${menuBadge(i.page === "overview" ? counts.overview : counts.pages[i.page])}</a>`;
+  const link = i => `<a class="nv${cur && cur.item === i ? " on" : ""}" href="${esc(menuHref(i))}" data-menu="${esc(i.page)}" title="${esc(i.label)}"${cur && cur.item === i ? ` aria-current="page"` : ""}>${icon(i.glyph)}<span>${esc(i.label)}</span>${menuBadge(i.page === "overview" ? counts.overview : counts.pages[i.page])}</a>`;
   for (const g of MENU) {
     const items = g.items.filter(i => vis.has(i.page)), sub = g.sub ? g.sub.items.filter(i => vis.has(i.page)) : [];
     if (!items.length && !sub.length) continue;
