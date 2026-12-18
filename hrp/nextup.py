@@ -32,6 +32,8 @@ BACKED_UP = auditread.BACKED_UP  # how a backup is logged in the activity log (a
 # (hrp/pages.py) and AREA the menu area it is in. Rule 1, 2 and 10 are the monthly checklist's items (joiner and leaver filings
 # are on it, as design/canvas/Sidebar.dc.html counts them), 3, 4, 5 and 8 payments (the register), 15 the payroll check (HR),
 # 6 and 9 the bank, 7 the SQL import, 14 the statutory payables (Accounting), 11 and 12 the audit pack, 13 the backup (Admin).
+# A row whose Go opens another page than its rule's counts on that page's item instead (_page): rule 5's rows of payments to
+# pay by a day open the Budget, so they count on the Budget (review R58).
 AREAS = ("hr", "payments", "accounting", "admin")
 PAGE = {1: "payments/checklist", 2: "payments/checklist", 3: "payments/register", 4: "payments/register", 5: "payments/register",
         6: "accounting/bank", 7: "accounting/sql", 8: "payments/register", 9: "accounting/bank", 10: "payments/checklist",
@@ -134,8 +136,17 @@ def _said(con, ps, among, R):
     return db._listed(parts)
 
 
+# The menu item of the page a row's Go opens, where it isn't its rule's (PAGE).
+GO_PAGE = {"budget": "payments/budget"}
+
+
+def _page(rule, go):
+    return GO_PAGE.get(go.get("view")) or PAGE[rule]
+
+
 def _row(rule, e, month, text, due, priority, go, key, amount=None, currency=None):
-    return {"key": f"{rule}:{e['id'] if e else '-'}:{month or '-'}:{key}", "rule": rule, "area": AREA[rule], "page": PAGE[rule], "entity_id": e and e["id"],
+    page = _page(rule, go)
+    return {"key": f"{rule}:{e['id'] if e else '-'}:{month or '-'}:{key}", "rule": rule, "area": page.split("/")[0], "page": page, "entity_id": e and e["id"],
             "entity": e and e["code"], "month": month, "text": text, "due": due, "priority": priority,
             "amount": amount, "currency": currency if amount is not None else None,
             "go": dict(go, entity_id=e and e["id"], month=month)}
