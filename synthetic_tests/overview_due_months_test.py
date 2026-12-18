@@ -6,7 +6,8 @@ November's bills while its link opened October's list. Now the server gives the 
 with how many ([{month, n}]), and when they are more than one the card adds a link per month to that month's Not paid
 tab ("By month: October 2026 (1), November 2026 (2)"; with All companies, each company's line named by its code). A
 company whose count is in one month gets no such line: the card's link opens that month, as before. A filed month is not
-counted, so it has no link.
+counted, so it has no link. The card's own link opens the oldest month it counts, the first listed, even when a later
+month's payment falls due before an older month's (link_month was the month of the first by due date).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.overview_due_months_test
 """
@@ -33,6 +34,7 @@ config.SETTINGS_FILE = tmp / "settings.json"
 (tmp / "seed.json").write_text(json.dumps({"entities": [
     {"code": "QDM", "name": "Quillmere Duemonths Sdn Bhd", "uses_sql": False, "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-651"}]},
     {"code": "QDO", "name": "Quillmere Onemonth Sdn Bhd", "uses_sql": False, "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-652"}]},
+    {"code": "QDL", "name": "Quillmere Latedue Sdn Bhd", "uses_sql": False, "accounts": [{"label": "Main", "bank": "Sample Bank", "number": "000-653"}]},
 ]}), encoding="utf-8")
 
 failures = []
@@ -89,6 +91,8 @@ bill("QDM", "2026-10", "Sample Air Bill", 55, "2026-10-15")        # overdue
 bill("QDM", "2026-11", "Sample Talian Bill", 120, "2026-11-05")    # overdue
 bill("QDM", "2026-11", "Sample Sewa Bill", 900, "2026-11-22")      # due in the next 7 days
 bill("QDO", "2026-11", "Sample Kertas Bill", 70, "2026-11-10")     # one month only
+bill("QDL", "2026-11", "Sample Pagar Bill", 80, "2026-11-26")      # the older month, due later
+bill("QDL", "2026-12", "Sample Pintu Bill", 95, "2026-11-21")      # the later month, due first
 j("post", "/api/months/close", json={"entity_id": IDS["QDM"], "month": "2026-09", "closed": True})
 
 with db.connect() as c:
@@ -100,6 +104,10 @@ check("the card gives every month it counts, oldest first, with how many each ho
       dm.get("months") == [{"month": "2026-10", "n": 1}, {"month": "2026-11", "n": 2}], dm.get("months"))
 check("...a filed month is not among them", all(m["month"] != "2026-09" for m in dm.get("months") or []), dm.get("months"))
 check("...its link still opens the oldest month", dm["link_month"] == "2026-10", dm["link_month"])
+dl = by["QDL"]
+check("the link opens the oldest month counted, the first listed, though a later month's payment falls due first",
+      dl.get("months") == [{"month": "2026-11", "n": 1}, {"month": "2026-12", "n": 1}] and dl["link_month"] == "2026-11",
+      (dl.get("months"), dl["link_month"]))
 check("a company whose count is in one month gives that month alone", do.get("months") == [{"month": "2026-11", "n": 1}], do.get("months"))
 check("...the months are counts only, never an amount", all(set(m) == {"month", "n"} for x in both["companies"] for m in x.get("months") or []))
 

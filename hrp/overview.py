@@ -151,14 +151,13 @@ def due(con, e, month, today):
     R = rulebook.get(con)
     over = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
     soon = {"n": 0, "sums": {}, "pay_n": 0, "zakat_n": 0}
-    first, months = None, {}
+    months = {}
     for p in con.execute("""SELECT * FROM payments WHERE entity_id = ? AND direction = 'out' AND paid_date IS NULL
                             AND due_date <= ? ORDER BY due_date, id""", (e["id"], ahead)).fetchall():
         if db.before_tracking(e, p["month"]) or db.closed_at(con, e["id"], p["month"]):
             continue
         box = over if p["due_date"] < iso else soon
         box["n"] += 1
-        first = first or p["month"]
         months[p["month"]] = months.get(p["month"], 0) + 1
         if budget.is_pay_payment(con, R, p):
             box["pay_n"] += 1
@@ -169,7 +168,9 @@ def due(con, e, month, today):
         left = budget.payment_left(con, p, iso)
         if left is not None:
             box["sums"][p["currency"]] = round(box["sums"].get(p["currency"], 0) + left, 2)
-    return {"overdue": over, "soon": soon, "link_month": first, "days": DUE_AHEAD,
+    # the oldest month counted, the first of months (not the month of the first payment by due date: a later month's
+    # bill may fall due before an older month's, review R57 follow-up)
+    return {"overdue": over, "soon": soon, "link_month": min(months) if months else None, "days": DUE_AHEAD,
             "months": [{"month": m, "n": months[m]} for m in sorted(months)]}
 
 
