@@ -1438,6 +1438,10 @@ def upload():
         if not same or old["replaced_by"] is not None or old["removed_at"] is not None:
             return err("The document to replace isn't a current document of this payment or checklist item, so nothing "
                        "was uploaded. Close this and try again from the document's own row.")
+        # Replacing takes the old document off as Remove does, so it is refused in a filed month as Remove is (batch 7 A5).
+        if db.closed_at(c, owner["entity_id"], owner["month"]):
+            return err(f"{db.month_label(owner['month'])} is filed: reopen it on the Monthly checklist to replace this "
+                       "document. Nothing was uploaded.", 409)
     try:
         did = store(c, entity=e, month=owner["month"], folder=folder, doc_type=doc_type, filename=f.filename, data=f.read(),
                     payment_id=pid, task_id=tid, note=request.form.get("note"))

@@ -7,6 +7,9 @@ audit pack filed for that month. Now, for every company (kept in SQL Account or 
 2. Adding a document there still works.
 3. Once the month is reopened it can be removed as before.
 4. A document of an open month is removed as before.
+5. Replacing a document in a filed month (Upload with replaces, which takes the old one off as Remove does) is refused
+   too: "<Month YYYY> is filed: reopen it on the Monthly checklist to replace this document. Nothing was uploaded."
+   Nothing is stored and the old document stays; once reopened it can be replaced as before (review F2).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.filed_document_remove_test
 """
@@ -58,10 +61,14 @@ def call(method, path, **kw):
 
 
 def upload(name, **owner):
-    s, j = call("post", "/api/upload", data={"file": (io.BytesIO(PDF + name.encode() + b"\n%%EOF\n"), name), "doc_type": "other",
-                                             **{k: str(v) for k, v in owner.items()}}, content_type="multipart/form-data")
+    s, j = send(name, **owner)
     assert s == 200, (s, j)
     return j["id"]
+
+
+def send(name, **owner):
+    return call("post", "/api/upload", data={"file": (io.BytesIO(PDF + name.encode() + b"\n%%EOF\n"), name), "doc_type": "other",
+                                             **{k: str(v) for k, v in owner.items()}}, content_type="multipart/form-data")
 
 
 def removed(did):
@@ -90,6 +97,17 @@ for code in ("EXR", "EXT"):
     check(f"{code}: ...and a checklist item's", s == 409 and j.get("error") == WORDS, (s, j))
     check(f"{code}: ...and nothing changed", not removed(on_pay) and not removed(on_task))
 
+    # ---------- 5. replacing is refused too ----------
+    count = len(q("SELECT id FROM documents"))
+    s, j = send("replacement.pdf", payment_id=pid, replaces=on_pay)
+    check(f"{code}: replacing a payment's document in the filed month is refused", s == 409 and j.get("error") ==
+          "October 2026 is filed: reopen it on the Monthly checklist to replace this document. Nothing was uploaded.", (s, j))
+    s, j = send("replacement.pdf", task_id=tid, replaces=on_task)
+    check(f"{code}: ...and a checklist item's", s == 409, (s, j))
+    old = q("SELECT replaced_by, removed_at FROM documents WHERE id IN (?, ?)", (on_pay, on_task))
+    check(f"{code}: ...and nothing was stored or taken off", len(q("SELECT id FROM documents")) == count
+          and all(r == {"replaced_by": None, "removed_at": None} for r in old), old)
+
     # ---------- 2. adding still works ----------
     check(f"{code}: a document can still be added in the filed month", upload("second.pdf", payment_id=pid) > 0)
 
@@ -102,4 +120,8 @@ for code in ("EXR", "EXT"):
     s1 = call("post", f"/api/documents/{on_pay}/remove", json={})[0]
     s2 = call("post", f"/api/documents/{on_task}/remove", json={})[0]
     check(f"{code}: once reopened, both are removed as before", s1 == s2 == 200 and removed(on_pay) and removed(on_task), (s1, s2))
+    extra = upload("extra.pdf", payment_id=pid)
+    s, j = send("replacement.pdf", payment_id=pid, replaces=extra)
+    check(f"{code}: ...and a document can be replaced as before", s == 200
+          and q("SELECT replaced_by FROM documents WHERE id = ?", (extra,))[0]["replaced_by"] == j.get("id"), (s, j))
 print("All filed document removal checks passed.")

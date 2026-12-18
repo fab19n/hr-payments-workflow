@@ -296,8 +296,8 @@ buffer have no Undo: change them back by hand.
    Pick or drop several files at once; each is kept as its own document (several transfer slips for one payment, say).
    Replace asks first. Each **＋** on a checklist item uploads that document; a checklist document can also be removed
    (the file stays on this PC, out of the audit pack). In a month marked as filed no document of a payment or checklist
-   item can be removed, for any company ("October 2026 is filed: reopen it on the Monthly checklist to remove this
-   document."); once the month is reopened it can. Checklist items the records can show tick themselves and say why:
+   item can be removed or replaced, for any company ("October 2026 is filed: reopen it on the Monthly checklist to remove
+   this document.", or "... to replace this document. Nothing was uploaded."); once the month is reopened it can. Checklist items the records can show tick themselves and say why:
    the bank statements imported for every account (and, for the reconciliation, balancing with every line explained and
    the reconciliation filed), a PV in SQL for each salary, each fund receipt's OR and validated e-Invoices for the month
    that add up to what was received, KWSP / PERKESO / PCB paid or their
