@@ -23,7 +23,9 @@ How it works:
 
 A bank statement imported, and one removed (review R31, stmtremove.py), are offered too: the import is taken back as
 Remove statement would take it (the months it set up stay set up), and a removal is put back row by row from the trail.
-A book opening removed (review R35) is put back as it was, refused as the removal would be.
+A book opening removed (review R35) is put back as it was, refused as the removal would be. A payroll allowance setting
+changed (review R14) is put back as it was (a heading set for the first time goes back to its default), and the month's
+workbook the change checked again is checked again with it.
 
 Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
 sign-off, imports other than a bank statement's, backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
@@ -391,6 +393,24 @@ def _rev_opening(c, off, rows):
               (img["account_id"], img["month"], img["amount"], img["set_at"]))
 
 
+def _rev_allowance(c, off, rows):
+    """A payroll allowance setting (review R14) put back as it was, through payrollcheck's own put back, and the month's
+    latest workbook the change checked again checked again with it, so the findings shown follow the setting. A month
+    filed since is refused before this (_filed: the check the change kept names its month)."""
+    from . import payrollcheck
+    key = _ref(off, "payroll_allowances")["key"]
+    payrollcheck.put_back_allowance(c, int(key), _first_before(rows, "payroll_allowances", key))
+    for r in rows:
+        img = _img(r["after"]) if r["tbl"] == "payroll_checks" and r["op"] == "insert" else None
+        ent = img and c.execute("SELECT * FROM entities WHERE id = ?", (img["entity_id"],)).fetchone()
+        if ent:
+            try:
+                payrollcheck.recheck(c, ent, img["month"], "which allowances count as wages")
+            except ValueError as x:  # payrollcheck.Refused: the filed workbook can't be read now
+                raise Refused(f"{x} {NOTHING}")
+            break
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -444,6 +464,10 @@ KINDS = {
     "statement.removed": _k("statement removed", ALL, ALL, _rev_removed, check=_statement_month),
     # A book opening removed (review R35): put back with the amount and the day it was typed.
     "opening.removed": _k("book opening removed", ("book_openings",), ("book_openings",), _rev_opening),
+    # A payroll allowance setting changed (review R14), with the month's workbook checked again by the same save: the setting
+    # is put back and watched; the newer check stays listed (a check is never removed) and the workbook is checked again.
+    "payroll.allowance": _k("payroll allowance setting changed", ("payroll_allowances", "payroll_checks"), ("payroll_allowances",),
+                            _rev_allowance, own=True),
 }
 
 

@@ -22,6 +22,15 @@ What it checks:
 - EPF, SOCSO, EIS and SKBBK (Lindung 24 Jam) against the rates and bands in RATES. PCB amounts are not checked: they
   need each person's tax details, which payroll will hold once it is built into this app.
 
+Allowances (review R14): every column whose heading names an allowance is read on its own, by its heading as written
+("Transport Allowance", "Fixed Allowance"), on the payslips and the Summary alike. Sums that take the allowance (net pay,
+the Summary's TOTAL, the year to date) take all of them added up. Whether each counts as wages for EPF, and for SOCSO,
+EIS and SKBBK, is the company's setting by heading (payroll_allowances, the Payroll check page), else allowance_default:
+a transport or travelling allowance is left out, every other counted. The wages used are named on each statutory line.
+A column adding the others up ("Total Allowance") is their total (allow_split): those sums take it in place of them and
+it is never wages. The monthly table's allowance columns are paired with the pay row's by heading, else left to right
+(_pair_allow); a column headed only "Allowance" where the workbook names one allowance elsewhere is that allowance.
+
 The workbook is uploaded as the month's payroll document (doc type "payroll") and each check is kept in
 payroll_checks, so a corrected file checked again leaves the earlier results listed as earlier versions. A report
 never holds an IC number in full: only the last 4 characters are kept (mask).
@@ -58,8 +67,8 @@ RATES = {
     "as_at": "Nov 2026",
     # EPF: the contribution is the rate times the UPPER limit of the wage band, rounded up to the next ringgit. Wages
     # up to RM 5,000 go in RM 20 bands, above it in RM 100 bands, above RM 20,000 the wage itself. Employer 13% on
-    # wages up to RM 5,000, 12% above. Aged 60 and over (Malaysian citizens): employee 0%, employer 4%. EPF wages for
-    # this company are the basic pay (the transport allowance isn't EPF wages).
+    # wages up to RM 5,000, 12% above. Aged 60 and over (Malaysian citizens): employee 0%, employer 4%. EPF wages are
+    # the basic pay and each allowance counted as EPF wages (review R14: allowance_default, the company's setting).
     "epf": {"from": "2024-10", "employee": 11, "employer_low": 13, "employer_high": 12, "low_upto": 500000,
             "employee_60": 0, "employer_60": 4, "band_low": 2000, "band_high": 10000, "exact_above": 2000000},
     # EPF for a foreign worker (not a Malaysian citizen or permanent resident), compulsory on wages from October 2025:
@@ -139,6 +148,105 @@ def squash(s):
     at the end. 'Month ：' -> 'month', 'D E D U C T I O N' -> 'deduction', 'Basic \\nSalary' -> 'basicsalary'."""
     s = unicodedata.normalize("NFKC", str(s)).lower()
     return re.sub(r"\s+", "", s).rstrip(":").strip()
+
+
+# ---------- allowances as wages (review R14) ----------
+
+ALLOW = "a:"  # an allowance column's key: ALLOW + allowance_key(its heading), one key per heading
+
+
+def allowance_key(heading):
+    """An allowance heading as its setting is kept and compared: case, spaces and punctuation ignored."""
+    return re.sub(r"[\W_]+", "", squash(heading))
+
+
+def is_allow(k):
+    return isinstance(k, str) and k.startswith(ALLOW)
+
+
+def allow_split(keys):
+    """(the allowance columns, the column that adds them up or None), of allowance column keys left to right. A heading
+    naming a total ("Total Allowance") beside other allowance columns adds them up: it isn't an allowance of its own, so
+    it is never wages and never added in again; a sum that takes "the allowance" takes it instead of the others."""
+    keys = list(keys)
+    totals = [k for k in keys if "total" in k[len(ALLOW):]]
+    if totals and len(totals) < len(keys):
+        return [k for k in keys if k not in totals], totals[0]
+    return keys, None
+
+
+GENERIC_ALLOW = ("allowance", "allowances")  # a heading saying only "Allowance": which allowance it is, it doesn't say
+
+
+def _pair_allow(a_cols, b_cols):
+    """The allowance columns of two tables of one payslip (the pay table's and the monthly table's: {key: col}) paired
+    up as [(a key, b key)]: the same heading first, then what is left left to right when as many are left on each (one
+    table's "Transport Allowance" is the other's "Allowance"), and each table's total column with the other's."""
+    a_parts, a_tot = allow_split(sorted((k for k in a_cols if is_allow(k)), key=a_cols.get))
+    b_parts, b_tot = allow_split(sorted((k for k in b_cols if is_allow(k)), key=b_cols.get))
+    pairs = [(k, k) for k in a_parts if k in b_parts]
+    a_left = [k for k in a_parts if k not in b_parts]
+    b_left = [k for k in b_parts if k not in a_parts]
+    if len(a_left) == len(b_left):
+        pairs += list(zip(a_left, b_left))
+    if a_tot and b_tot:
+        pairs.append((a_tot, b_tot))
+    return pairs
+
+
+def heading_text(v):
+    """A heading as written in the workbook, its line breaks and runs of spaces made one space."""
+    return " ".join(str(v or "").split())
+
+
+def allowance_default(heading):
+    """Whether an allowance no one has set for the company counts as wages: (EPF wages, SOCSO, EIS and SKBBK wages).
+    A transport or travelling allowance is left out of both: the Employees Provident Fund Act 1991 s.2 leaves "any
+    travelling allowance or the value of any travelling concession" out of wages, and the Employees' Social Security
+    Act 1969 s.2 leaves "any travelling allowance or the value of any travelling concession" out of its wages, which
+    EIS (Employment Insurance System Act 2017 s.2, the same words) and SKBBK (under the 1969 Act) take too. Every other
+    allowance counts in both. Only the heading's words decide; whatever a company pays is set on the Payroll check page."""
+    k = allowance_key(heading)
+    travel = "transport" in k or "travel" in k
+    return (not travel, not travel)
+
+
+def allowance_rules(found, settings):
+    """{key: {heading, epf, socso, set}} for the allowance headings found ({column key: heading as written}), each by
+    the company's setting ({heading key: {epf, socso}}, allowance_settings) or else allowance_default."""
+    out = {}
+    for k, h in found.items():
+        s = settings.get(k[len(ALLOW):]) if settings else None
+        epf, socso = (s["epf"], s["socso"]) if s else allowance_default(h)
+        out[k] = {"heading": h, "epf": bool(epf), "socso": bool(socso), "set": bool(s)}
+    return out
+
+
+def _wage(p, kind):
+    """The wages a contribution is worked out on (kind "epf", or "socso" for SOCSO, EIS and SKBBK): (sen, parts), parts
+    [(heading, amount)] the allowances counted as those wages that are paid this month."""
+    pay = p["pay"]
+    parts = [(p["labels"][a], pay.get(a)) for a in p.get("counted", {}).get(kind, ()) if pay.get(a)]
+    return sen(pay["basic"]) + sum(sen(v) for _, v in parts), parts
+
+
+def _wage_words(name, wage, basic, parts):
+    """'wages of RM 2,000.00' with no allowance counted, as before; else 'EPF wages of RM 2,300.00 (basic RM 2,000.00
+    + Fixed Allowance RM 300.00)'."""
+    if not parts:
+        return f"wages of {rm(basic)}"
+    return (f"{name} wages of {rm_sen(wage)} (basic {rm(basic)} + " + " + ".join(f"{h} {rm(v)}" for h, v in parts) + ")")
+
+
+def _figs(cols):
+    """The figures of FIGURES found in cols, each allowance column in the place of "allowance", left to right."""
+    out = []
+    for k in FIGURES:
+        if k == "allowance":
+            out += sorted((x for x in cols if is_allow(x)), key=cols.get)
+        elif k in cols:
+            out.append(k)
+    return out
 
 
 def sen(v):
@@ -462,9 +570,10 @@ def open_workbook(data, filename=None):
 
 # ---------- one person's sheet (the payslip) ----------
 
-def _columns(texts, r, c_first):
+def _columns(texts, r, c_first, sh=None, names=None):
     """The figures' columns under a pay heading row r (and its sub-headings in row r + 1), from the Basic Salary
-    column c_first on: {key: col}."""
+    column c_first on: {key: col}. Each allowance column has a key of its own (ALLOW + its heading's key); names, when
+    given, gets its heading as written."""
     heads = {c: t for (rr, c), t in texts.items() if rr == r and c >= c_first}
     subs = {c: t for (rr, c), t in texts.items() if rr == r + 1 and c >= c_first}
     cols = {"basic": c_first}
@@ -473,7 +582,10 @@ def _columns(texts, r, c_first):
         if t.startswith("totaldeduction"):
             cols["total_ded"] = c
         elif "allowance" in t:
-            cols["allowance"] = c
+            k = ALLOW + allowance_key(t)
+            cols.setdefault(k, c)
+            if names is not None:
+                names.setdefault(k, heading_text(sh.text(r, c) if sh else None) or t)
         elif t.startswith("netpay"):
             cols["net"] = c
     for c, t in sorted(subs.items()):
@@ -521,8 +633,10 @@ def read_person(sh):
         p["name"] = p["name"].strip()
     if p.get("nric") is not None:
         p["nric"] = str(p["nric"]).strip()
-    cols = _columns(T, hr, hc)
+    names = {}
+    cols = _columns(T, hr, hc, sh, names)
     p["cols"] = cols
+    p["allow"], p["allow_total"] = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
     pay_row = None
     for r in range(hr + 2, hr + 10):
         if sh.filled(r, hc) and (sh.num(r, hc) is not None or sh.formula(r, hc) or sh.error(r, hc)):
@@ -532,6 +646,10 @@ def read_person(sh):
         return None
     p["pay_row"] = pay_row
     p["pay"] = {k: sh.num(pay_row, c) for k, c in cols.items()}
+    if p["allow_total"]:  # the column that adds them up, for every sum that takes "the allowance"
+        p["pay"]["allowance"] = p["pay"][p["allow_total"]]
+    elif p["allow"]:  # else the allowances added up
+        p["pay"]["allowance"] = sum(p["pay"][k] or 0 for k in p["allow"])
     # Insurance: only on some sheets, its amount under the heading.
     ins = next(((r, c) for (r, c), t in T.items() if t == "insurance" and (table_head is None or r < table_head[0])), None)
     p["insurance"], p["insurance_cell"] = 0.0, None
@@ -543,6 +661,8 @@ def read_person(sh):
     p["pay"]["insurance"] = p["insurance"]
     # The pay row's figures (and the insurance amount) showing an Excel error: not 0, so nothing is compared with them.
     p["bad"] = {k for k, c in cols.items() if sh.error(pay_row, c)}
+    if p["bad"] & {*p["allow"], p["allow_total"]}:
+        p["bad"].add("allowance")
     if p["insurance_cell"] and sh.error(*p["insurance_cell"]):
         p["bad"].add("insurance")
     # The monthly table.
@@ -550,7 +670,7 @@ def read_person(sh):
     if table_head:
         tr, tc = table_head
         mcol = max(c for (r, c), t in T.items() if r == tr and c < tc and t == "month")
-        tcols = _columns(T, tr, tc)
+        tcols = _columns(T, tr, tc, sh, names)
         months, total_row = {}, None
         for r in range(tr + 1, tr + 30):
             w = month_word(sh.text(r, mcol) or "")
@@ -584,14 +704,18 @@ def read_person(sh):
         ytd = {"row": yr, "label_col": yc, "value_col": vcol, "lines": [
             {"key": k, "row": r, "label": lab, "cell": (r, vcol)} for k, r, lab in lines]}
     p["ytd"] = ytd
+    p["names"] = names
+    p["labels"] = {**LABEL, **names}
     return p
 
 
 # ---------- the Summary ----------
 
 def read_summary(sh):
-    """The Summary as {month, head_row, cols: {key: col}, rows: [row numbers], total_row}; None when it has no
-    NAME and Basic headings."""
+    """The Summary as {month, head_row, cols: {key: col}, rows: [row numbers], total_row, allow, labels, linked,
+    sums, sums_words}; None when it has no NAME and Basic headings. Each allowance column has a key of its own (allow,
+    left to right; labels names it as written), linked to the payslip's column of the same heading, and the TOTAL to
+    pay adds them all."""
     T = sh.texts()
     hr = next((r for (r, c), t in sorted(T.items()) if t == "name" and any(rr == r and tt == "basic" for (rr, _), tt in T.items())), None)
     if hr is None:
@@ -600,7 +724,12 @@ def read_summary(sh):
     subs = {c: t for (r, c), t in T.items() if r == hr + 1}
     groups = {"deduction": ("", {"epf", "socso", "eis", "skbbk", "pcb", "total"}),
               "employer": ("er_", {"epf", "socso", "eis"}), "total": ("tot_", {"epf", "socso", "eis", "skbbk"})}
-    cols = {}
+    cols, names = {}, {}
+
+    def allowance(c, r):
+        k = ALLOW + allowance_key(sh.text(r, c) or "")
+        names.setdefault(k, heading_text(sh.text(r, c)))
+        return k
     hcols = sorted(heads)
     taken = set()
     for i, hc in enumerate(hcols):
@@ -626,14 +755,14 @@ def read_summary(sh):
             continue
         key = ("no" if t in ("no.", "no") else "name" if t == "name" else "nric" if t.startswith("nric")
                else "basic" if t == "basic" else "net" if t == "net" else "insurance" if t.startswith("insurance")
-               else "allowance" if "allowance" in t else "pay_total" if t == "total" else None)
+               else allowance(hc, hr) if "allowance" in t else "pay_total" if t == "total" else None)
         if key:
             cols.setdefault(key, hc)
     # A single heading written in the second heading row only.
     for c, t in subs.items():
         if c in taken or c in heads:
             continue
-        key = ("net" if t == "net" else "insurance" if t.startswith("insurance") else "allowance" if "allowance" in t
+        key = ("net" if t == "net" else "insurance" if t.startswith("insurance") else allowance(c, hr + 1) if "allowance" in t
                else None)
         if key:
             cols.setdefault(key, c)
@@ -652,7 +781,18 @@ def read_summary(sh):
             month = month_of_text(sh.text(r, c))
             if month:
                 break
-    return {"month": month, "head_row": hr, "cols": cols, "rows": rows, "total_row": total_row}
+    allow, allow_total = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
+    names = {k: names[k] for k in (*allow, *([allow_total] if allow_total else []))}
+    linked = {k: v for k, v in LINKED.items() if k != "allowance"}
+    linked.update({k: k for k in names})
+    sums, words = dict(SUMS), dict(SUMS_WORDS)
+    took = [allow_total] if allow_total else allow  # a column adding the allowances up stands for them (allow_split)
+    if took:  # with no allowance column the TOTAL isn't worked out again, as before
+        sums["pay_total"] = (("net", "insurance", *took), ())
+        words["pay_total"] = "Net + Insurance Premium + " + " + ".join(names[k] for k in took)
+    return {"month": month, "head_row": hr, "cols": cols, "rows": rows, "total_row": total_row, "allow": allow,
+            "allow_total": allow_total,
+            "names": names, "labels": {**SUMMARY_LABEL, **names}, "linked": linked, "sums": sums, "sums_words": words}
 
 
 # ---------- the check ----------
@@ -674,9 +814,10 @@ def _ref_name(ref):
     return f"{q}!{ref['col']}{ref['row']}" if sheet else f"{ref['col']}{ref['row']}"
 
 
-def check(data, month=None, filename=None, foreign=()):
+def check(data, month=None, filename=None, foreign=(), allowances=None):
     """Reads the workbook (bytes) and checks it for the payroll month chosen (2026-10). foreign: the person keys
-    (person_key) marked foreign workers for the company (foreign_keys). Returns the report (see report_of); Refused
+    (person_key) marked foreign workers for the company (foreign_keys); allowances: the company's allowance settings
+    (allowance_settings), a heading not in them taken by allowance_default. Returns the report (see report_of); Refused
     with a sentence when it can't be checked."""
     chosen = month
     wf, wv, books = open_workbook(data, filename)
@@ -722,6 +863,27 @@ def check(data, month=None, filename=None, foreign=()):
         F.add("workbook_month", "fix", "Summary", summary_sheet.title, None,
               f"The workbook is for {label_month(wb_month)}, but this is the check for {label_month(month)}.",
               f"Upload {label_month(month)}'s workbook, or choose {label_month(wb_month)} at the top of the page.")
+    # Which allowances count as wages (review R14): the company's setting by heading, else the default.
+    found = {}
+    for p in people.values():
+        for k in p["allow"]:
+            found.setdefault(k, p["names"][k])
+    for k in S["allow"]:
+        found.setdefault(k, S["names"][k])
+    # A column headed only "Allowance" where the workbook names one allowance elsewhere (the Summary's "Transport
+    # Allowance" over the payslips' "Allowance", or the other way round) is that allowance, and takes its setting:
+    # alone on each sheet it is on, and the only other allowance heading in the workbook.
+    named = [k for k in found if k[len(ALLOW):] not in GENERIC_ALLOW]
+    alias = {}
+    if len(named) == 1:
+        for k in found:
+            if (k != named[0] and all(len(p["allow"]) == 1 for p in people.values() if k in p["allow"])
+                    and (k not in S["allow"] or len(S["allow"]) == 1)):
+                alias[k] = named[0]
+    rules = allowance_rules({k: h for k, h in found.items() if k not in alias}, allowances or {})
+    takes = {**rules, **{k: rules[v] for k, v in alias.items()}}
+    for p in people.values():
+        p["counted"] = {w: [k for k in p["allow"] if takes[k][w]] for w in ("epf", "socso")}
     # Each payslip is compared with the workbook's own month (what the Summary says), else the month chosen.
     month = wb_month or month
     for p in people.values():
@@ -732,7 +894,19 @@ def check(data, month=None, filename=None, foreign=()):
           "PCB amounts themselves are not checked (they need the details payroll will hold). Only each payslip's "
           "year-to-date PCB is checked against its monthly table.",
           "Check each PCB on LHDN's calculator as before.")
-    return report_of(F, people, info, rows, S, chosen or month, wb_month, books)
+    unset = [r for r in rules.values() if not r["set"]]
+    if unset:
+        F.add("allowance_unset", "note", "", None, None,
+              "; ".join(f"{r['heading']} " + ("counted as wages for EPF and SOCSO, EIS and SKBBK" if r["epf"] and r["socso"]
+                                              else "left out of wages for EPF and SOCSO, EIS and SKBBK" if not (r["epf"] or r["socso"])
+                                              else f"counted as wages for {'EPF' if r['epf'] else 'SOCSO, EIS and SKBBK'} only")
+                        for r in unset) + ": change it on this page if not.",
+              "Nothing to do if that is right. Else tick or untick it under Allowances as wages on this page: the "
+              "workbook is checked again with it, and every month checked from then on uses it.")
+    rep = report_of(F, people, info, rows, S, chosen or month, wb_month, books)
+    rep["allowances"] = [{"key": k[len(ALLOW):], "heading": r["heading"], "epf": r["epf"], "socso": r["socso"], "set": r["set"]}
+                         for k, r in rules.items()]
+    return rep
 
 
 def _book_name(books, n):
@@ -743,13 +917,14 @@ def _payslip_external(p, month, books, F):
     """Figures on a payslip that come from another workbook: the pay row, the insurance amount, this month's row of
     the monthly table and the year-to-date box. One finding names every such cell and the other file."""
     sh, s = p["sh"], p["sheet"]
-    places = [(p["pay_row"], c, LABEL.get(k, k)) for k, c in p["cols"].items()]
+    lab = p["labels"]
+    places = [(p["pay_row"], c, lab.get(k, k)) for k, c in p["cols"].items()]
     if p["insurance_cell"]:
         places.append((p["insurance_cell"][0], p["insurance_cell"][1], LABEL["insurance"]))
     t = p["table"]
     if t and month and int(month[5:7]) in t["months"]:
         mr = t["months"][int(month[5:7])]
-        places += [(mr, c, f"the monthly table's {label_month(month)} {LABEL.get(k, k)}") for k, c in t["cols"].items()]
+        places += [(mr, c, f"the monthly table's {label_month(month)} {lab.get(k, k)}") for k, c in t["cols"].items()]
     if p["ytd"]:
         places += [(ln["cell"][0], ln["cell"][1], f"year-to-date {ln['label']}") for ln in p["ytd"]["lines"]]
     hits, seen = [], set()
@@ -799,7 +974,7 @@ def _person_checks(p, month, F, books=None):
         F.add("columns_missing", "check", g, s, cell_name(cols["basic"], p["head_row"]),
               f"These pay table headings weren't found: {', '.join(missing)}, so those figures weren't checked.",
               "Keep the payslip's headings as on the other sheets.")
-    no_pay = not bad_pay and all(not (pay.get(k) or 0) for k in FIGURES if k in cols)
+    no_pay = not bad_pay and all(not (pay.get(k) or 0) for k in _figs(cols))
     ytd_total = 0.0
     if p["ytd"]:
         ytd_total = sum(abs(sh.num(*ln["cell"]) or 0) for ln in p["ytd"]["lines"])
@@ -817,6 +992,13 @@ def _person_checks(p, month, F, books=None):
             F.add("pay_row_sum", "fix", g, s, cell("total_ded"),
                   f"Total deduction is {rm(pay['total_ded'])} but the deductions beside it add up to {rm(sum(parts))}.",
                   "Total deduction should be the sum of EPF, SOCSO, EIS, SKBBK and PCB.", sum(parts))
+    tot = p.get("allow_total")
+    if not no_pay and tot and not bad_pay & {tot, *p["allow"]}:
+        parts = sum(pay.get(k) or 0 for k in p["allow"])
+        if _differs(pay[tot], parts):
+            F.add("pay_row_sum", "fix", g, s, cell(tot),
+                  f"{p['labels'][tot]} is {rm(pay[tot])} but the allowances beside it add up to {rm(parts)}.",
+                  f"{p['labels'][tot]} should be the sum of " + ", ".join(p["labels"][k] for k in p["allow"]) + ".", parts)
     if (not no_pay and all(k in cols for k in ("basic", "total_ded", "net"))
             and not bad_pay & {"basic", "total_ded", "allowance", "net"}):
         want = (pay["basic"] or 0) - (pay["total_ded"] or 0) + (pay.get("allowance") or 0)
@@ -828,17 +1010,22 @@ def _person_checks(p, month, F, books=None):
     t = p["table"]
     if t and month and int(month[5:7]) in t["months"]:
         mr = t["months"][int(month[5:7])]
-        bad = [(k, sh.num(mr, t["cols"][k]), pay.get(k)) for k in FIGURES if k in t["cols"] and k in cols
-               and k not in bad_pay and not sh.error(mr, t["cols"][k]) and _differs(sh.num(mr, t["cols"][k]), pay.get(k))]
+        # Each pay-row figure with the table's column of the same heading; an allowance with the table's allowance
+        # column even when the two are headed differently ("Transport Allowance" over the pay row, "Allowance" in the
+        # table), as when both were read as the one allowance (review R14).
+        allow_pairs = dict(_pair_allow(cols, t["cols"]))
+        pairs = [(k, allow_pairs.get(k) if is_allow(k) else k) for k in _figs(cols)]
+        bad = [(k, tk, sh.num(mr, t["cols"][tk]), pay.get(k)) for k, tk in pairs if tk in t["cols"]
+               and k not in bad_pay and not sh.error(mr, t["cols"][tk]) and _differs(sh.num(mr, t["cols"][tk]), pay.get(k))]
         if bad:
-            k0 = bad[0][0]
+            k0 = bad[0][1]
             F.add("month_row", "fix", g, s, cell_name(t["cols"][k0], mr),
                   f"The monthly table's {label_month(month)} row differs from the pay row: "
-                  + "; ".join(f"{LABEL[k]} {rm(a)} in the table, {rm(b)} on the pay row" for k, a, b in bad) + ".",
+                  + "; ".join(f"{p['labels'][k]} {rm(a)} in the table, {rm(b)} on the pay row" for k, _, a, b in bad) + ".",
                   "Link the month's row to the pay row (=C17 and so on), so the year-to-date figures include this month. "
                   "Earlier months must be typed figures, not links. If the pay row already holds the next month, change "
                   "the workbook's month first.",
-                  bad[0][2], [cell_name(t["cols"][k], mr) for k, _, _ in bad])
+                  bad[0][3], [cell_name(t["cols"][tk], mr) for _, tk, _, _ in bad])
     elif t and month:
         F.add("month_row", "check", g, s, None, f"No {label_month(month)} row was found in the monthly table.",
               "Keep the table's month rows JAN to DEC.")
@@ -867,10 +1054,10 @@ def _payslip_errors(p, F):
     """Excel errors in the cells of a payslip the check reads: the name, NRIC and month, the pay row and insurance
     amount, the year-to-date box with its own check cells, and the monthly table's month names, months and Total. One
     finding."""
-    sh, s, t, y = p["sh"], p["sheet"], p["table"], p["ytd"]
+    sh, s, t, y, lab = p["sh"], p["sheet"], p["table"], p["ytd"], p["labels"]
     places = [(*p[key + "_at"], what) for key, what in (("name", "name"), ("nric", "NRIC"), ("month", "month"))
               if key + "_at" in p]
-    places += [(p["pay_row"], c, f"pay row {LABEL[k]}") for k, c in p["cols"].items()]
+    places += [(p["pay_row"], c, f"pay row {lab[k]}") for k, c in p["cols"].items()]
     if p["insurance_cell"]:
         places.append((*p["insurance_cell"], LABEL["insurance"]))
     if y:
@@ -882,7 +1069,7 @@ def _payslip_errors(p, F):
         rows = [(MONTH_NAMES[mo - 1].title(), r) for mo, r in sorted(t["months"].items())]
         if t["total_row"]:
             rows.append(("Total", t["total_row"]))
-        places += [(r, c, f"monthly table {name} {LABEL[k]}") for name, r in rows for k, c in t["cols"].items()]
+        places += [(r, c, f"monthly table {name} {lab[k]}") for name, r in rows for k, c in t["cols"].items()]
         # A month's name showing an error leaves its row unread.
         end = t["total_row"] or max(t["months"].values(), default=t["head_row"])
         places += [(r, t["month_col"], "monthly table month name") for r in range(t["head_row"] + 1, end + 1)]
@@ -940,7 +1127,7 @@ def _earlier_months(p, t, month, F):
             cells = [cell for cell, _, _, _ in links]
             F.add("past_row_link", "fix" if wrong else "check", s, s, cells[0],
                   f"The monthly table's {then} row is still linked, not typed: "
-                  + "; ".join(f"{LABEL[k]} {cell} ({f}) reads "
+                  + "; ".join(f"{p['labels'][k]} {cell} ({f}) reads "
                               + ("the pay row" if reads == "pay" else "a blank cell under the pay row")
                               for cell, k, f, reads in links) + ". "
                   + (f"The workbook is for {label_month(month)}, so the pay row is that month's: this row follows it instead "
@@ -956,6 +1143,8 @@ def _earlier_months(p, t, month, F):
 
         def broken(keys):
             return any(sh.error(r, cols[k]) for k in keys if k in cols)
+        parts, tot = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
+        allow = [tot] if tot else parts  # the total column, else every allowance column added up as the one allowance
         wrong_sums = []
         parts = [k for k in DEDUCTIONS if k in cols]
         if parts and "total_ded" in cols and not broken(parts + ["total_ded"]):
@@ -963,8 +1152,8 @@ def _earlier_months(p, t, month, F):
             if _differs(value("total_ded"), want):
                 wrong_sums.append(("total_ded", want, f"Total deduction {cell_name(cols['total_ded'], r)} is "
                                    f"{rm(value('total_ded'))} but the deductions beside it add up to {rm(want)}"))
-        if "total_ded" in cols and "net" in cols and not broken(("basic", "total_ded", "allowance", "net")):
-            want = value("basic") - value("total_ded") + value("allowance")
+        if "total_ded" in cols and "net" in cols and not broken(("basic", "total_ded", "net", *allow)):
+            want = value("basic") - value("total_ded") + sum(value(k) for k in allow)
             if _differs(value("net"), want):
                 wrong_sums.append(("net", want, f"Net pay {cell_name(cols['net'], r)} is {rm(value('net'))} but "
                                    f"Basic - Total deduction + Allowance is {rm(want)}"))
@@ -986,7 +1175,7 @@ def _unrounded_pay_row(p, F, statutory):
     and net pay suggested are worked out with that amount, so the two findings never give different figures."""
     s, g = p["sheet"], p["sheet"]
     pay, cols, pr = p["pay"], p["cols"], p["pay_row"]
-    odd = [(k, pay[k]) for k in FIGURES if k in cols and has_fraction_of_sen(pay.get(k))]
+    odd = [(k, pay[k]) for k in _figs(cols) if has_fraction_of_sen(pay.get(k))]
     if p["insurance_cell"] and has_fraction_of_sen(p["insurance"]):
         odd.append(("insurance", p["insurance"]))
     if not odd:
@@ -1009,18 +1198,20 @@ def _unrounded_pay_row(p, F, statutory):
             target[k] = round(sum(fixed(x) for x in ("epf", "socso", "eis", "skbbk", "pcb") if x in cols), 2)
         elif k == "net" and told:
             ded = sum(fixed(x) for x in ("epf", "socso", "eis", "skbbk", "pcb") if x in cols)
-            target[k] = round(fixed("basic") - ded + fixed("allowance"), 2)
+            target[k] = round(fixed("basic") - ded + (fixed(p["allow_total"]) if p["allow_total"]
+                                                      else sum(fixed(a) for a in p["allow"])), 2)
         else:
             target[k] = round(v, 2)
     cells = [cell_name(cols[k], pr) if k != "insurance" else cell_name(p["insurance_cell"][1], p["insurance_cell"][0]) for k, _ in odd]
-    listed = "; ".join(f"{LABEL[k]} {rm(v)}" for k, v in odd)
-    using = "; ".join(f"{LABEL[k]} {rm(told[k])}" for k in told)
+    lab = p["labels"]
+    listed = "; ".join(f"{lab[k]} {rm(v)}" for k, v in odd)
+    using = "; ".join(f"{lab[k]} {rm(told[k])}" for k in told)
     F.add("unrounded", "fix", g, s, cells[0],
           f"Amounts with more than 2 decimals: {listed}."
-          + (f" ({', '.join(LABEL[k] for k in left)} also, but {'their own findings give' if len(left) > 1 else 'its own finding gives'} "
+          + (f" ({', '.join(lab[k] for k in left)} also, but {'their own findings give' if len(left) > 1 else 'its own finding gives'} "
              "the amount it should be.)" if left else ""),
           "Round each to the sen (=ROUND(...,2)) so what is paid is what is on the payslip: "
-          + "; ".join(f"{LABEL[k]} {rm(target[k])}" for k, _ in odd) + "."
+          + "; ".join(f"{lab[k]} {rm(target[k])}" for k, _ in odd) + "."
           + (f" These are worked out with the statutory figures the other findings give ({using})."
              if told and any(k in ("total_ded", "net") for k, _ in odd) else ""),
           target[odd[0][0]], cells)
@@ -1033,9 +1224,19 @@ def _ytd_checks(p, t, F):
     last = max(t["months"].values()) if t["months"] else (t["total_row"] - 1 if t["total_row"] else first)
     for ln in p["ytd"]["lines"]:
         k = ln["key"]
-        if k not in t["cols"]:
+        if k == "allowance":  # every allowance column of the table (review R14)
+            parts, tot = allow_split(sorted((x for x in t["cols"] if is_allow(x)), key=t["cols"].get))
+            acols = [t["cols"][tot]] if tot else [t["cols"][x] for x in parts]
+            if len(acols) > 1:
+                _ytd_allowances(p, t, ln, acols, F)
+                continue
+            if not acols:
+                continue
+            col = acols[0]
+        elif k not in t["cols"]:
             continue
-        col = t["cols"][k]
+        else:
+            col = t["cols"][k]
         r, c = ln["cell"]
         here = cell_name(c, r)
         added = [t["total_row"]] if t["total_row"] else t["months"].values()
@@ -1061,6 +1262,26 @@ def _ytd_checks(p, t, F):
                   f"Year-to-date {ln['label']} agrees today, but its formula {why}, so it will go wrong next month.",
                   f"Make it ={cell_name(col, t['total_row'])} (the table's Total)." if t["total_row"]
                   else "Make it add up the monthly table's column.")
+
+
+def _ytd_allowances(p, t, ln, acols, F):
+    """The year-to-date allowance line of a payslip whose monthly table has several allowance columns: against their
+    totals added up (each column's Total, else its months)."""
+    sh, s = p["sh"], p["sheet"]
+    r, c = ln["cell"]
+    rows = [t["total_row"]] if t["total_row"] else list(t["months"].values())
+    if sh.error(r, c) or any(sh.error(mr, col) for mr in rows for col in acols):
+        return  # the error finding names the cell; there is nothing to compare
+    total = sum(sh.num(mr, col) or 0 for mr in rows for col in acols)
+    value = sh.num(r, c)
+    if _differs(value, total):
+        if t["total_row"]:
+            cells = [cell_name(col, t["total_row"]) for col in acols]
+            where, should = f"the monthly table's allowance Totals added up ({', '.join(cells)})", f"={'+'.join(cells)}"
+        else:
+            where, should = "the monthly table's allowance columns added up", None
+        F.add("ytd", "fix", s, s, cell_name(c, r), f"Year-to-date {ln['label']} is {rm(value)} but {where} is {rm(total)}.",
+              f"{rm(total)}, from the table" + (f": make it {should}." if should else "."), total)
 
 
 ROUNDED = re.compile(r"=\s*\+?\s*ROUND(?:UP|DOWN)?\((.*),\s*\d+\s*\)\s*", re.I | re.S)
@@ -1185,7 +1406,12 @@ def _statutory(p, month, F):
     basic = pay.get("basic")
     if basic is None:
         return out
-    wage = sen(basic)
+    # The wages each is worked out on (review R14): the basic pay and the allowances counted as those wages, by the
+    # company's setting or the default (allowance_default), named on each line. With none counted, as before.
+    wage, socso_parts = _wage(p, "socso")
+    epf_wage, epf_parts = _wage(p, "epf")
+    epf_words = _wage_words("EPF", epf_wage, basic, epf_parts)
+    words = {k: _wage_words(k, wage, basic, socso_parts) for k in ("SOCSO", "EIS", "SKBBK")}
     malaysian, age = born(p.get("nric"), month)
     m = month or "9999-12"
     # A foreign worker is whoever is marked one on the Payroll check page (review R40), never guessed from the name or
@@ -1214,24 +1440,28 @@ def _statutory(p, month, F):
               "was not checked.", "If this person is a foreign worker, tick Foreign worker for them on this page: "
               "EPF at 2%, SOCSO's second category and no EIS are then checked. Otherwise check the EPF and EIS rates by hand.")
         out.append("EPF rate group not checked: not a Malaysian IC number.")
+    broken = [p["labels"][k] for k in p["allow"] if k in bad and k in p["counted"]["epf"] + p["counted"]["socso"]]
+    if broken:
+        out.append(f"EPF, SOCSO, EIS and SKBBK not checked: {', '.join(broken)} counts as wages and shows an Excel error.")
+        return out
     # EPF
     if foreign and "epf" in cols and m < RATES["epf_foreign"]["from"]:
         out.append(f"EPF not checked: a foreign worker's EPF starts with {label_month(RATES['epf_foreign']['from'])}'s wages.")
     elif (malaysian or foreign) and "epf" in cols and m >= RATES["epf"]["from"]:
-        ee, er = epf_expected(wage, over60, foreign)
-        out.append(f"EPF: {'foreign worker' if foreign else 'aged 60 or over' if over60 else 'under 60'}; on EPF wages "
-                   f"{rm(basic)}: {rm_sen(ee)} employee, {rm_sen(er)} employer.")
+        ee, er = epf_expected(epf_wage, over60, foreign)
+        out.append(f"EPF: {'foreign worker' if foreign else 'aged 60 or over' if over60 else 'under 60'}; on "
+                   + (epf_words if epf_parts else f"EPF wages {rm(basic)}") + f": {rm_sen(ee)} employee, {rm_sen(er)} employer.")
         whose = " for a foreign worker (2%)" if foreign else ""
         if "epf" not in bad and sen(pay.get("epf") or 0) != ee:
             F.add("epf", "fix", s, s, cell("epf"),
-                  f"Employee EPF is {rm(pay.get('epf'))}; the Third Schedule gives {rm_sen(ee)}{whose} on wages of {rm(basic)}.",
+                  f"Employee EPF is {rm(pay.get('epf'))}; the Third Schedule gives {rm_sen(ee)}{whose} on {epf_words}.",
                   f"{rm_sen(ee)} (the rate times the top of the wage band, rounded up to the ringgit).", ee / 100)
         if "er_epf" in cols and "er_epf" not in bad and sen(pay.get("er_epf") or 0) != er:
             rate = (RATES["epf_foreign"]["employer"] if foreign else RATES["epf"]["employer_60"] if over60
-                    else RATES["epf"]["employer_low"] if wage <= RATES["epf"]["low_upto"] else RATES["epf"]["employer_high"])
+                    else RATES["epf"]["employer_low"] if epf_wage <= RATES["epf"]["low_upto"] else RATES["epf"]["employer_high"])
             F.add("epf", "fix", s, s, cell("er_epf"),
                   f"Employer EPF is {rm(pay.get('er_epf'))}; at {rate}%{' for a foreign worker' if foreign else ''} the "
-                  f"Third Schedule gives {rm_sen(er)}.",
+                  f"Third Schedule gives {rm_sen(er)}" + (f" on {epf_words}." if epf_parts else "."),
                   f"{rm_sen(er)}.", er / 100)
     # SOCSO
     mid = band_midpoint(wage)
@@ -1248,7 +1478,7 @@ def _statutory(p, month, F):
                else "the employee pays nothing and the employer about 1.25%") if second else None
         exp_er, exp_ee = socso_expected(wage, second)
         out.append(f"SOCSO: {'second category (employment injury only) assumed: ' + why if second else 'first category assumed'}; "
-                   f"band midpoint {rm_sen(mid)}.")
+                   + (f"on {words['SOCSO']}; " if socso_parts else "") + f"band midpoint {rm_sen(mid)}.")
         if foreign and not within(ee_v, exp_ee):
             F.add("socso", "fix", s, s, cell("socso"),
                   f"Employee SOCSO is {rm(ee_v)}; a foreign worker pays no SOCSO share: they are in the second category "
@@ -1256,12 +1486,12 @@ def _statutory(p, month, F):
         elif not within(ee_v, exp_ee):
             F.add("socso", "fix", s, s, cell("socso"),
                   f"Employee SOCSO is {rm(ee_v)}; the {'second' if second else 'first'} category table gives about "
-                  f"{rm_sen(five_sen(exp_ee))} on wages of {rm(basic)}.",
+                  f"{rm_sen(five_sen(exp_ee))} on {words['SOCSO']}.",
                   f"{rm_sen(five_sen(exp_ee))} (5 sen either way is allowed).", five_sen(exp_ee) / 100)
         if "er_socso" in cols and not within(er_v, exp_er):
             F.add("socso", "fix", s, s, cell("er_socso"),
                   f"Employer SOCSO is {rm(er_v)}; the {'second' if second else 'first'} category table gives about "
-                  f"{rm_sen(five_sen(exp_er))} on wages of {rm(basic)}.",
+                  f"{rm_sen(five_sen(exp_er))} on {words['SOCSO']}.",
                   f"{rm_sen(five_sen(exp_er))} (5 sen either way is allowed).", five_sen(exp_er) / 100)
     # EIS
     if foreign and m >= RATES["eis"]["from"]:
@@ -1291,7 +1521,7 @@ def _statutory(p, month, F):
             if k in cols and k not in bad and not within(pay.get(k) or 0, exp):
                 F.add("eis", "fix", s, s, cell(k),
                       f"{who} EIS is {rm(pay.get(k))}; " + ("EIS isn't paid for a worker aged 60 or over." if over60
-                      else f"the table gives {rm_sen(five_sen(exp))} on wages of {rm(basic)}."),
+                      else f"the table gives {rm_sen(five_sen(exp))} on {words['EIS']}."),
                       f"{rm_sen(five_sen(exp))}.", five_sen(exp) / 100)
     # SKBBK
     if "skbbk" in cols and "skbbk" not in bad and m >= RATES["skbbk"]["from"]:
@@ -1299,15 +1529,18 @@ def _statutory(p, month, F):
         exp = skbbk_expected(wage)
         if sen(v) == 0 and foreign:  # opting out is for locals only: Lindung 24 Jam is compulsory for foreign workers
             F.add("skbbk_zero", "check", s, s, cell("skbbk"),
-                  f"SKBBK (Lindung 24 Jam) is 0, but it is compulsory for foreign workers. On these wages it is "
+                  f"SKBBK (Lindung 24 Jam) is 0, but it is compulsory for foreign workers. On "
+                  + (words["SKBBK"] if socso_parts else "these wages") + f" it is "
                   f"{rm_sen(five_sen(exp))}.", "Deduct it.", five_sen(exp) / 100)
         elif sen(v) == 0:
             F.add("skbbk_zero", "note", s, s, cell("skbbk"),
-                  f"SKBBK (Lindung 24 Jam) is 0: opted out or not yet deducted? check. On these wages it would be "
+                  f"SKBBK (Lindung 24 Jam) is 0: opted out or not yet deducted? check. On "
+                  + (words["SKBBK"] if socso_parts else "these wages") + f" it would be "
                   f"{rm_sen(five_sen(exp))}.", "Nothing to do if they opted out; else deduct it.", five_sen(exp) / 100)
         elif not within(v, exp):
             F.add("skbbk", "fix", s, s, cell("skbbk"),
-                  f"SKBBK is {rm(v)}; 0.75% of the band midpoint gives about {rm_sen(five_sen(exp))}.",
+                  f"SKBBK is {rm(v)}; 0.75% of the band midpoint gives about {rm_sen(five_sen(exp))}"
+                  + (f" on {words['SKBBK']}." if socso_parts else "."),
                   f"{rm_sen(five_sen(exp))} (5 sen either way is allowed).", five_sen(exp) / 100)
     return out
 
@@ -1318,6 +1551,7 @@ def _summary_checks(sh, S, people, books, F):
     """Each Summary row against its person's payslip, how its figures are linked, its own sums and the totals row.
     Returns the rows read: [{row, sheet, name, nric (masked), values {key: value}, sources {key: where from}}]."""
     cols, g = S["cols"], "Summary"
+    SUMMARY_LABEL, LINKED, SUMS = S["labels"], S["linked"], S["sums"]  # the allowance columns as this Summary names them
     by_name = {squash(p.get("name") or ""): t for t, p in people.items() if p.get("name")}
     by_nric = {re.sub(r"\W", "", p.get("nric") or ""): t for t, p in people.items() if p.get("nric")}
     used, out = Counter(), []
@@ -1410,9 +1644,13 @@ def _summary_checks(sh, S, people, books, F):
                       f"The name typed on row {r} isn't the name on {who}'s payslip, whose figures the row takes.",
                       "Check that the row is for the right person, and link the name to the payslip.")
         external = []
+        pairs = {}
         for k, pk in LINKED.items():
             if k not in cols:
                 continue
+            if k in S["allow"] and pk not in p["cols"] and len(S["allow"]) == 1 and len(p["allow"]) == 1:
+                pk = p["allow"][0]  # one allowance column on each, headed differently ("Transport Allowance", "Allowance")
+            pairs[k] = pk
             c = cols[k]
             kind = kinds.get(k)
             x = links.get(k)
@@ -1481,10 +1719,10 @@ def _summary_checks(sh, S, people, books, F):
                   f"{', '.join(SUMMARY_LABEL[k] for k in external)} on row {r} ({p.get('name') or who}) come from "
                   f"another workbook ({', '.join(names)}): that other file decides them, not this workbook's payslips.",
                   f"Link {'them' if len(external) > 1 else 'it'} to {who}'s pay row in this workbook.",
-                  p["pay"].get(LINKED[external[0]]), [here(k) for k in external])
+                  p["pay"].get(pairs[external[0]]), [here(k) for k in external])
         told = _sum_links(sh, S, r, vals, bad, links, who, people, F)
         _row_sums(sh, S, r, vals, g, F, p.get("name") or who, bad, told)
-        odd = [k for k in ("basic", "net", "pay_total", "total_ded", "allowance", "insurance") if k in cols and has_fraction_of_sen(vals.get(k))]
+        odd = [k for k in ("basic", "net", "pay_total", "total_ded", *S["allow"], "insurance") if k in cols and has_fraction_of_sen(vals.get(k))]
         if odd:
             F.add("unrounded", "fix", g, sh.title, here(odd[0]),
                   f"Row {r} ({p.get('name') or who}) has amounts with more than 2 decimals: "
@@ -1527,6 +1765,7 @@ def _sum_links(sh, S, r, vals, bad, links, who, people, F):
     """The Summary's own sum columns (Total deduction, Net and so on) linked to a row of a monthly table instead of
     adding up the row or taking the pay row. Returns the keys told, so the row's sums don't count the cell again."""
     cols, told = S["cols"], set()
+    SUMMARY_LABEL, SUMS, SUMS_WORDS = S["labels"], S["sums"], S["sums_words"]
     for k, (plus, minus) in SUMS.items():
         x = links.get(k)
         if not x or x["book"] or x["sheet"] not in people or k in bad:
@@ -1559,6 +1798,7 @@ def _sum_links(sh, S, r, vals, bad, links, who, people, F):
 
 def _row_sums(sh, S, r, vals, g, F, who, bad=frozenset(), told=frozenset()):
     cols = S["cols"]
+    SUMMARY_LABEL, SUMS, SUMS_WORDS = S["labels"], S["sums"], S["sums_words"]
     for k, (plus, minus) in SUMS.items():
         if k not in cols or not all(x in cols for x in plus + minus if x != "insurance"):
             continue
@@ -1574,6 +1814,7 @@ def _row_sums(sh, S, r, vals, g, F, who, bad=frozenset(), told=frozenset()):
 def _totals(sh, S, rows, F):
     """The totals row: each column the sum of the rows above it, without fractions of a sen."""
     tr, cols, g = S["total_row"], S["cols"], "Summary"
+    SUMMARY_LABEL = S["labels"]
     if not tr:
         F.add("summary_total", "check", g, sh.title, None, "The Summary has no Total row.",
               "Add a Total row adding up each column.")
@@ -1665,7 +1906,8 @@ def report_of(F, people, info, rows, S, month, wb_month, books):
         if not any(v.get(k) for k in ("pay_total", "net", "basic") + tuple(k for k, _ in AUTHORITIES)):
             continue
         row = {"name": r["name"] or (r["sheet"] or f"Row {r['row']}"), "sheet": r["sheet"], "nric": r["nric"], "row": r["row"],
-               "to_pay": sen(v.get("pay_total") or 0) if "pay_total" in v else sen((v.get("net") or 0) + (v.get("insurance") or 0) + (v.get("allowance") or 0))}
+               "to_pay": sen(v.get("pay_total") or 0) if "pay_total" in v else sen((v.get("net") or 0) + (v.get("insurance") or 0)
+                                                                                + sum(v.get(k) or 0 for k in S["allow"]))}
         for k, a in AUTHORITIES:
             row[a] = sen(v.get(k) or 0) if k in v else 0
         for k in totals:
@@ -1747,18 +1989,100 @@ def set_foreign(con, e, person, name, on):
     return True
 
 
-def recheck(con, e, month):
-    """Checks the month's latest workbook again, as filed, with the foreign worker settings as they are now, and keeps
-    the result as a newer check of the same document (nothing is filed again). Returns the check's id, or None when
-    there is no workbook to check again (none checked yet, or its file is missing or changed on disk)."""
+# ---------- which allowances count as wages (review R14) ----------
+
+ALLOWANCES = """
+CREATE TABLE IF NOT EXISTS payroll_allowances (
+  id INTEGER PRIMARY KEY, entity_id INTEGER NOT NULL REFERENCES entities(id), heading_key TEXT NOT NULL,
+  heading TEXT NOT NULL, epf_wages INTEGER NOT NULL, socso_wages INTEGER NOT NULL, set_at TEXT NOT NULL,
+  UNIQUE (entity_id, heading_key)
+)"""
+WAGES = {"epf": "EPF wages", "socso": "SOCSO, EIS and SKBBK wages"}
+
+
+def install_allowances(con):
+    """Update 54: a company's setting, per allowance heading (heading_key: allowance_key), whether it counts as EPF
+    wages and as SOCSO, EIS and SKBBK wages. Starts empty: every heading is taken by allowance_default until someone
+    sets it. Nothing else in the records changes."""
+    con.execute(ALLOWANCES)
+    audit.refresh(con)
+
+
+def allowances_ready(con):
+    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'payroll_allowances'").fetchone())
+
+
+def allowance_settings(con, entity_id):
+    """The company's allowance settings: {heading key: {id, heading, epf, socso}} (empty before update 54)."""
+    if not allowances_ready(con):
+        return {}
+    return {r["heading_key"]: {"id": r["id"], "heading": r["heading"], "epf": bool(r["epf_wages"]), "socso": bool(r["socso_wages"])}
+            for r in con.execute("SELECT * FROM payroll_allowances WHERE entity_id = ?", (entity_id,))}
+
+
+def allowance_list(con, entity_id):
+    """What the Payroll check page lists: every allowance heading found in the company's checked workbooks (as last
+    written) and every one set, by heading, each {key, heading, epf, socso, set, default {epf, socso}, is_default}."""
+    found = {}
+    for (js,) in con.execute("SELECT json_extract(report, '$.allowances') FROM payroll_checks WHERE entity_id = ? ORDER BY id",
+                             (entity_id,)):
+        for a in (json.loads(js) if js else []):
+            found[a["key"]] = a["heading"]
+    settings = allowance_settings(con, entity_id)
+    out = []
+    for k in set(found) | set(settings):
+        s = settings.get(k)
+        heading = found.get(k) or s["heading"]
+        d = allowance_default(heading)
+        now = (s["epf"], s["socso"]) if s else d
+        out.append({"key": k, "heading": heading, "epf": now[0], "socso": now[1], "set": bool(s),
+                    "default": {"epf": d[0], "socso": d[1]}, "is_default": now == d})
+    return sorted(out, key=lambda a: (a["heading"].lower(), a["key"]))
+
+
+def set_allowance(con, e, a, which, on):
+    """Whether an allowance (a: from allowance_list) counts as EPF wages (which "epf") or as SOCSO, EIS and SKBBK wages
+    ("socso") for the company. The first change of a heading keeps its other tick as it was (the default). Returns
+    (the setting's id, the words for it), or (None, None) when it already was so."""
+    if bool(a[which]) == bool(on):
+        return None, None
+    row = con.execute("SELECT * FROM payroll_allowances WHERE entity_id = ? AND heading_key = ?", (e["id"], a["key"])).fetchone()
+    epf, socso = (not a["epf"] if which == "epf" else a["epf"]), (not a["socso"] if which == "socso" else a["socso"])
+    if row:
+        con.execute("UPDATE payroll_allowances SET heading = ?, epf_wages = ?, socso_wages = ?, set_at = ? WHERE id = ?",
+                    (a["heading"], int(epf), int(socso), db.now(), row["id"]))
+        rid = row["id"]
+    else:
+        rid = con.execute("""INSERT INTO payroll_allowances (entity_id, heading_key, heading, epf_wages, socso_wages, set_at)
+                             VALUES (?, ?, ?, ?, ?, ?)""", (e["id"], a["key"], a["heading"], int(epf), int(socso), db.now())).lastrowid
+    said = f"{a['heading']} {'now counts' if on else 'no longer counts'} as {WAGES[which]}"
+    db.log(con, f"Payroll check for {e['code']}: {said}")
+    return rid, said
+
+
+def put_back_allowance(con, rid, before):
+    """An allowance setting put back as it was before a change (its Undo): before, the row as it was, or None when the
+    change made it (the heading then goes back to the default)."""
+    if before is None:
+        con.execute("DELETE FROM payroll_allowances WHERE id = ?", (rid,))
+    else:
+        con.execute("UPDATE payroll_allowances SET heading = ?, epf_wages = ?, socso_wages = ?, set_at = ? WHERE id = ?",
+                    (before["heading"], before["epf_wages"], before["socso_wages"], before["set_at"], rid))
+
+
+def recheck(con, e, month, why="who is a foreign worker"):
+    """Checks the month's latest workbook again, as filed, with the foreign worker and allowance settings as they are
+    now, and keeps the result as a newer check of the same document (nothing is filed again). why: what changed, for
+    the activity line. Returns the check's id, or None when there is no workbook to check again (none checked yet, or
+    its file is missing or changed on disk)."""
     from .docstore import verify
     last = latest(con, e["id"], month)
     doc = last and last["document_id"] and con.execute("SELECT * FROM documents WHERE id = ?", (last["document_id"],)).fetchone()
     if not doc or doc["removed_at"] or not verify(doc):
         return None
     from .docstore import path_of
-    report = check(path_of(doc).read_bytes(), month, last["filename"], foreign_keys(con, e["id"]))
-    return _keep(con, e, month, doc["id"], last["filename"], report, again=True)
+    report = check(path_of(doc).read_bytes(), month, last["filename"], foreign_keys(con, e["id"]), allowance_settings(con, e["id"]))
+    return _keep(con, e, month, doc["id"], last["filename"], report, again=why)
 
 
 def payroll_task(con, entity_id, month):
@@ -1786,15 +2110,16 @@ def save(con, e, month, filename, data, report):
     return _keep(con, e, month, did, filename, report, task=task)
 
 
-def _keep(con, e, month, did, filename, report, task=None, again=False):
-    """The check kept in payroll_checks, for the workbook document did, and its line in the activity log."""
+def _keep(con, e, month, did, filename, report, task=None, again=None):
+    """The check kept in payroll_checks, for the workbook document did, and its line in the activity log (again: what
+    it was checked again with)."""
     c = report["counts"]
     cur = con.execute("""INSERT INTO payroll_checks (entity_id, month, document_id, filename, checked_at, workbook_month,
                          to_fix, to_check, notes, to_pay_sen, report) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                       (e["id"], month, did, filename, db.now(), report["workbook_month"], c["fix"], c["check"], c["note"],
                        report["pay"]["totals"]["to_pay"], json.dumps(report)))
     db.log(con, f"Payroll check for {e['code']} {db.month_label(month)}: {report['headline']} ('{filename}')"
-                + (f", filed on {task['title']}" if task else "") + (", checked again with who is a foreign worker" if again else ""))
+                + (f", filed on {task['title']}" if task else "") + (f", checked again with {again}" if again else ""))
     return cur.lastrowid
 
 
@@ -1836,6 +2161,7 @@ def view(con, e, month, check_id=None):
     task = payroll_task(con, e["id"], month)
     return {"ready": True, "entity": {"id": e["id"], "code": e["code"], "name": e["name"]}, "month": month,
             "label": db.month_label(month), "checks": checks, "chosen": chosen,
+            "allowances": allowance_list(con, e["id"]) if allowances_ready(con) else None,
             "task": {"id": task["id"], "title": task["title"]} if task else None, "rates_as_at": RATES["as_at"]}
 
 

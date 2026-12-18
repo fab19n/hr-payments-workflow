@@ -53,6 +53,16 @@ async function payrollDraw(page, main, checkId) {
   const groups = rep ? rep.groups.map(group).join("") : "";
   const noMatch = rep && f !== "all" && !groups
     ? `<div class="note">Nothing in this check is marked ${esc(PC_TONE[f][2])}. <button type="button" class="ghost small" data-pc-filter="all">Show everything</button></div>` : "";
+  // Allowances as wages (review R14): the company's setting per allowance heading found on its workbooks, two ticks each, and
+  // whether it is still the default. A change checks the month's latest workbook again (a filed month keeps its check), with Undo.
+  const al = r.allowances || [];
+  const allowTick = (a, w, what) => `<input type="checkbox" data-pc-allow="${esc(a.key)}" data-pc-wages="${w}" aria-label="${esc(a.heading)} counts as ${what}"${a[w] ? " checked" : ""}>`;
+  const allow = al.length ? `<div class="card" id="pc-allow"><h2>Allowances as wages · ${code}</h2>
+      <div class="note">Which allowances count as wages for EPF, and for SOCSO, EIS and SKBBK. Until one is set here, a transport or travelling allowance is left out and every other allowance is counted. A change checks ${label}'s workbook again, and every month checked from then on uses it.</div>
+      <div class="tbl-wrap"><table aria-label="Allowances as wages for ${code}"><thead><tr><th>Allowance</th><th>EPF wages</th><th>SOCSO, EIS and SKBBK wages</th><th>Setting</th></tr></thead><tbody>
+      ${al.map(a => `<tr><td>${esc(a.heading)}</td><td>${allowTick(a, "epf", "EPF wages")}</td><td>${allowTick(a, "socso", "SOCSO, EIS and SKBBK wages")}</td>
+        <td class="muted">${a.set ? `Set for ${code}${a.is_default ? " (the same as the default)" : ""}` : "The default"}</td></tr>`).join("")}
+      </tbody></table></div></div>` : "";
   const pay = rep ? `<div class="card"><h2>Amounts to pay · as the Summary has them</h2><div class="tbl-wrap"><table aria-label="Amounts to pay for ${label}, per person and per authority, from the Summary sheet"><thead><tr><th>Name</th><th>NRIC</th><th class="num">To pay</th>
       ${rep.pay.authorities.map(a => `<th class="num">${esc(a)}</th>`).join("")}</tr></thead><tbody>
       ${rep.pay.people.map(p => `<tr><td>${esc(p.name)}</td><td class="mono">${esc(p.nric)}</td><td class="num">${sen2rm(p.to_pay)}</td>${rep.pay.authorities.map(a => `<td class="num">${sen2rm(p[a])}</td>`).join("")}</tr>`).join("")}
@@ -70,7 +80,7 @@ async function payrollDraw(page, main, checkId) {
       ${ch ? `<a class="ghost" href="/api/payroll-check/export.xlsx?entity_id=${state.entity}&month=${state.month}&check=${ch.id}">Excel report</a>` : ""}</div>
       ${upload}${head}</div>
     ${rep ? `<div class="card">${chips}${groups}${noMatch}</div>` : ""}
-    ${pay}${earlier}
+    ${allow}${pay}${earlier}
     <div class="note">The check reads the workbook by its headings: the Summary against each payslip, each payslip's own sums and month, and EPF, SOCSO, EIS and SKBBK against the rates. IC numbers are masked to the last 4 everywhere, the Excel report included. Each check, and each opening of an Excel report, is recorded in the <a href="${trail}">audit trail</a>.</div>
     </div>`;
   $("#pcForm").onsubmit = async ev => {
@@ -109,6 +119,16 @@ async function payrollDraw(page, main, checkId) {
     try { out = await api("/api/payroll-check/foreign", { json: { entity_id: state.entity, month: state.month, person: b.dataset.pcForeign, foreign: on } }); }
     catch (e) { b.disabled = false; b.checked = !on; return toast(changeError(e), true); }
     toast(out.message || "Saved");
+    await afterSaved(savedPagePart(here, () => viewPayroll(main)));
+  });
+  main.querySelectorAll("[data-pc-allow]").forEach(b => b.onchange = async () => {
+    if (!still() || !pageWhole()) { b.checked = !b.checked; return; }
+    const here = pageHere(), on = b.checked;
+    b.disabled = true;
+    let out;
+    try { out = await api("/api/payroll-check/allowance", { json: { entity_id: state.entity, month: state.month, heading: b.dataset.pcAllow, wages: b.dataset.pcWages, on } }); }
+    catch (e) { b.disabled = false; b.checked = !on; return toast(changeError(e), true); }
+    toast(out.message || "Saved", false, undoOffer(out, () => savedPagePart(pageHere(), () => viewPayroll(main))));
     await afterSaved(savedPagePart(here, () => viewPayroll(main)));
   });
 }

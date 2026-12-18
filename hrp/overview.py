@@ -359,6 +359,7 @@ ROUTE_WORDS = {"/api/statements": "Imported a bank statement", "/api/sql/apply":
                "/api/upload": "Uploaded a document", "/api/recon/sign-off": "Signed off a bank reconciliation",
                "/api/recon/reopen": "Reopened a bank reconciliation", "/api/payments": "Added a payment",
                "/api/payroll-check": "Checked a payroll workbook", "/api/budget/setup": "Set up a budget",
+               "/api/payroll-check/allowance": "Changed which allowances count as wages",
                "/api/setup/import": "Imported a setup file", "/api/auditor-export": "Built an auditor package",
                "/api/undo": "Undid a change"}
 

@@ -444,6 +444,11 @@ MIGRATIONS = [
     #     2% and 2%, SOCSO at the second category and EIS as none. Starts empty: nobody is marked. Nothing else in the
     #     records changes.
     lambda con: _payroll_staff(con),
+    # 54. Which allowances count as wages (review R14): a company's setting per allowance heading of its payroll
+    #     workbooks (heading_key: the heading with case, spaces and punctuation ignored), whether it counts as EPF wages
+    #     and as SOCSO, EIS and SKBBK wages. Starts empty: a transport or travelling allowance is left out and every other
+    #     counted (payrollcheck.allowance_default) until someone sets it. Nothing else in the records changes.
+    lambda con: _payroll_allowances(con),
 ]
 
 
@@ -593,6 +598,11 @@ def _payroll_checks(con):
 def _payroll_staff(con):
     from . import payrollcheck
     payrollcheck.install_staff(con)
+
+
+def _payroll_allowances(con):
+    from . import payrollcheck
+    payrollcheck.install_allowances(con)
 
 
 def _fetch_checks(con):
