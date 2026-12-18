@@ -11,6 +11,9 @@ const SRC_TONE = { user: "", auto: "grey", import: "grey", migration: "grey", se
 const fmtWhen = iso => iso ? `${fmtDate(iso)} ${iso.slice(11, 16)}` : "—";
 const trailVal = v => v == null || v === "" ? `<span class="muted">empty</span>` : esc(typeof v === "object" ? JSON.stringify(v) : v);
 const fmtCount = n => Number(n || 0).toLocaleString("en-MY");
+// A record's name inside a sentence: its first letter lower-cased, never a name starting with letters always in capitals or with a
+// capital inside it (GL account, SQL filing words, MyInvois e-Invoice), as auditread.lower_first writes the headline (review R64).
+const trailNoun = s => { const w = String(s || "").split(" ")[0]; return /^[A-Z][a-z0-9-]*$/.test(w) ? lowerFirst(String(s)) : String(s || ""); };
 // The entry the trail was opened on (Check this pack): the list starts there and goes back.
 const trailEntryParam = () => state.view === "trail" ? state.addr?.params?.entry || null : null;
 
@@ -338,7 +341,7 @@ function historyHtml(h) {
   if (!h.changes.length) return `<div class="note">Nothing recorded yet.</div>`;
   // A row of a related record (a recurring payment's salary advance) says what it is; the record's own rows don't need to.
   // A record put back has a row of its own: from which entry (restoreHtml).
-  return h.changes.map(ch => `<div class="tr-hist"><div><span class="mono muted">${esc(fmtWhen(ch.at))}</span> · <b>${esc(ch.table === "restore" ? "Put back" : ch.op_label)}</b>${ch.table !== h.table && ch.table !== "restore" ? ` ${esc(ch.table_label.toLowerCase())}` : ""}
+  return h.changes.map(ch => `<div class="tr-hist"><div><span class="mono muted">${esc(fmtWhen(ch.at))}</span> · <b>${esc(ch.table === "restore" ? "Put back" : ch.op_label)}</b>${ch.table !== h.table && ch.table !== "restore" ? ` ${esc(trailNoun(ch.table_label))}` : ""}
       · <span class="pill ${SRC_TONE[ch.source] ?? "grey"}">${esc(ch.source_label || "")}</span> ${esc(ch.actor || "")}${ch.reason ? ` · Why: ${esc(ch.reason)}` : ""}</div>
     ${ch.op === "baseline" ? `<div class="note">As it stood when the audit trail started.</div>` : ch.table === "restore" ? restoreHtml(ch, h.key) : changeHtml(ch, true)}</div>`).join("");
 }
