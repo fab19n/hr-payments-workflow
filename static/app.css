@@ -153,7 +153,8 @@ h1 { font-size: 1.45rem; } h2 { font-size: 1.1rem; } h3 { font-size: .95rem; }
 .crumb .glyph { flex: none; width: 16px; height: 16px; color: var(--muted); }
 
 /* Portal layout: a fixed Night sidebar of sections on the left, the page on the right. */
-body { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh; }
+/* 252 px wide, so a menu name's longest word (reconciliation) fits beside its number; a longer name wraps (review R56) */
+body { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: var(--night); color: var(--night-ink);
   border-right: 1px solid var(--night-edge); --glyph-tint: var(--night-line);
   display: flex; flex-direction: column; gap: 18px; padding: 16px 12px; }
@@ -175,7 +176,8 @@ body { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 1
 .nav-head[aria-expanded="true"] .nav-chev { transform: rotate(90deg); }
 .nav .nv { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 36px; text-align: left; background: none; border: 0; box-sizing: border-box; text-decoration: none; cursor: pointer;
   padding: 0 10px; border-radius: 9px; color: var(--night-ink); font-weight: 500; font-size: inherit; }
-.nav .nv > span:not(.nbadge) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name never cut off (review R56): a long one wraps to a second line, and the link's title gives it whole on hover */
+.nav .nv > span:not(.nbadge) { flex: 1; min-width: 0; overflow-wrap: break-word; line-height: 1.25; padding: 7px 0; }
 .nav .nv small { font-weight: 400; margin-left: 4px; }
 .nav .nv .glyph { width: 20px; height: 20px; color: #9FB3D6; flex: none; }
 .nav .nv:hover { background: var(--night-hover); color: #FFFFFF; }
@@ -262,7 +264,7 @@ main { max-width: 1240px; padding: 24px 28px 80px; display: grid; gap: 22px; }
   .nav-list[hidden] { display: contents !important; }   /* beats the global [hidden]: a group folded on a wide screen is still reachable here, where no heading is drawn */   /* today's narrow-screen menu: one wrapping row of buttons, every group open */
   .side-foot { margin-top: 0; padding: 0; }
   .nav .nv { width: auto; padding: 6px 10px; }
-  .nav .nv > span:not(.nbadge) { flex: none; }
+  .nav .nv > span:not(.nbadge) { flex: none; padding: 0; }
   .top { padding: 10px 14px; }
   .crumbs { flex: 1 1 100%; }   /* the heading takes a line; the company, month and account controls share the next one */
   .tb-slot { position: static; }   /* menus hang from the whole bar, not from their button */
@@ -1083,6 +1085,43 @@ main:has(.bud-split) { max-width: 1440px; }
 .bl-sheet input.num { text-align: right; }
 .bl-paid { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-variant-numeric: tabular-nums; }
 .bl-act { justify-content: flex-end; flex-wrap: nowrap; }
+/* Where the lines' table doesn't fit its section (a 1280px laptop with the side menu open, a tablet, a phone), each line is a
+   small block, as the account lines grid is (review R47): Select, the line's number and History and Delete line on its top row,
+   then the description with its Excel boxes, then Bank / details beside the amount, then Paid beside the Payment picker (one
+   under the other on a phone). The block's words (.bl-lab) are only seen there. Wider sections keep the table; print keeps it. */
+.bud-cur { container: budl / inline-size; }
+.bl-lab { display: none; }
+@media screen {
+  @container budl (max-width: 1039px) {
+    .bud-tbl { min-width: 0; }
+    .bud-tbl, .bud-tbl tbody { display: block; }
+    .bud-tbl thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .bud-tbl tbody { display: grid; gap: 10px; padding: 12px 16px; }
+    .bud-tbl tr { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+    .bud-tbl td { display: block; padding: 0; border: 0; min-width: 0; }
+    .bud-tbl td:empty { display: none; }
+    .bud-tbl tr[data-line], .bud-tbl tr.bud-noline { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "top top" "d d" "k a" "p pay";
+      gap: 8px 12px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    .bud-tbl tr[data-line] td, .bud-tbl tr.bud-noline td { display: block; }
+    .bud-tbl td.bl-c-sel { grid-area: top; justify-self: start; align-self: center; }
+    .bud-tbl td.bl-c-no { grid-area: top; justify-self: start; align-self: center; margin-left: 30px; padding-top: 0; font-weight: 600; }
+    .bud-tbl td.bl-c-no .bl-lab { display: inline; margin-right: 4px; }
+    .bud-tbl td.bl-c-x { grid-area: top; justify-self: end; }
+    .bud-tbl td.bl-c-d { grid-area: d; }
+    .bud-tbl td.bl-c-k { grid-area: k; }
+    .bud-tbl td.bl-c-a { grid-area: a; text-align: left; }
+    .bud-tbl td.bl-c-p { grid-area: p; }
+    .bud-tbl td.bl-c-pay { grid-area: pay; min-width: 0; max-width: none; }
+    .bud-tbl .bl-lab { display: block; margin-bottom: 3px; font-family: var(--f-body); font-size: 12px; font-weight: 600; color: var(--muted); text-align: left; }
+    .bud-tbl .cell, .bud-tbl .cell[data-f=description], .bud-tbl .cell.amt { width: 100%; min-width: 0; }
+    .bud-tbl tr.tot { padding: 10px 12px; border-radius: 10px; background: var(--btn-off); }
+    .bud-tbl tr.tot td { background: none; }
+  }
+  @container budl (max-width: 459px) {   /* a phone: one field under another */
+    .bud-tbl tbody { padding: 10px 8px; }
+    .bud-tbl tr[data-line], .bud-tbl tr.bud-noline { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "d" "k" "a" "p" "pay"; padding: 10px 8px; }
+  }
+}
 .ghost.icon-only { width: 36px; padding: 0; justify-content: center; }
 tr.tot td { background: var(--btn-off); font-weight: 600; }
 .bud-foot { display: flex; gap: 10px; align-items: flex-start; padding: 12px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
@@ -2475,12 +2514,19 @@ details.st-other summary { cursor: pointer; font-weight: 600; }
   .cp-opt[aria-selected="true"] .cp-tile, .cp-opt[aria-selected="true"] .pill, .cp-opt[aria-selected="true"] .cp-kbd { background: Highlight; color: HighlightText; border: 1px solid HighlightText; --glyph-tint: HighlightText; }
 }
 @media (max-width: 700px) {
-  .tb-search { flex: none; width: 40px; min-width: 40px; max-width: 40px; padding: 0; justify-content: center; }
-  .tb-search .tb-search-text, .tb-search kbd { display: none; }
   .cp-layer { padding: 0; }
   .cp-panel { width: 100%; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; border: 0; }
   .cp-list { max-height: none; }
   #cp-input { font-size: 17px; }
+}
+/* Narrower than 1280 px (a laptop with the menu open: with a company chosen and a month other than this one, the bar needs about
+   1265 px with the search box's words) the search box is its icon too, and the company button shows the company's
+   code without Kept in SQL Account or Kept here (still in its name for a screen reader, and in its menu), so the company, month,
+   bell and account buttons stay on one row beside the heading (review R56); on a phone (700 px and narrower) as well. */
+@media (max-width: 1279px) {
+  .tb-search { flex: none; width: 40px; min-width: 40px; max-width: 40px; padding: 0; justify-content: center; }
+  .tb-search .tb-search-text, .tb-search kbd { display: none; }
+  .tb-co .tb-dot, .tb-co .tb-kind { display: none; }
 }
 .cp-layer.cp-closing { pointer-events: none; }
 /* Notifications (slice 10, core/bell.js, design/canvas/Notifications.dc.html): the bell in the top bar with its unread number, and its

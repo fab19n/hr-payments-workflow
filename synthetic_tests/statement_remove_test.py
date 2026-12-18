@@ -370,7 +370,8 @@ evs = (root / "static/js/core/events.js").read_text(encoding="utf-8")
 check("the page has Remove statement on the month and the review, asking first with the server's words",
       bank.count('data-rc-remove="${st.id}"') == 2 and "await ask(p.question" in bank and "preview: true" in bank)
 check("...the click is handled, and the import's message offers Undo",
-      "ds.rcRemove" in evs and "bank charges or own transfers.`, false, undoOffer(r));" in evs)
+      "ds.rcRemove" in evs and "bank charges or own transfers.${r.check_ok === false" in evs  # the import's message (review R51)
+      and "check the PDF.\" : \"\"}`, false, undoOffer(r));" in evs)
 readme = (root / "README.md").read_text(encoding="utf-8")
 check("the README lists this test", "statement_remove_test" in readme)
 

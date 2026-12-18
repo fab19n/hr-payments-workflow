@@ -14,8 +14,26 @@ const LT = {
     const off = r => r.open == null ? Infinity : Math.abs(r.open - amt);
     return rows.sort((a, b) => (a.p.earlier ? 1 : 0) - (b.p.earlier ? 1 : 0) || (b.sugg?.score ?? -1) - (a.sugg?.score ?? -1) || off(a) - off(b));
   },
-  // Every word typed must be somewhere in the row's text, in any order, ignoring capitals.
-  match(text, q) { const t = String(text ?? "").toLowerCase(); return String(q ?? "").toLowerCase().split(/\s+/).filter(Boolean).every(w => t.includes(w)); },
+  // Every word typed must be somewhere in the row's text, in any order, ignoring capitals. An amount is found the way the app
+  // shows it (review R59, as the palette's search does): a leading RM, MYR or USD before an amount is left out, joined to it
+  // (RM2,500.00) or as a word of its own (RM 2500), and an amount word is compared without its thousands commas, so
+  // "RM 2500", "RM2,500.00" and "2500" all find 2,500.00. A currency word not before an amount (RM alone) is kept as typed.
+  match(text, q) {
+    const t = String(text ?? "").toLowerCase(), bare = t.replace(/,/g, "");
+    return LT.words(q).every(w => LT.isAmount(w) ? bare.includes(w.replace(/,/g, "")) : t.includes(w));
+  },
+  // The words of a search as matched (match): lower case, a currency word before an amount left out.
+  words(q) {
+    const ws = String(q ?? "").toLowerCase().split(/\s+/).filter(Boolean), out = [];
+    ws.forEach((w, i) => {
+      const m = /^(rm|myr|usd)(.*)$/.exec(w);
+      if (m && m[2] && LT.isAmount(m[2])) out.push(m[2]);
+      else if (!(m && !m[2] && i + 1 < ws.length && LT.isAmount(ws[i + 1]))) out.push(w);
+    });
+    return out;
+  },
+  // A word that is an amount: digits, with or without thousands commas, and at most 2 decimals (1163.2, 1,163.20).
+  isAmount(w) { return /^(\d{1,3}(,\d{3})+|\d+)(\.\d{0,2})?$/.test(w); },
   // Sorted copy by key(row): type "num" compares as numbers, anything else (text, ISO dates) as lower-case text. Blanks go last either way.
   sort(rows, key, type, dir) {
     const val = r => { const v = key(r); return v == null || v === "" ? null : type === "num" ? Number(v) : String(v).toLowerCase(); };

@@ -1811,7 +1811,7 @@ check("First run: the welcome page for an install with no company, its two ways 
       and fr.count('class="fr-step"') == 5)
 check("First run asks where the books are kept, as two choices, Kept in SQL Account and Kept here, and a form's own checks",
       has(o["frAdd"], "Where are the books kept?", 'id="fr-kind-sql"', "Kept in SQL Account", "Payments then need their PV, JV or OR from SQL.", 'id="fr-kind-here"', "Kept here",
-          "The books are kept in this app: sales, purchases, journals and period close.", "Registration number", 'Add company</button>'))
+          "No SQL Account: payments and bank statements are kept in this app. Its books (sales, purchases, journals and period close) come later.", "Registration number", 'Add company</button>'))
 check("a company can't be added until it says where its books are kept: nothing is sent, and the choice is asked for",
       o["frNoKind"]["posts"] == 0 and o["frNoKind"]["tried"] is True and "Choose where the books are kept." in o["frNoKind"]["html"])
 check("added, it sends the code in capitals, the name and Kept here as 0, and says what was done with the steps open",
@@ -1845,14 +1845,14 @@ ft = o["frTemplate"]
 check("First run after a file of rules alone (no company): the page stays, says rules came in and what is next, has no Open Overview, and the steps stay grey",
       ft["done"] is None and ft["note"] == {"title": "Rules imported.", "body": "Now add your first company."} and ft["due"] is True and ft["posts"] == 1
       and has(ft["html"], "Rules imported.", "Now add your first company.", 'class="banner info') and "Open Overview" not in ft["html"] and 'href="#/"' not in ft["html"]
-      and n(ft["html"], "After a company is added") == 5 and "setup was imported" not in ft["html"].lower() and "Setup imported" not in ft["html"], ft)
+      and n(ft["html"], "After a company is added") == 4 and n(ft["html"], "Coming later") == 1 and "setup was imported" not in ft["html"].lower() and "Setup imported" not in ft["html"], ft)
 fc = o["frCompanies"]
 check("after a file that adds companies the note says how many came in, and mentions stopped ones only when there are some",
       fc["some"]["done"]["body"] == "3 companies came in, 1 of them stopped. Each change is noted in the audit trail." and fc["some"]["note"] is None
       and fc["none"]["body"] == "2 companies came in. Each change is noted in the audit trail."
       and fc["one"]["body"] == "1 company came in, and it is stopped. Each change is noted in the audit trail." and fc["some"]["done"]["title"] == "Setup imported.", fc)
 check("the steps of First run are links with an address of their own, never #/: with none they are grey, not a dead link",
-      has(fc["some"]["html"], "Open Overview", 'href="#/EXA/hr/staff"', 'href="#/admin/setup/accounts"', 'href="#/admin/backup"') and 'href="#/"' not in fc["some"]["html"]
+      has(fc["some"]["html"], "Open Overview", 'href="#/admin/setup/accounts"', 'href="#/admin/backup"') and 'href="#/"' not in fc["some"]["html"]
       and 'href="#/"' not in fc["noCompany"] and n(fc["noCompany"], "data-fr-step") == 2, (n(fc["noCompany"], "data-fr-step"), re.findall(r'href="[^"]*"', fc["noCompany"])))
 ff = o["frFailImport"]
 check("a network failure during Import leaves First run usable: nothing is busy, the file and what was typed stay, and Import can be pressed again",

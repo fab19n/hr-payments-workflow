@@ -30,8 +30,8 @@ const bkHead = (title, intro) => `<div class="pg-head"><div class="pg-words"><sp
 // The period bar: From, To, Show, This financial year to date and the Excel link (with its error in place, below it).
 function bkBar({ from = "", to = "", excelTitle = "This report as an Excel file, for the dates and options shown", label = "Period and report", tabs = "" } = {}) {
   return `<section class="bk-bar card" aria-label="${esc(label)}"><div class="row bk-period">
-      <label class="field"><span>From</span><input type="date" id="bk-from" value="${esc(from || "")}"></label>
-      <label class="field"><span>To</span><input type="date" id="bk-to" value="${esc(to || "")}"></label>
+      <label class="field" id="bk-from-f"><span>From</span><input type="date" id="bk-from" value="${esc(from || "")}"></label>
+      <label class="field"><span id="bk-to-w">To</span><input type="date" id="bk-to" value="${esc(to || "")}"></label>
       <button class="btn" type="button" id="bk-show" data-bk-show="1">Show</button>
       <button class="ghost" type="button" id="bk-fy" data-bk-year="1">This financial year to date</button>
       <a class="ghost bk-excel" id="bk-excel" data-bk-excel="1" hidden title="${esc(excelTitle)}">${icon("sheet")}Excel</a></div>
@@ -57,6 +57,13 @@ async function bkExcelGet(a) {
   const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(cd);
   eiSave(await r.blob(), m ? decodeURIComponent(m[1] || m[2]) : "Report.xlsx");
 }
+// The Balance sheet is at one day (review R53): its tab hides From, which it doesn't use, and calls To "As at"; the other
+// tabs show From and To. The From typed stays in its box for them.
+function bkAsAtBar(on) {
+  const f = $("#bk-from-f"), w = $("#bk-to-w");
+  if (f) f.hidden = !!on;
+  if (w) w.textContent = on ? "As at" : "To";
+}
 // The From and To on the bar, read back after a draw (the server fills in the dates it used).
 function bkDatesBack(from, to) { const f = $("#bk-from"), t = $("#bk-to"); if (f) f.value = from || ""; if (t) t.value = to || ""; }
 // A load that failed: a refusal (a From after the To, a date that isn't one) is said in place; a server error is the
@@ -64,12 +71,13 @@ function bkDatesBack(from, to) { const f = $("#bk-from"), t = $("#bk-to"); if (f
 const bkFailHtml = (e, body = BK_FAIL) => e && e.status && e.status < 500
   ? `<section class="banner warn" role="alert">${icon("alert")}<span>${esc(e.message)}</span></section>`
   : errorState({ title: "Couldn't load this page", body: [e?.message, body].filter(Boolean).join(" "), nothingChanged: false, detail: e?.message || "" });
-// No books yet: a company kept here with nothing posted (the Overview's Profit or loss card says the same).
+// No books yet: a company kept here with nothing posted (the Overview's Profit or loss card says the same). Books for a
+// company kept here come later (review R54): it says so plainly, with no button to Journals, Sales or Purchases, which
+// aren't built yet; its bank statements are kept on Bank and reconciliation meanwhile.
 function bkNoBooks(e) {
   return `<section class="state bk-nobooks" aria-labelledby="bk-nb-h">${stPlate("books", "mute")}<h2 id="bk-nb-h">No books yet</h2>
-    <p>${esc(e.name)} is kept here, so its books are what is posted in this app. Nothing is posted yet: the first payment voucher, official receipt or journal starts them, and the trial balance, ledger and statements fill in from there.</p>
-    <div class="state-actions"><a class="btn" href="${esc(menuHref(MENU_BY_PAGE["accounting/bank"]))}">${icon("bank")}Book a statement line</a>
-      <a class="ghost" href="${esc(menuHref(MENU_BY_PAGE["accounting/journals"]))}">Opening balances in Journals</a></div></section>`;
+    <p>${esc(e.name)} is kept here. Books for a company kept here come later, with the Sales, Purchases and Journals pages, which aren't built yet: until then there is no trial balance, ledger or statement for it. Its payments and bank statements are kept on the Payments register and Bank and reconciliation meanwhile.</p>
+    <div class="state-actions"><a class="ghost" href="${esc(menuHref(MENU_BY_PAGE["accounting/bank"]))}">${icon("bank")}Bank and reconciliation</a></div></section>`;
 }
 // A document's lines, opened under its row (the document pop-up): the same view as on the SQL page.
 async function bkDocLoad(no) {
@@ -106,6 +114,7 @@ async function booksDraw(page, saved) {
   if (!body) return;
   body.innerHTML = bkLoading("Loading the report");
   bkExcel(null);
+  bkAsAtBar(B.tab === "bs");
   try {
     let d;
     if (B.tab === "pl") d = await page.read(api(`/api/books/profit-and-loss?${booksQuery()}&columns=${B.months ? "month" : "total"}`));

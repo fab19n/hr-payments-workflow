@@ -17,17 +17,17 @@ TABLE_LABELS = {
     "book_openings": ("Book opening", "book openings"), "budgets": ("Budget", "budgets"),
     "budget_lines": ("Budget line", "budget lines"), "app_settings": ("General setting", "general settings"),
     "payment_types": ("Payment type", "payment types"), "doc_types": ("Document type", "document types"),
-    "required_sets": ("Required documents", "sets of required documents"),
+    "required_sets": ("Set of required documents", "sets of required documents"),
     "checklist_items": ("Checklist template item", "checklist template items"),
     "checklist_terms": ("Checklist template wording", "checklist template wordings"),
     "people_tasks": ("Joiner or leaver reminder", "joiner and leaver reminders"),
     "people_task_terms": ("Joiner or leaver reminder wording", "joiner and leaver reminder wordings"),
-    "guess_words": ("Payment type guess", "payment type guesses"), "hint_words": ("Salary words", "salary words"),
-    "filing_words": ("SQL filing words", "SQL filing words"),
-    "parties": ("Customer or supplier", "customers and suppliers"), "gl_accounts": ("GL account", "chart of accounts"),
+    "guess_words": ("Payment type guess", "payment type guesses"), "hint_words": ("Salary word", "salary words"),
+    "filing_words": ("SQL filing word", "SQL filing words"),
+    "parties": ("Customer or supplier", "customers and suppliers"), "gl_accounts": ("GL account", "GL accounts"),
     "statutory_accounts": ("Statutory account", "statutory accounts"),
     "ledger_batches": ("Ledger read", "ledger reads"), "ledger_docs": ("Ledger document", "ledger documents"),
-    "ledger_lines": ("Account line", "account lines"), "ledger_openings": ("Opening balance", "opening balances"),
+    "ledger_lines": ("SQL ledger line", "SQL ledger lines"), "ledger_openings": ("Opening balance", "opening balances"),
     "myinvois_docs": ("MyInvois e-Invoice", "MyInvois e-Invoices"),
     "payroll_checks": ("Payroll check", "payroll checks"),
     "payroll_staff": ("Foreign worker setting", "foreign worker settings"),
@@ -37,7 +37,7 @@ TABLE_LABELS = {
     "recon_reopens": ("Month reopened", "months reopened"),
     "events": ("Notification", "notifications"),
     "voucher_numbers": ("Voucher number", "voucher numbers"), "voucher_series": ("Voucher number series", "voucher number series"),
-    "payment_lines": ("Account line", "account lines"),
+    "payment_lines": ("Payment account line", "payment account lines"),
     # events
     "pack": ("Audit pack", "audit packs"), "backup": ("Backup", "backups"),
     "backup_removed": ("Copy before an update removed", "copies before an update removed"), "export": ("Export", "exports"),
@@ -155,6 +155,16 @@ def _label(tbl, n=1):
     return one if n == 1 else many
 
 
+def lower_first(label):
+    """A record's name inside a sentence: its first letter lower-cased (Payment, Bank line: payment, bank line), never a name
+    that starts with letters always written in capitals or a name written with a capital inside it (GL account, SQL filing
+    words, MyInvois e-Invoice), as the headline writes them (review R64)."""
+    first = (label or "").split(" ")[0]
+    if not first or not first[0].isupper() or (len(first) > 1 and not first[1:].islower()):
+        return label
+    return label[0].lower() + label[1:]
+
+
 def field_label(name):
     return FIELD_LABELS.get(name) or name.replace("_", " ").capitalize()
 
@@ -250,11 +260,11 @@ def headline(tx):
     for tbl, ops in counts.items():
         for op, n in ops.items():
             if op == "baseline":
-                parts.append(f"recorded {n} {_label(tbl, n)} as they stood")
+                parts.append(f"recorded {n} {lower_first(_label(tbl, n))} as they stood")
             elif op == "event":
-                parts.append(f"{_label(tbl, n).lower()}" if tbl != "read" else "opened a file")
+                parts.append(lower_first(_label(tbl, n)) if tbl != "read" else "opened a file")
             else:
-                parts.append(f"{OPS[op].lower()} {n} {_label(tbl, n).lower()}")
+                parts.append(f"{OPS[op].lower()} {n} {lower_first(_label(tbl, n))}")
     text = ", ".join(parts) or tx["action"]
     return text[0].upper() + text[1:]
 

@@ -281,7 +281,7 @@ check("...no total with pay, no shortfall or funds to request, no balance and no
 fh = card("funds", EXH)
 check("...a company with no balance entered gives its figure all the same (no balance is used)",
       fh["set_up"] and isinstance(fh["bills_to_pay"], float | int) and "empty" not in fh, fh)
-check("...a month not set up says so", card("funds", EXN)["empty"] == "No checklist for this month yet")
+check("...a month not set up says so, naming the month and where to set it up (review R55)", card("funds", EXN)["empty"] == f"{db.month_label(M)} isn't set up yet: set it up on the Monthly checklist to see what is still to pay")
 check("Paid without approval on file stays hidden", card("unapproved", EXA) == {**card("unapproved", EXA), "hidden": True})
 
 # ---------- Bank ----------
@@ -526,8 +526,8 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
   const zeroes = { past_due: 0, part_paid: 0, docs_missing: 0, to_explain: 0, not_in_sql: 0, filed: false, filed_at: null, before_tracking: false };
   const pl = (m, y) => ({ month_sen: m, ytd_sen: y, upto: "2026-10-31", sql_to: "2026-11-17", fy_start: "2026-01-01", stale: false });
   out.t = {
-    funds_notset: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", { set_up: false, empty: "No checklist for this month yet" })]),
-    funds_none: calm("funds", [co(1, "AAA", { set_up: false, empty: "No checklist for this month yet" })]),
+    funds_notset: calm("funds", [co(1, "AAA", fund(5000)), co(2, "BBB", { set_up: false, empty: "October 2026 isn't set up yet: set it up on the Monthly checklist to see what is still to pay" })]),
+    funds_none: calm("funds", [co(1, "AAA", { set_up: false, empty: "October 2026 isn't set up yet: set it up on the Monthly checklist to see what is still to pay" })]),
     funds_one: calm("funds", [co(1, "AAA", fund(1234.5))]),
     funds_huge: calm("funds", [co(1, "AAA", fund(617348628))]),
     // filed months: always shown with their day
@@ -761,7 +761,7 @@ check("Still to pay excluding pay with All companies: the companies' bills added
 check("...a company whose month is not set up is not added as 0: the figure of the one that is, naming it, and the other's row says so",
       head(t["funds_notset"]) == ("RM 5,000", "AAA · everything still to pay except pay") and row("BBB", "Not set up", " quiet") in t["funds_notset"], head(t["funds_notset"]))
 check("...one company: the exact figure on its row and head, with the pointer to the Budget page; a month not set up: only its words, no pointer",
-      head(t["funds_one"]) == ("RM 1,235", "everything still to pay except pay") and "ov-pointer-funds" in t["funds_one"] and "No checklist for this month yet" in t["funds_none"]
+      head(t["funds_one"]) == ("RM 1,235", "everything still to pay except pay") and "ov-pointer-funds" in t["funds_one"] and "set up yet: set it up on the Monthly checklist to see what is still to pay" in t["funds_none"]
       and "ov-pointer-funds" not in t["funds_none"] and "The full figure" not in t["funds_none"], (head(t["funds_one"]), t["funds_none"][-300:]))
 check("Bank: each currency totalled on its own, never one label over two currencies",
       head(t["bank_mixed"]) == ("RM 80,000", "in RM 100 · out RM 50 · also USD 17,480") and "MYR+USD" not in t["bank_mixed"], head(t["bank_mixed"]))

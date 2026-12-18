@@ -248,9 +248,11 @@ def parties(con, ent, d_from=None, d_to=None, side=None, view=None, as_at=None):
     trial balance. side: 'customers', 'suppliers' or None for both. view: 'overdue' (customers) or 'due' (suppliers),
     the page's Customers overdue or Suppliers due filter, as at as_at (default today): only the codes the filter lists,
     with what it counts for each, the total of those shown and the filter named in the title line, exactly as the page
-    shows it (review R38). The brought forward bucket is headed "Before tracking" as on the page, and left out when no
+    shows it (review R38), its rows aged at that day as the filter counts (review R52). The brought forward bucket is headed "Before tracking" as on the page, and left out when no
     control account has any. Returns (workbook, file name)."""
-    d = receivables.balances(con, ent["id"], d_from, d_to, side)
+    if view:  # the rows aged at the day the filter counts at, as on the page (review R52)
+        as_at = as_at or date.today().isoformat()
+    d = receivables.balances(con, ent["id"], d_from, d_to, side, age_at=as_at if view else None)
     sides = d["sides"]
     who = "Customers and suppliers" if len(sides) > 1 else sides[0].capitalize()
     got = "Received or paid" if len(sides) > 1 else "Received" if sides[0] == "customers" else "Paid"
@@ -271,7 +273,7 @@ def parties(con, ent, d_from=None, d_to=None, side=None, view=None, as_at=None):
     if V:
         filt = (", Customers overdue: older than 30 days" if view == "overdue"
                 else f", Suppliers due: overdue and due in the next {V['within']} days")
-    top = _title(ws, con, ent, f"{who}, {_dmy(d['from'])} to {_dmy(d['to'])} (ageing at {_dmy(d['to'])}){filt}")
+    top = _title(ws, con, ent, f"{who}, {_dmy(d['from'])} to {_dmy(d['to'])} (ageing at {_dmy(d['aged_at'])}){filt}")
     if V:
         card = V["card"]
         bt = (f" Balances from before tracking ({_money(card['before_tracking_sen'])}) are shown apart, never as overdue."

@@ -307,8 +307,9 @@ if o:
     check("a server error is the error state, with its own reason and Try again",
           "Couldn" in o["bError"] and "<p>The server could not read the records (made-up)." in o["bError"] and "data-retry" in o["bError"], o["bError"][:600])
     check("one date style: the server's 01/10/2026 is written 1 Oct 2026", o["dates"] == "Kept from 1 Oct 2026 to 31 Oct 2026, read 5 Nov 2026.", o["dates"])
-    check("a company kept here with nothing posted: No books yet, with where to start, and no Excel",
-          "No books yet" in o["bKeptBody"] and "Book a statement line" in o["bKeptBody"] and "Opening balances in Journals" in o["bKeptBody"] and o["bKeptExcel"], o["bKeptBody"][:600])
+    check("a company kept here with nothing posted: No books yet, saying its books come later, no button to a page not built, and no Excel",
+          "No books yet" in o["bKeptBody"] and "Books for a company kept here come later" in o["bKeptBody"]
+          and "Opening balances in Journals" not in o["bKeptBody"] and "Book a statement line" not in o["bKeptBody"] and o["bKeptExcel"], o["bKeptBody"][:600])
     # ---- Customers and suppliers ----
     check("Customers and suppliers is its own page, with the period bar and both sides",
           ">Customers and suppliers</h1>" in o["pFrame"] and 'data-bk-year="1"' in o["pFrame"] and 'data-bk-side="customers"' in o["pList"]
@@ -317,7 +318,8 @@ if o:
     check("...a doc no. on it opens its lines", 'aria-label="The account lines of IV-0001"' in o["pDoc"])
     check("...and back, the list again", 'data-bk-party="300-A0001"' in o["pBack"])
     check("the suppliers side", o["pSide"] == "suppliers" and 'data-bk-party="400-S0001"' in o["pSup"] and "Suppliers, " in o["pSup"], o["pSup"][:400])
-    check("a company kept here with nothing posted: No balances", "No balances" in o["pKeptBody"], o["pKeptBody"][:400])
+    check("a company kept here with nothing posted: No balances, its books to come later, no Sales and Purchases button (review R54)",
+          "No balances" in o["pKeptBody"] and "Books for a company kept here come later" in o["pKeptBody"] and ">Sales and Purchases</a>" not in o["pKeptBody"] and "accounting/sales" not in o["pKeptBody"], o["pKeptBody"][:400])
     # ---- Statutory payables ----
     sb = o["sBody"]
     check("Statutory payables is its own page with the period bar and the check's Excel",

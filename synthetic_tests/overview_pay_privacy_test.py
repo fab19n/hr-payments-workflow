@@ -350,7 +350,8 @@ with db.connect() as con:
 check("with All companies each company's figure is its own, the page adding them: the same as asking for each alone",
       [x["bills_to_pay"] for x in two] == [x["bills_to_pay"] for x in one] and one[1]["bills_to_pay"] == BBILL, (two, one))
 check("...a month not set up is as it was: its words, no figure", ov.card(db.connect(), "funds", db.shift_month(M, 3), PVA, DAYS[0])["companies"][0]
-      == {"entity_id": PVA, "code": "PVA", "kind": "sql", "kind_label": "Kept in SQL Account", "empty": "No checklist for this month yet", "set_up": False})
+      == {"entity_id": PVA, "code": "PVA", "kind": "sql", "kind_label": "Kept in SQL Account", "empty": f"{db.month_label(db.shift_month(M, 3))} isn't set up yet: set it up on the Monthly checklist to see what is still to pay",
+         "set_up": False})
 
 # ---------- a payment whose own month's rule says pay, on the line of a month whose rule says it is not ----------
 # Due and overdue and Next up decide by the payment's own month (its documents' set then in force), the budget by its own: a salary

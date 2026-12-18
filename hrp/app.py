@@ -1754,8 +1754,13 @@ def import_statement():
     for m in (db.shift_month(month, -1), month):
         db.auto_open(c, e["id"], m)
     matched = statements.auto_match(c, sid)
-    no_docs = sum(statements.classify(c, s["id"]) for s in c.execute(
-        "SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?", (e["id"],)).fetchall())
+    # Every statement of the company is looked at again (a transfer marked before this account's statement came gets its
+    # other side), but the message counts only the lines of the statement just imported (review R51).
+    no_docs = 0
+    for s in c.execute("SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?",
+                       (e["id"],)).fetchall():
+        marked = statements.classify(c, s["id"])
+        no_docs += marked if s["id"] == sid else 0
     db.log(c, f"Imported statement {acct['label']} {month}: {len(info['lines'])} lines, {matched} matched automatically, "
               f"{no_docs} bank charges or own transfers")
     events.raise_(c, "statement" if info["check_ok"] else "statement_unchecked", e["id"],
@@ -3206,12 +3211,13 @@ def books_parties():
         return err("The overdue view is of customers, the due view of suppliers.")
     try:
         d_from, d_to = _books_period(c, eid)
-        out = receivables.balances(c, eid, d_from, d_to, side)
+        # The view is as at the To date given, else today: what the Overview's card counts as at, while the period's To
+        # stays the last day SQL's reports reach. Its rows are aged at that same day (review R52), so a row never reads
+        # Current where the card counts it older than 30 days.
+        as_at = (d_to if (request.args.get("to") or "").strip() else date.today().isoformat()) if which else None
+        out = receivables.balances(c, eid, d_from, d_to, side, age_at=as_at)
         out["has_books"] = books.has_books(c, eid)
         if which:
-            # as at the To date given, else today: what the Overview's card counts as at, while the period's To stays
-            # the last day SQL's reports reach (the balances and their ageing are at that)
-            as_at = d_to if (request.args.get("to") or "").strip() else date.today().isoformat()
             out["view"] = receivables.view(c, eid, side, as_at, ovcards.SUPPLIERS_AHEAD)
         return jsonify(out)
     except ValueError as ex:

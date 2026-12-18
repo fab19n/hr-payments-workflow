@@ -23,7 +23,7 @@ What is searched, kind by kind, in the order the palette groups them (KINDS):
     reminders by the title of their current wording.
 
 Every word typed must match (AND), anywhere in the kind's fields, as LIKE '%word%' with % _ and \\ taken literally. A word
-that is an amount (1163.2, 1163.20, 1,163.20) also matches the amount (a payment with no amount yet has none to match). Case is
+that is an amount (1163.2, 1163.20, 1,163.20, and RM 1163.20 or RM1,163.20: a leading RM, MYR or USD is left out) also matches the amount (a payment with no amount yet has none to match). Case is
 ignored for every letter, accented and non-Latin ones too (ulower, registered on the connection, folds both sides).
 
 Scope: the company (entity_id, or all) and the month (YYYY-MM, or all). A company that isn't in the records, or a month
@@ -56,13 +56,32 @@ MAX_CHARS, MAX_WORDS = 100, 8
 AMOUNT_RE = re.compile(r"^(\d{1,3}(,\d{3})+|\d+)(\.\d{0,2})?$")
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 LEFT_OUT_DOCS = ("payslip", "payroll", "statement")  # never searched: pay and statements
+CURRENCY_RE = re.compile(r"^(RM|MYR|USD)(.*)$", re.IGNORECASE)
 
 
 # ---------- the words typed ----------
 
+def _amount_words(ws):
+    """An amount typed the way the app shows it: a leading RM, MYR or USD is left out before an amount, joined to it (RM2,500.00)
+    or as a word of its own (RM 2500), so it finds the amount as 2500 does (review R59); the thousands commas are already
+    left out when an amount word is compared with an amount (_match). A currency word not before an amount (RM alone, USD
+    account) is kept as typed."""
+    out = []
+    for i, w in enumerate(ws):
+        m = CURRENCY_RE.match(w)
+        if m and m.group(2) and AMOUNT_RE.match(m.group(2)):
+            out.append(m.group(2))
+        elif m and not m.group(2) and i + 1 < len(ws) and AMOUNT_RE.match(ws[i + 1]):
+            continue
+        else:
+            out.append(w)
+    return out
+
+
 def words_of(q):
-    """The query as searched: trimmed, cut to 100 characters and 8 words (cut, never refused). (text, [words])."""
-    ws = str(q or "").strip()[:MAX_CHARS].split()[:MAX_WORDS]
+    """The query as searched: trimmed, cut to 100 characters and 8 words (cut, never refused), a currency before an amount
+    left out (_amount_words). (text, [words])."""
+    ws = _amount_words(str(q or "").strip()[:MAX_CHARS].split()[:MAX_WORDS])
     return " ".join(ws), ws
 
 

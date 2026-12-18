@@ -20,7 +20,7 @@ const IDS_RE = /^\d{1,9}(,\d{1,9}){0,199}$/;
 // The tabs a page's address may name (All, the first tab, is left out of the address): the Payments register's and the Monthly
 // checklist's (slice 2); Customers and suppliers' side (slice 7); any other page with a tab filter is Books, whose tabs of
 // before slice 7 (customers, suppliers, statutory) still open the pages those became.
-const PAGE_TABS = { entity: ["unpaid", "attention", "nosql", "complete"], checklist: ["open", "done", "missing"], einvoices: ["received", "self-billed"], parties: ["suppliers"] };
+const PAGE_TABS = { entity: ["unpaid", "attention", "nosql", "lines", "complete"], checklist: ["open", "done", "missing"], einvoices: ["received", "self-billed"], parties: ["suppliers"] };
 const BOOKS_TABS = ["tb", "gl", "pl", "bs", "customers", "suppliers", "statutory"];
 const BOOKS_OLD_TABS = ["customers", "suppliers", "statutory"];
 // The filters an address may carry, and what each may hold (for the page given). Nothing else is read from or written to an address.
