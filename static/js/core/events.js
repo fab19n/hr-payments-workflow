@@ -408,7 +408,9 @@ document.addEventListener("submit", async ev => {
     const fd = new FormData(); fd.append("file", f); fd.append("account_id", acct);
     let r;
     try { r = await api("/api/statements", { form: fd }); } catch (e) { return toast(changeError(e), true); }
-    toast(`Imported ${r.lines} lines for ${monthName(r.month)}; ${r.matched} matched, ${r.no_docs} bank charges or own transfers.`, false, undoOffer(r));
+    // The bank charges and own transfers of this statement only; a statement whose lines don't come to its closing balance
+    // says so (review R51).
+    toast(`Imported ${r.lines} lines for ${monthName(r.month)}; ${r.matched} matched, ${r.no_docs} bank charges or own transfers.${r.check_ok === false ? " The statement doesn't add up to its closing balance: check the PDF." : ""}`, false, undoOffer(r));
     if (here()) Object.assign(state.recon, { rv: null, account: +acct, year: r.month.slice(0, 4), open: r.month });  // shown, if the page still is
     await afterSaved(render);
   }

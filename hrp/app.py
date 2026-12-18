@@ -1754,8 +1754,13 @@ def import_statement():
     for m in (db.shift_month(month, -1), month):
         db.auto_open(c, e["id"], m)
     matched = statements.auto_match(c, sid)
-    no_docs = sum(statements.classify(c, s["id"]) for s in c.execute(
-        "SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?", (e["id"],)).fetchall())
+    # Every statement of the company is looked at again (a transfer marked before this account's statement came gets its
+    # other side), but the message counts only the lines of the statement just imported (review R51).
+    no_docs = 0
+    for s in c.execute("SELECT s.id FROM statements s JOIN accounts a ON a.id = s.account_id WHERE a.entity_id = ?",
+                       (e["id"],)).fetchall():
+        marked = statements.classify(c, s["id"])
+        no_docs += marked if s["id"] == sid else 0
     db.log(c, f"Imported statement {acct['label']} {month}: {len(info['lines'])} lines, {matched} matched automatically, "
               f"{no_docs} bank charges or own transfers")
     events.raise_(c, "statement" if info["check_ok"] else "statement_unchecked", e["id"],
