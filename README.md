@@ -221,11 +221,15 @@ again since (for a bank line explained, also the payment made or linked with it;
 that did it), when the Setup list was changed since, when something
 was put on a payment added (a document, a bank line, an SQL voucher), or a bank line or voucher was put on a payment
 whose paid date the change typed in, or a document, bank line or SQL voucher was put on a payment the save made (Recurring,
-Create payment from a bank line explained again), when its month (for a bank line, its statement's month) is filed (for a checklist, reminder or required documents save, also
+Create payment from a bank line explained again), or a record added since uses one the save added (a payment of a
+recurring payment added by Add to month: "A record added since uses one this change added, so it can't be undone here.
+Remove that record from its page first."), when its month (for a bank line, its statement's month) is filed (for a checklist, reminder or required documents save, also
 the month the change runs from, so it works again once that month is reopened, within the 2 minutes) or a signed-off bank month
 would change, when a value it would put back is no longer allowed (General settings' default type for new recurring
 payments stopped since), or when the record is now in use. A save that changed nothing, and a change that did more than its
-kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo. In
+kind can put back (a bank account added that also set the payments with no account to the first one), offer no Undo.
+A payment the save made that the Undo takes off again has its voucher number cancelled saying so ("Removed: Undo of the
+recurring payment saved"), as Remove this payment says why. In
 Setup, the record's window, when still open, shows the record as the undo left it. The Undo of an SQL voucher linked, created or ignored stays as it was (no
 time limit); the trail keeps its reason, "Undone from the message". A payment removed and the other
 removals (all but Setup deletes, Remove statement, and a recurring payment, salary advance or budget line deleted), filing, set-up

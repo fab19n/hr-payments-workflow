@@ -142,9 +142,14 @@ body = {"entity_id": KOB, "name": "Sample Window Washing", "desc_template": "Sam
 r = j("post", "/api/payees", json=body)
 PY = r["id"]
 check("payee.saved (added): the month set up got its payment", q("SELECT 1 FROM payments WHERE payee_id = ? AND month = ?", (PY, M)) != [])
+MADE = q("SELECT id FROM payments WHERE payee_id = ? AND month = ?", (PY, M))[0]["id"]
 offers = offered("payee.saved (added)", r, "payee.saved")
 u = undo_ok("payee.saved (added)", offers, "Sample Window Washing is taken off again")
 check("payee.saved (added): the recurring payment and its month's payment are gone, the rest byte for byte", snap(*REC) == before)
+# review C2: the number of the payment the Undo took off is cancelled saying why, not "Removed (no reason recorded)"
+vn = q("SELECT cancel_reason FROM voucher_numbers WHERE payment_id = ? AND cancelled_at IS NOT NULL", (MADE,))
+check("payee.saved (added): the voucher number of the payment taken off is cancelled saying it was the Undo",
+      [v["cancel_reason"] for v in vn] == ["Removed: Undo of the recurring payment saved"], vn)
 check("...and the page is told the record is gone", u.get("gone") is True, u)
 
 # saved: a new amount, the month's payment following it
@@ -355,6 +360,17 @@ undo_refused("line.reexplained, the statement's month filed since", offers, "is 
 file_month(M, False)
 undo_ok("line.reexplained, the month reopened", offers)
 check("line.reexplained: the note is back", q("SELECT note FROM statement_lines WHERE id = ?", (lid2,))[0]["note"] == "A made-up fee")
+
+# ---------- payee.saved, a payment of the recurring payment added since (review C2) ----------
+# The Undo would delete the recurring payment while a payment added since by Add to month still names it: refused in plain
+# words, as every refusal of an Undo is, not with the records' own (FOREIGN KEY constraint failed).
+r = j("post", "/api/payees", json={"entity_id": KOB, "name": "Sample Window Services", "desc_template": "Sample services {month}",
+                                   "category": "utility", "amount": 90, "due_day": 16, "account_id": A1})
+offers = offered("payee.saved (added, then used)", r, "payee.saved")
+j("post", f"/api/payees/{r['id']}/add-to-month", json={"month": db.shift_month(M, 1)})
+used = snap(*REC)
+undo_refused("payee.saved, a payment of it added since", offers, "A record added since uses one this change added")
+check("payee.saved, a payment of it added since: the recurring payment and its payments are all still there", snap(*REC) == used)
 
 # ---------- the trail ----------
 con = db.connect()

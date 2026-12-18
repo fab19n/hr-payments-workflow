@@ -298,6 +298,8 @@ def _rev_settings(c, off, rows):
 # checks before the reverse: (c, offer, entry rows) raises Refused
 
 PUT_ON = f"Something was put on this payment since (a document, a bank line or an SQL voucher), so it can't be undone here. Remove it from its page. {NOTHING}"
+USED_SINCE = (f"A record added since uses one this change added, so it can't be undone here. Remove that record from its page "
+              f"first. {NOTHING}")
 
 
 def _check_bare(c, off, rows):
@@ -431,9 +433,19 @@ DATED = ("checklist_terms", "people_task_terms", "required_sets")
 
 def _rev_rows(c, off, rows):
     """Every row the entry wrote put back as it was before it, newest first. A voucher number the change cancelled stays
-    cancelled (a cancelled number is never given again): a payment put back is given a new one, as any payment added is."""
-    from . import checklistbook, rulebook, stmtremove
-    stmtremove.put_back(c, [r for r in rows if r["tbl"] not in VOUCHER_TABLES], _not_exact)
+    cancelled (a cancelled number is never given again): a payment put back is given a new one, as any payment added is.
+    A payment the change added and the Undo takes off again has its number cancelled saying so ("Removed: Undo of the
+    recurring payment saved"), as Remove this payment says why. A row the records refuse to put back (one added since
+    uses a record the change added) refuses the Undo in plain words, nothing changed."""
+    from . import checklistbook, rulebook, stmtremove, vouchers
+    made = [int(r["row_key"]) for r in rows if r["tbl"] == "payments" and r["op"] == "insert"]
+    made = [pid for pid in dict.fromkeys(made) if c.execute("SELECT 1 FROM payments WHERE id = ?", (pid,)).fetchone()]
+    if made:
+        vouchers.cancel(c, made, f"Removed: Undo of the {KINDS[off['kind']]['words']}")
+    try:
+        stmtremove.put_back(c, [r for r in rows if r["tbl"] not in VOUCHER_TABLES], _not_exact)
+    except sqlite3.IntegrityError:
+        raise Refused(USED_SINCE)
     checklistbook.forget(c)
     rulebook.forget(c)
     named = {(x["tbl"], str(x["key"])) for x in off["refs"]}
@@ -513,8 +525,10 @@ def _check_name_free(c, off, rows):
 
 def _check_made(c, off, rows):
     """A payment the save added is taken off again only while no record other than the save's own names it (a document, a
-    bank line, an SQL voucher, account lines or a budget line put on it since)."""
+    bank line, an SQL voucher, account lines or a budget line put on it since); any other record it added (a recurring
+    payment) only while no record added since uses it (a payment of the recurring payment added by Add to month)."""
     own = {(r["tbl"], r["row_key"]) for r in rows if r["op"] in ("insert", "update", "delete")}
+    _check_used(c, rows, own)
     made = [int(r["row_key"]) for r in rows if r["tbl"] == "payments" and r["op"] == "insert"]
     if not made:
         return
@@ -531,6 +545,31 @@ def _check_made(c, off, rows):
             for (k,) in c.execute(f"SELECT {key} FROM {audit._q(t)} AS X WHERE X.{audit._q(col)} = ?", (pid,)):
                 if (t, k) not in own:
                     raise Refused(PUT_ON)
+
+
+def _check_used(c, rows, own):
+    """Refuses (USED_SINCE) when a record not the save's own (own: its (table, key) rows) names, by a foreign key, a record
+    other than a payment that the save added and that is still there: deleting it again would break that record."""
+    added = {}
+    for r in rows:
+        if r["op"] == "insert" and r["tbl"] != "payments" and r["tbl"] not in NEVER_WATCHED:
+            img = _img(r["after"])
+            if isinstance(img, dict):
+                added.setdefault(r["tbl"], []).append(img)
+    if not added:
+        return
+    for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
+        if t in NEVER_WATCHED or t.startswith("audit_") or t == "undo_offers":
+            continue
+        for fk in c.execute(f"PRAGMA foreign_key_list({audit._q(t)})").fetchall():
+            parent, col, to = fk[2], fk[3], fk[4] or "id"
+            for img in added.get(parent, []):
+                if img.get(to) is None:
+                    continue
+                key, _, _ = audit._exprs(c, t, "X")
+                for (k,) in c.execute(f"SELECT {key} FROM {audit._q(t)} AS X WHERE X.{audit._q(col)} = ?", (img[to],)):
+                    if (t, k) not in own:
+                        raise Refused(USED_SINCE)
 
 
 def _check_payment(c, off, rows):
