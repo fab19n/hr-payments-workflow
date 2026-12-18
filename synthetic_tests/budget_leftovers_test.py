@@ -190,9 +190,9 @@ s1, s2 = write("SQL vouchers", *[("INSERT INTO sql_entries (import_id, entity_id
 r = client.post(BASE + f"/api/sql/entries/{s1}", headers=H, json={"create_payment": {"category": "utility"}})
 check("...so is one made from an SQL voucher", r.status_code == 400 and "is filed for QLF" in r.get_json()["error"], r.data[:300])
 ca = j("post", "/api/sql/entries/create-all", json={"entity_id": QLF})
-check("...and an import of many holds those vouchers and says why",
-      ca["created"] == 0 and {h["doc_no"] for h in ca.get("held", [])} == {"PV-901", "PV-902"}
-      and all("is filed for QLF" in h["why"] for h in ca["held"]), ca)
+check("...and an import of many skips those vouchers and names the filed month (batch 7 A3)",
+      ca["created"] == 0 and not ca.get("held") and [(x["month"], x["count"]) for x in ca.get("filed", [])] == [(F, 2)]
+      and f"in filed {db.month_label(F)}" in ca["filed"][0]["text"], ca)
 check("...nothing was added to the filed month", q("SELECT COUNT(*) AS n FROM payments WHERE entity_id = ? AND month = ?", (QLF, F))[0]["n"] == n_pay)
 write("the month reopened", ("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = ?", (QLF, F)))
 j("post", "/api/payments", json={"entity_id": QLF, "month": F, "description": "Late bill - sample", "category": "utility", "amount": 10,

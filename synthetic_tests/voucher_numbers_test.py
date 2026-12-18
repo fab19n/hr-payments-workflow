@@ -267,8 +267,8 @@ check("...numbered by the voucher's date, and SQL's own number stays apart, in S
 j("post", "/api/months/close", json={"entity_id": EXV, "month": FILED, "closed": True})
 n_filed = len(q("SELECT * FROM voucher_numbers WHERE period = '2609'"))
 pays, nums = route("Create payments (all)", lambda: got.update(j("post", "/api/sql/entries/create-all", json={"entity_id": EXV})))
-check("...the two of January numbered in order; the one of a filed month is held and uses none",
-      sorted(r["voucher_no"] for r in nums) == [f"PV{Y}-009", f"PV{Y}-010"] and got.get("held")
+check("...the two of January numbered in order; the one of a filed month is skipped (batch 7 A3) and uses none",
+      sorted(r["voucher_no"] for r in nums) == [f"PV{Y}-009", f"PV{Y}-010"] and got.get("filed")
       and len(q("SELECT * FROM voucher_numbers WHERE period = '2609'")) == n_filed, (nums, got))
 
 # =============================== refused changes use none ===============================
