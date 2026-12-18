@@ -752,6 +752,10 @@ def close_month():
     if not b.get("closed") and was:
         c.execute("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = ?", (e["id"], month))
         db.log(c, f"Reopened {label} (filed {db.day_label(was[:10])})" + ("; the audit pack item stays ticked" if ticked else ""))
+        # The payments whose bank line waited while the month was filed get it now (batch 7 A4).
+        made = acctlines.fill_reopened(c, e["id"], month)
+        if made:
+            db.log(c, f"Made the bank's account line of {made} payment{'s' if made > 1 else ''} of {label}, left waiting while it was filed")
     c.commit()
     return jsonify({"closed_at": db.closed_at(c, e["id"], month), "pack_ticked": ticked})
 

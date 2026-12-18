@@ -31,8 +31,8 @@ payment, the audit trail, the audit pack's change check and Setup's chart (a cod
   payment with no bank account (and no one account in its currency) is its booked line alone, the bank side waiting:
   the dialog says no bank account is chosen, the line follows the amount (acctline_wait_amount), and the bank's line is
   made once a bank account with a code is chosen (acctline_wait_bank), or once the bank account chosen gets its code in
-  Setup (acctline_wait_code; a filed month's lines stay as they are, and the dialog then says the bank's line is
-  missing). Each filled line says where it
+  Setup (acctline_wait_code; a filed month's lines stay as they are, Setup's save says how many, and the dialog then
+  says the bank's line is missing, until the month is reopened: reopening makes it, fill_reopened). Each filled line says where it
   came from (fill_source, fill_note). Nothing is guessed otherwise. It is done once, at the commit of the save that
   created the payment (fill_new, from audit.Connection.commit), so a refused or previewed creation fills nothing. Add
   payment sends lines a person chose or typed, which are kept as sent (mark_done).
@@ -75,6 +75,10 @@ _WAITING = ("(SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id) = 1 
             "AND (SELECT COUNT(*) FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked') = 1")
 _BOOKED = "(SELECT {col} FROM payment_lines WHERE payment_id = NEW.id AND role = 'booked')"
 _NEW_CODE, _OLD_CODE = "UPPER(TRIM(COALESCE(NEW.gl_code, '')))", "UPPER(TRIM(COALESCE(OLD.gl_code, '')))"
+# The payment's month is open (not marked as filed): a filed month's lines are read only, so the triggers that would add
+# or move its bank line by themselves (a bank account set on it by Setup, say) leave it as it is (batch 7 A4).
+_OPEN = ("NOT EXISTS (SELECT 1 FROM months m WHERE m.entity_id = NEW.entity_id AND m.month = NEW.month "
+         "AND m.closed_at IS NOT NULL)")
 _PA = "ROUND(COALESCE(p.amount, 0), 2)"
 _PPOS, _PNEG = f"(CASE WHEN {_PA} > 0 THEN {_PA} ELSE 0 END)", f"(CASE WHEN {_PA} < 0 THEN -{_PA} ELSE 0 END)"
 TRIGGERS = {
@@ -84,9 +88,9 @@ TRIGGERS = {
                         f"UPDATE payment_lines SET debit = CASE WHEN {_SAME_SIDE} THEN {_POS} ELSE {_NEG} END, "
                         f"credit = CASE WHEN {_SAME_SIDE} THEN {_NEG} ELSE {_POS} END "
                         "WHERE payment_id = NEW.id AND role IN ('booked', 'bank'); END"),
-    # and its bank line the payment's bank account, when that has a GL code
+    # and its bank line the payment's bank account, when that has a GL code (in an open month)
     "acctline_bank": ("CREATE TRIGGER IF NOT EXISTS acctline_bank AFTER UPDATE OF account_id ON payments "
-                      f"WHEN OLD.account_id IS NOT NEW.account_id AND {_BANK_CODE} <> '' AND {_TWO} BEGIN "
+                      f"WHEN OLD.account_id IS NOT NEW.account_id AND {_BANK_CODE} <> '' AND {_TWO} AND {_OPEN} BEGIN "
                       f"UPDATE payment_lines SET account_code = {_BANK_CODE} WHERE payment_id = NEW.id AND role = 'bank'; END"),
     # a booked line waiting for its bank side follows the amount too (review R37)
     "acctline_wait_amount": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_amount AFTER UPDATE OF amount ON payments "
@@ -95,13 +99,15 @@ TRIGGERS = {
                              f"credit = CASE WHEN NEW.direction <> 'in' THEN {_NEG} ELSE {_POS} END "
                              "WHERE payment_id = NEW.id AND role = 'booked'; END"),
     # and gets its bank line once a bank account with a GL code is chosen, said to come from where the booked line came from
+    # (in an open month; a filed month's gets it when the month is reopened, fill_reopened)
     "acctline_wait_bank": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_bank AFTER UPDATE OF account_id ON payments "
-                           f"WHEN NEW.account_id IS NOT NULL AND {_BANK_CODE} <> '' AND {_WAITING} BEGIN "
+                           f"WHEN NEW.account_id IS NOT NULL AND {_BANK_CODE} <> '' AND {_WAITING} AND {_OPEN} BEGIN "
                            "INSERT INTO payment_lines (payment_id, entity_id, line_no, account_code, description, debit, credit, role, "
                            f"fill_source, fill_note) VALUES (NEW.id, NEW.entity_id, {_BOOKED.format(col='line_no')} + 1, {_BANK_CODE}, NULL, "
                            f"CASE WHEN NEW.direction = 'in' THEN {_POS} ELSE {_NEG} END, CASE WHEN NEW.direction = 'in' THEN {_NEG} ELSE {_POS} END, "
                            f"'bank', {_BOOKED.format(col='fill_source')}, {_BOOKED.format(col='fill_note')}); END"),
     # or once the bank account chosen gets its GL code in Setup (review R37 follow-up), a filed month's left as they are
+    # until the month is reopened (fill_reopened)
     "acctline_wait_code": ("CREATE TRIGGER IF NOT EXISTS acctline_wait_code AFTER UPDATE OF gl_code ON accounts "
                            f"WHEN {_NEW_CODE} <> '' AND {_OLD_CODE} IS NOT {_NEW_CODE} BEGIN "
                            "INSERT INTO payment_lines (payment_id, entity_id, line_no, account_code, description, debit, credit, role, "
@@ -143,14 +149,51 @@ def drop_naming_others(con):
 
 
 def ensure(con):
-    """Puts back a trigger of the lines that is missing (start-up runs it, as the voucher numbers'). Returns the names."""
+    """Puts back a trigger of the lines that is missing, or one whose words are no longer this version's (start-up runs
+    it, as the voucher numbers'; batch 7 A4 changed acctline_bank and acctline_wait_bank, so records made before get the
+    new ones once). Returns the names."""
     if not ready(con):
         return []
-    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'acctline\\_%' ESCAPE '\\'")}
-    put = [n for n in TRIGGERS if n not in have]
-    for n in put:
-        con.execute(TRIGGERS[n])
+    have = {r[0]: r[1] for r in con.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'acctline\\_%' ESCAPE '\\'")}
+    put = []
+    for n, sql in TRIGGERS.items():
+        if n in have and have[n] != sql.replace("CREATE TRIGGER IF NOT EXISTS ", "CREATE TRIGGER ", 1):
+            con.execute(f"DROP TRIGGER {n}")  # SQLite keeps a trigger's words as written, less IF NOT EXISTS
+            del have[n]
+        if n not in have:
+            con.execute(sql)
+            put.append(n)
     return put
+
+
+def fill_reopened(con, entity_id, month):
+    """A month marked as filed is reopened: each of its payments whose Booked to entry still waits for its bank line (its
+    booked line alone) gets it, on its bank account's GL code, now that the account has one, as acctline_wait_bank and
+    acctline_wait_code give it in an open month (batch 7 A4). In the caller's save. Returns how many."""
+    if not ready(con):
+        return 0
+    return con.execute(
+        f"""INSERT INTO payment_lines (payment_id, entity_id, line_no, account_code, description, debit, credit, role, fill_source, fill_note)
+            SELECT p.id, p.entity_id, l.line_no + 1, UPPER(TRIM(a.gl_code)), NULL,
+                   CASE WHEN p.direction = 'in' THEN {_PPOS} ELSE {_PNEG} END, CASE WHEN p.direction = 'in' THEN {_PNEG} ELSE {_PPOS} END,
+                   'bank', l.fill_source, l.fill_note
+            FROM payments p JOIN payment_lines l ON l.payment_id = p.id AND l.role = 'booked' JOIN accounts a ON a.id = p.account_id
+            WHERE p.entity_id = ? AND p.month = ? AND UPPER(TRIM(COALESCE(a.gl_code, ''))) <> ''
+              AND (SELECT COUNT(*) FROM payment_lines x WHERE x.payment_id = p.id) = 1""", (entity_id, month)).rowcount
+
+
+def filed_waiting(con, account_id):
+    """How many payments of months marked as filed, paid from the bank account, still wait for their bank line (their
+    booked line alone): Setup's save of the account's GL code leaves them so, and says it (batch 7 A4)."""
+    if not ready(con):
+        return 0
+    return con.execute(
+        """SELECT COUNT(*) FROM payments p WHERE p.account_id = ?
+           AND (SELECT COUNT(*) FROM payment_lines x WHERE x.payment_id = p.id) = 1
+           AND EXISTS (SELECT 1 FROM payment_lines l WHERE l.payment_id = p.id AND l.role = 'booked')
+           AND EXISTS (SELECT 1 FROM months m WHERE m.entity_id = p.entity_id AND m.month = p.month AND m.closed_at IS NOT NULL)""",
+        (account_id,)).fetchone()[0]
 
 
 # ---------- figures ----------
@@ -662,7 +705,8 @@ def view(c, p, ch=None):
     elif waiting(rows):  # the bank account has its code now, but its line wasn't made (a filed month's, review R37 follow-up)
         notes.append({"kind": "bank_missing", "text": f"The bank's line wasn't made: {bank['label']} had no account code when the "
                       f"lines were filled, so the lines don't balance (debit {money(dr, cur)}, credit {money(cr, cur)})."
-                      + ("" if p.get("month") and db.closed_at(c, p["entity_id"], p["month"]) else " Save Booked to again to make it.")})
+                      + (" It is made when the month is reopened." if p.get("month") and db.closed_at(c, p["entity_id"], p["month"])
+                         else " Save Booked to again to make it.")})
     notes += bank_notes(c, p, rows, ch, bank)
     # The bank's line on a code the company's chart doesn't have (a typo in Setup › Bank accounts, review R15).
     off = sorted({norm(r["account_code"]) for r in rows if r["role"] == "bank" and off_chart(ch, r["account_code"])})

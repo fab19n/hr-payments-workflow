@@ -581,7 +581,7 @@ lines of the latest SQL voucher linked to a payment with the same description or
 of the same type whose description is the same once month names (full or short, any case) and years are left out
 ("Electricity Jan" from "Electricity Dec 2026"), only when they all agree on the accounts; else none. Nothing else is
 guessed, and each filled line says where it came from. With no bank account chosen, Booked to is filled and the bank's
-line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code, as does giving the chosen bank account its code in Setup later (a filed month's lines stay as they are, and the dialog says the bank's line is missing; once the month is reopened, Save makes it). **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
+line waits: the dialog says no bank account is chosen, and choosing one makes the bank's line on its account code, as does giving the chosen bank account its code in Setup later (a filed month's lines stay as they are: Setup's save says "N payments in filed months left: they get their bank line when the month is reopened", the dialog says the bank's line is missing and is made when the month is reopened, and reopening it on the Monthly checklist makes it). **Add payment** shows what it would fill before saving; a choice made there by hand is kept as made.
 Filled from an earlier pay or zakat payment, it shows the accounts but not the amounts (Add payment opens from the Overview
 too), which are copied when the payment is saved; what is typed there is never written into the console's log. A
 filed month's lines are read only (the server refuses a change); a signed-off bank month's stay editable. A save of lines
@@ -597,8 +597,9 @@ explain, and the review says on it "Matches a payment in <month>, which is filed
 reopened, **Match again** links it. An SQL import keeps SQL's own data in full (its entries, ledger and trial balance)
 but links no voucher to such a payment, even one picked in its preview: the voucher is imported not linked, and the
 import says per month "1 payment in filed October 2026 not linked: reopen the month, then link it with Link on the SQL
-page". **Create payments** skips a filed month in the same way. What still reaches a filed month: a bank account added
-in Setup (payments with no account are set to the first one).
+page". **Create payments** skips a filed month in the same way. A bank account set on a filed month's payment by itself
+makes no account line there either. What still reaches a filed month: a bank account added in Setup (payments with no
+account are set to the first one, so their books don't move; their bank line waits until the month is reopened).
 
 ## Developer notes
 
@@ -664,7 +665,7 @@ in Setup (payments with no account are set to the first one).
   vouchers first.
 - Tests on made-up data only, safe to keep in git, each run as `.venv\Scripts\python -m synthetic_tests.<name>`:
   account_lines_test, account_lines_month_words_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_pack_numbers_test, audit_trail_names_test, audit_trail_test, backup_before_update_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, book_opening_remove_test, books_excel_test, books_left_out_test, books_as_at_bar_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_screens_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
-  einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filed_bank_match_test, filed_sql_import_test, filing_pages_test, financial_year_test, firstrun_words_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
+  einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filed_bank_line_wait_test, filed_bank_match_test, filed_sql_import_test, filing_pages_test, financial_year_test, firstrun_words_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, kept_here_books_words_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_names_test, menu_test, meta_pages_test, myinvois_amount_test,
   myinvois_test, next_one_row_test, nextup_budget_badge_test, overview_cards_test, overview_funds_not_set_up_test, overview_charts_test, overview_due_months_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_ageing_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_allowances_test, payroll_check_test, payroll_month_wording_test, payroll_phone_note_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, register_lines_marker_test, required_matrix_page_test, required_matrix_test, restore_test, search_currency_test, search_register_currency_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
