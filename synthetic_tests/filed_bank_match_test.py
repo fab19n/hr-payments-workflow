@@ -11,6 +11,9 @@ there. Now, for a company kept in SQL Account:
 5. A person linking by hand to the filed month's payment is still refused.
 6. A company kept here (not in SQL Account) is matched as before: a person may still link there.
 7. The page shows the review's sentence on the line.
+8. A filed month's payment still competes for its line (review F1): October's consultant fee paid late, early in
+   November, is not given to November's identical fee though November's month is open; November stays unpaid, the line
+   says it matches October's payment, and once October is reopened the line goes to October.
 
 Run: .venv\\Scripts\\python -m synthetic_tests.filed_bank_match_test
 """
@@ -79,11 +82,13 @@ def statement(acct, rows):
 
 P_FILED = pay(EID, AID, "2026-10", "Lorem utility bill", 432.10, estimate=1)
 P_OPEN = pay(EID, AID, "2026-11", "Ipsum courier", 210)
+P_FEE_OCT = pay(EID, AID, "2026-10", "Sit consultant fee", 3000)  # due 25 October: 9 days from the line
+P_FEE_NOV = pay(EID, AID, "2026-11", "Sit consultant fee", 3000)  # due 25 November: 22 days from the line
 K_FILED = pay(KID, KAID, "2026-10", "Dolor rent", 900)
 for eid in (EID, KID):
     con.execute("INSERT INTO months (entity_id, month, generated_at, closed_at) VALUES (?, '2026-10', ?, ?)", (eid, db.now(), db.now()))
     con.execute("INSERT INTO months (entity_id, month, generated_at) VALUES (?, '2026-11', ?)", (eid, db.now()))
-SID = statement(AID, [("LOREM UTILITY", -450.00), ("IPSUM COURIER", -210.00)])
+SID = statement(AID, [("LOREM UTILITY", -450.00), ("IPSUM COURIER", -210.00), ("SIT CONSULTANT", -3000.00)])
 KSID = statement(KAID, [("DOLOR RENT", -900.00)])
 con.commit()
 con.close()
@@ -116,6 +121,12 @@ check("the review says why on the line", rv[LID[1]]["filed_match"] == WORDS, rv[
 check("the line of the open month's payment is linked as before", line(LID[2])["payment_id"] == P_OPEN, line(LID[2]))
 check("...and says nothing of a filed month", rv[LID[2]]["filed_match"] is None, rv[LID[2]])
 
+# ---------- 8. a filed month's payment still competes for its line ----------
+check("October's late fee line is not given to November's identical fee", line(LID[3]) == {"payment_id": None, "status": "unmatched"}, line(LID[3]))
+nov = q("SELECT paid_date, paid_source FROM payments WHERE id = ?", (P_FEE_NOV,))[0]
+check("...so November's fee stays unpaid", nov == {"paid_date": None, "paid_source": None}, nov)
+check("...and the review says the line matches October's payment", rv[LID[3]]["filed_match"] == WORDS, rv[LID[3]])
+
 # ---------- 5. a person's link is still refused ----------
 r = c.post(f"{BASE}/api/statement-lines/{LID[1]}", headers=H, json={"payment_id": P_FILED})
 check("linking it by hand is still refused", r.status_code in (400, 409) and "filed" in (r.get_json() or {}).get("error", ""), r.data[:400])
@@ -127,6 +138,7 @@ check("the month is reopened", s.status_code == 200 and not db.closed_at(db.conn
 rematch(EID)
 check("matching again links the line", line(LID[1])["payment_id"] == P_FILED, line(LID[1]))
 check("...and the review no longer says it", review(EID, SID)[LID[1]]["filed_match"] is None)
+check("the late fee line goes to October's fee once October is reopened", line(LID[3])["payment_id"] == P_FEE_OCT, line(LID[3]))
 
 # ---------- 6. a company kept here ----------
 rematch(KID)

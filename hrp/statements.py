@@ -141,13 +141,14 @@ def auto_match(con, statement_id, only=None):
     The bank's date replaces a paid date that came from an SQL voucher, but never one typed in. A line undone by hand,
     or freed by removing its payment, is left for a person to explain. A payment of a month marked as filed, for a
     company kept in SQL Account, is never linked (it is read only until the month is reopened, as Link by hand refuses
-    it): a line only it matches stays to explain, and the review says so (filed_matches).
+    it): it still takes the lines it matches best, as before, so no other payment gets them, but they stay to explain
+    and the review says so (filed_matches).
     """
     from . import recon
     st = con.execute("SELECT * FROM statements WHERE id = ?", (statement_id,)).fetchone()
     if st["reconciled_at"]:
         return 0  # a signed-off month is locked: nothing on it is matched until it is reopened
-    acct, lines, fees, pays, parts = _candidates(con, st, only, filed=False)
+    acct, lines, fees, pays, parts, closed = _candidates(con, st, only)
     # whether the account's books are the payments recorded here (they count a line needing no documents by its date)
     payments_book = bool(acct) and recon.book_source(con, con.execute("SELECT * FROM entities WHERE id = ?", (acct["entity_id"],)).fetchone(),
                                                      con.execute("SELECT * FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()) == "payments"
@@ -160,6 +161,11 @@ def auto_match(con, statement_id, only=None):
             break
         _, p, chosen = best
         remaining.remove(p)
+        if p["month"] in closed:
+            # A filed month's payment still takes the lines it matches best, so no open month's payment gets them, but
+            # they are not linked: they stay to explain until the month is reopened (filed_matches names it).
+            taken.update(l["id"] for l in chosen)
+            continue
         # A payment whose paid date or amount the match would change in a signed-off month's books (or one carrying on
         # from them) is left alone: the month is locked. Tried inside a savepoint, so a refusal undoes only this match.
         if not con.in_transaction:
@@ -202,11 +208,11 @@ def _filed_months(con, entity_id):
     return {m for (m,) in con.execute("SELECT month FROM months WHERE entity_id = ? AND closed_at IS NOT NULL", (entity_id,))}
 
 
-def _candidates(con, st, only=None, filed=False):
+def _candidates(con, st, only=None):
     """What auto_match works on for statement st: (its account's company row, the lines still to explain, the bank charge
     lines a document's fee may be, the payments of the account in the statement's month and the month before with an
-    amount and no bank line yet, recon.bank_parts of those). The payments of a filed month (_filed_months) are left out;
-    with filed=True they are the only ones."""
+    amount and no bank line yet, recon.bank_parts of those, the filed months (_filed_months)). A filed month's payments
+    are among them, so they still compete for their lines as before: auto_match takes those lines without linking them."""
     from . import recon
     from .db import line_links
     lines = con.execute("""SELECT * FROM statement_lines WHERE statement_id = ? AND payment_id IS NULL AND status = 'unmatched'
@@ -224,9 +230,8 @@ def _candidates(con, st, only=None, filed=False):
         pays = [p for p in pays if p["id"] in only]
     acct = con.execute("SELECT entity_id FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()
     closed = _filed_months(con, acct["entity_id"]) if acct else set()
-    pays = [p for p in pays if (p["month"] in closed) == filed]
     parts = recon.bank_parts(con, acct["entity_id"], [p["id"] for p in pays]) if acct and pays else {}
-    return acct, lines, fees, pays, parts
+    return acct, lines, fees, pays, parts, closed
 
 
 def _gap(p, chosen):
@@ -264,7 +269,11 @@ def filed_matches(con, statement_id):
     st = con.execute("SELECT * FROM statements WHERE id = ?", (statement_id,)).fetchone()
     if not st or st["reconciled_at"]:
         return {}
-    _, lines, fees, pays, parts = _candidates(con, st, filed=True)
+    _, lines, fees, pays, parts, closed = _candidates(con, st)
+    if not closed or not any(p["month"] in closed for p in pays):
+        return {}
+    # auto_match's own picks, every payment competing as it does, so a line counts here only when a filed month's
+    # payment wins it, not when an open month's payment would take it first.
     out, taken, remaining = {}, set(), list(pays)
     open_ids = {l["id"] for l in lines}
     while remaining and lines:
@@ -273,9 +282,10 @@ def filed_matches(con, statement_id):
             break
         _, p, chosen = best
         remaining.remove(p)
-        for l in chosen:
-            if l["id"] in open_ids:
-                out[l["id"]] = p["month"]
+        if p["month"] in closed:
+            for l in chosen:
+                if l["id"] in open_ids:
+                    out[l["id"]] = p["month"]
         taken.update(l["id"] for l in chosen)
     return out
 

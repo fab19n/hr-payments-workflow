@@ -618,8 +618,9 @@ the payment, by Undo, by linking, unlinking or moving an SQL voucher by hand, no
 hand when that would change or remove the payment. Documents can still be added, and a link that leaves the payment as it
 is (a bank line on a payment whose paid date and amount were typed) goes through. Matching bank lines by itself (a
 statement import, **Match again**, or after an SQL import) never links a line to such a payment: the line stays to
-explain, and the review says on it "Matches a payment in <month>, which is filed. Reopen it to link."; once the month is
-reopened, **Match again** links it. An SQL import keeps SQL's own data in full (its entries, ledger and trial balance)
+explain, and the review says on it "Matches a payment in <month>, which is filed. Reopen it to link."; such a payment
+still keeps the line it matches best from another month's payment (a fee paid late is not given to the next month's
+identical fee); once the month is reopened, **Match again** links it. An SQL import keeps SQL's own data in full (its entries, ledger and trial balance)
 but links no voucher to such a payment, even one picked in its preview: the voucher is imported not linked, and the
 import says per month "1 payment in filed October 2026 not linked: reopen the month, then link it with Link on the SQL
 page". **Create payments** skips a filed month in the same way. A bank account set on a filed month's payment by itself
