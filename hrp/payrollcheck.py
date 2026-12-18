@@ -27,6 +27,9 @@ Allowances (review R14): every column whose heading names an allowance is read o
 the Summary's TOTAL, the year to date) take all of them added up. Whether each counts as wages for EPF, and for SOCSO,
 EIS and SKBBK, is the company's setting by heading (payroll_allowances, the Payroll check page), else allowance_default:
 a transport or travelling allowance is left out, every other counted. The wages used are named on each statutory line.
+A column adding the others up ("Total Allowance") is their total (allow_split): those sums take it in place of them and
+it is never wages. The monthly table's allowance columns are paired with the pay row's by heading, else left to right
+(_pair_allow); a column headed only "Allowance" where the workbook names one allowance elsewhere is that allowance.
 
 The workbook is uploaded as the month's payroll document (doc type "payroll") and each check is kept in
 payroll_checks, so a corrected file checked again leaves the earlier results listed as earlier versions. A report
@@ -159,6 +162,36 @@ def allowance_key(heading):
 
 def is_allow(k):
     return isinstance(k, str) and k.startswith(ALLOW)
+
+
+def allow_split(keys):
+    """(the allowance columns, the column that adds them up or None), of allowance column keys left to right. A heading
+    naming a total ("Total Allowance") beside other allowance columns adds them up: it isn't an allowance of its own, so
+    it is never wages and never added in again; a sum that takes "the allowance" takes it instead of the others."""
+    keys = list(keys)
+    totals = [k for k in keys if "total" in k[len(ALLOW):]]
+    if totals and len(totals) < len(keys):
+        return [k for k in keys if k not in totals], totals[0]
+    return keys, None
+
+
+GENERIC_ALLOW = ("allowance", "allowances")  # a heading saying only "Allowance": which allowance it is, it doesn't say
+
+
+def _pair_allow(a_cols, b_cols):
+    """The allowance columns of two tables of one payslip (the pay table's and the monthly table's: {key: col}) paired
+    up as [(a key, b key)]: the same heading first, then what is left left to right when as many are left on each (one
+    table's "Transport Allowance" is the other's "Allowance"), and each table's total column with the other's."""
+    a_parts, a_tot = allow_split(sorted((k for k in a_cols if is_allow(k)), key=a_cols.get))
+    b_parts, b_tot = allow_split(sorted((k for k in b_cols if is_allow(k)), key=b_cols.get))
+    pairs = [(k, k) for k in a_parts if k in b_parts]
+    a_left = [k for k in a_parts if k not in b_parts]
+    b_left = [k for k in b_parts if k not in a_parts]
+    if len(a_left) == len(b_left):
+        pairs += list(zip(a_left, b_left))
+    if a_tot and b_tot:
+        pairs.append((a_tot, b_tot))
+    return pairs
 
 
 def heading_text(v):
@@ -603,7 +636,7 @@ def read_person(sh):
     names = {}
     cols = _columns(T, hr, hc, sh, names)
     p["cols"] = cols
-    p["allow"] = sorted((k for k in cols if is_allow(k)), key=cols.get)
+    p["allow"], p["allow_total"] = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
     pay_row = None
     for r in range(hr + 2, hr + 10):
         if sh.filled(r, hc) and (sh.num(r, hc) is not None or sh.formula(r, hc) or sh.error(r, hc)):
@@ -613,7 +646,9 @@ def read_person(sh):
         return None
     p["pay_row"] = pay_row
     p["pay"] = {k: sh.num(pay_row, c) for k, c in cols.items()}
-    if p["allow"]:  # the allowances added up, for every sum that takes "the allowance"
+    if p["allow_total"]:  # the column that adds them up, for every sum that takes "the allowance"
+        p["pay"]["allowance"] = p["pay"][p["allow_total"]]
+    elif p["allow"]:  # else the allowances added up
         p["pay"]["allowance"] = sum(p["pay"][k] or 0 for k in p["allow"])
     # Insurance: only on some sheets, its amount under the heading.
     ins = next(((r, c) for (r, c), t in T.items() if t == "insurance" and (table_head is None or r < table_head[0])), None)
@@ -626,7 +661,7 @@ def read_person(sh):
     p["pay"]["insurance"] = p["insurance"]
     # The pay row's figures (and the insurance amount) showing an Excel error: not 0, so nothing is compared with them.
     p["bad"] = {k for k, c in cols.items() if sh.error(pay_row, c)}
-    if p["bad"] & set(p["allow"]):
+    if p["bad"] & {*p["allow"], p["allow_total"]}:
         p["bad"].add("allowance")
     if p["insurance_cell"] and sh.error(*p["insurance_cell"]):
         p["bad"].add("insurance")
@@ -746,15 +781,17 @@ def read_summary(sh):
             month = month_of_text(sh.text(r, c))
             if month:
                 break
-    allow = sorted((k for k in cols if is_allow(k)), key=cols.get)
-    names = {k: names[k] for k in allow}
+    allow, allow_total = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
+    names = {k: names[k] for k in (*allow, *([allow_total] if allow_total else []))}
     linked = {k: v for k, v in LINKED.items() if k != "allowance"}
-    linked.update({k: k for k in allow})
+    linked.update({k: k for k in names})
     sums, words = dict(SUMS), dict(SUMS_WORDS)
-    if allow:  # with no allowance column the TOTAL isn't worked out again, as before
-        sums["pay_total"] = (("net", "insurance", *allow), ())
-        words["pay_total"] = "Net + Insurance Premium + " + " + ".join(names[k] for k in allow)
+    took = [allow_total] if allow_total else allow  # a column adding the allowances up stands for them (allow_split)
+    if took:  # with no allowance column the TOTAL isn't worked out again, as before
+        sums["pay_total"] = (("net", "insurance", *took), ())
+        words["pay_total"] = "Net + Insurance Premium + " + " + ".join(names[k] for k in took)
     return {"month": month, "head_row": hr, "cols": cols, "rows": rows, "total_row": total_row, "allow": allow,
+            "allow_total": allow_total,
             "names": names, "labels": {**SUMMARY_LABEL, **names}, "linked": linked, "sums": sums, "sums_words": words}
 
 
@@ -833,9 +870,20 @@ def check(data, month=None, filename=None, foreign=(), allowances=None):
             found.setdefault(k, p["names"][k])
     for k in S["allow"]:
         found.setdefault(k, S["names"][k])
-    rules = allowance_rules(found, allowances or {})
+    # A column headed only "Allowance" where the workbook names one allowance elsewhere (the Summary's "Transport
+    # Allowance" over the payslips' "Allowance", or the other way round) is that allowance, and takes its setting:
+    # alone on each sheet it is on, and the only other allowance heading in the workbook.
+    named = [k for k in found if k[len(ALLOW):] not in GENERIC_ALLOW]
+    alias = {}
+    if len(named) == 1:
+        for k in found:
+            if (k != named[0] and all(len(p["allow"]) == 1 for p in people.values() if k in p["allow"])
+                    and (k not in S["allow"] or len(S["allow"]) == 1)):
+                alias[k] = named[0]
+    rules = allowance_rules({k: h for k, h in found.items() if k not in alias}, allowances or {})
+    takes = {**rules, **{k: rules[v] for k, v in alias.items()}}
     for p in people.values():
-        p["counted"] = {w: [k for k in p["allow"] if rules[k][w]] for w in ("epf", "socso")}
+        p["counted"] = {w: [k for k in p["allow"] if takes[k][w]] for w in ("epf", "socso")}
     # Each payslip is compared with the workbook's own month (what the Summary says), else the month chosen.
     month = wb_month or month
     for p in people.values():
@@ -944,6 +992,13 @@ def _person_checks(p, month, F, books=None):
             F.add("pay_row_sum", "fix", g, s, cell("total_ded"),
                   f"Total deduction is {rm(pay['total_ded'])} but the deductions beside it add up to {rm(sum(parts))}.",
                   "Total deduction should be the sum of EPF, SOCSO, EIS, SKBBK and PCB.", sum(parts))
+    tot = p.get("allow_total")
+    if not no_pay and tot and not bad_pay & {tot, *p["allow"]}:
+        parts = sum(pay.get(k) or 0 for k in p["allow"])
+        if _differs(pay[tot], parts):
+            F.add("pay_row_sum", "fix", g, s, cell(tot),
+                  f"{p['labels'][tot]} is {rm(pay[tot])} but the allowances beside it add up to {rm(parts)}.",
+                  f"{p['labels'][tot]} should be the sum of " + ", ".join(p["labels"][k] for k in p["allow"]) + ".", parts)
     if (not no_pay and all(k in cols for k in ("basic", "total_ded", "net"))
             and not bad_pay & {"basic", "total_ded", "allowance", "net"}):
         want = (pay["basic"] or 0) - (pay["total_ded"] or 0) + (pay.get("allowance") or 0)
@@ -955,17 +1010,22 @@ def _person_checks(p, month, F, books=None):
     t = p["table"]
     if t and month and int(month[5:7]) in t["months"]:
         mr = t["months"][int(month[5:7])]
-        bad = [(k, sh.num(mr, t["cols"][k]), pay.get(k)) for k in _figs(cols) if k in t["cols"]
-               and k not in bad_pay and not sh.error(mr, t["cols"][k]) and _differs(sh.num(mr, t["cols"][k]), pay.get(k))]
+        # Each pay-row figure with the table's column of the same heading; an allowance with the table's allowance
+        # column even when the two are headed differently ("Transport Allowance" over the pay row, "Allowance" in the
+        # table), as when both were read as the one allowance (review R14).
+        allow_pairs = dict(_pair_allow(cols, t["cols"]))
+        pairs = [(k, allow_pairs.get(k) if is_allow(k) else k) for k in _figs(cols)]
+        bad = [(k, tk, sh.num(mr, t["cols"][tk]), pay.get(k)) for k, tk in pairs if tk in t["cols"]
+               and k not in bad_pay and not sh.error(mr, t["cols"][tk]) and _differs(sh.num(mr, t["cols"][tk]), pay.get(k))]
         if bad:
-            k0 = bad[0][0]
+            k0 = bad[0][1]
             F.add("month_row", "fix", g, s, cell_name(t["cols"][k0], mr),
                   f"The monthly table's {label_month(month)} row differs from the pay row: "
-                  + "; ".join(f"{p['labels'][k]} {rm(a)} in the table, {rm(b)} on the pay row" for k, a, b in bad) + ".",
+                  + "; ".join(f"{p['labels'][k]} {rm(a)} in the table, {rm(b)} on the pay row" for k, _, a, b in bad) + ".",
                   "Link the month's row to the pay row (=C17 and so on), so the year-to-date figures include this month. "
                   "Earlier months must be typed figures, not links. If the pay row already holds the next month, change "
                   "the workbook's month first.",
-                  bad[0][2], [cell_name(t["cols"][k], mr) for k, _, _ in bad])
+                  bad[0][3], [cell_name(t["cols"][tk], mr) for _, tk, _, _ in bad])
     elif t and month:
         F.add("month_row", "check", g, s, None, f"No {label_month(month)} row was found in the monthly table.",
               "Keep the table's month rows JAN to DEC.")
@@ -1083,7 +1143,8 @@ def _earlier_months(p, t, month, F):
 
         def broken(keys):
             return any(sh.error(r, cols[k]) for k in keys if k in cols)
-        allow = [k for k in cols if is_allow(k)]  # every allowance column, added up as the one allowance
+        parts, tot = allow_split(sorted((k for k in cols if is_allow(k)), key=cols.get))
+        allow = [tot] if tot else parts  # the total column, else every allowance column added up as the one allowance
         wrong_sums = []
         parts = [k for k in DEDUCTIONS if k in cols]
         if parts and "total_ded" in cols and not broken(parts + ["total_ded"]):
@@ -1137,7 +1198,8 @@ def _unrounded_pay_row(p, F, statutory):
             target[k] = round(sum(fixed(x) for x in ("epf", "socso", "eis", "skbbk", "pcb") if x in cols), 2)
         elif k == "net" and told:
             ded = sum(fixed(x) for x in ("epf", "socso", "eis", "skbbk", "pcb") if x in cols)
-            target[k] = round(fixed("basic") - ded + sum(fixed(a) for a in p["allow"]), 2)
+            target[k] = round(fixed("basic") - ded + (fixed(p["allow_total"]) if p["allow_total"]
+                                                      else sum(fixed(a) for a in p["allow"])), 2)
         else:
             target[k] = round(v, 2)
     cells = [cell_name(cols[k], pr) if k != "insurance" else cell_name(p["insurance_cell"][1], p["insurance_cell"][0]) for k, _ in odd]
@@ -1163,7 +1225,8 @@ def _ytd_checks(p, t, F):
     for ln in p["ytd"]["lines"]:
         k = ln["key"]
         if k == "allowance":  # every allowance column of the table (review R14)
-            acols = sorted(t["cols"][x] for x in t["cols"] if is_allow(x))
+            parts, tot = allow_split(sorted((x for x in t["cols"] if is_allow(x)), key=t["cols"].get))
+            acols = [t["cols"][tot]] if tot else [t["cols"][x] for x in parts]
             if len(acols) > 1:
                 _ytd_allowances(p, t, ln, acols, F)
                 continue
@@ -1585,7 +1648,7 @@ def _summary_checks(sh, S, people, books, F):
         for k, pk in LINKED.items():
             if k not in cols:
                 continue
-            if is_allow(k) and pk not in p["cols"] and len(S["allow"]) == 1 and len(p["allow"]) == 1:
+            if k in S["allow"] and pk not in p["cols"] and len(S["allow"]) == 1 and len(p["allow"]) == 1:
                 pk = p["allow"][0]  # one allowance column on each, headed differently ("Transport Allowance", "Allowance")
             pairs[k] = pk
             c = cols[k]

@@ -12,6 +12,9 @@ a fixed or attendance allowance had every right contribution flagged "Fix before
 - the company's setting, per heading and per kind of wages, changes what is checked; foreign workers use the same wages;
 - a heading never set gets one note saying what was assumed;
 - a workbook with one Transport Allowance column checks as before (wages of the basic alone, the words as before);
+- headings that differ between tables check as before: the monthly table's "Allowance" under the pay row's "Transport
+  Allowance" is still compared, and payslips' "Allowance" with the Summary's "Transport Allowance" takes the Summary
+  heading's setting; a Total Allowance column adds the others up and is never counted again (wages, net pay, TOTAL);
 - the route: the page lists each heading with its two ticks; a change is one save with one entry in the audit trail, an
   activity line with no pay figure, the month's workbook checked again, and Undo; a filed month's check stays as it was.
 
@@ -66,14 +69,18 @@ def figures(p, epf_from, socso_from, foreign=False):
             "skbbk": sk / 100, "pcb": p.get("pcb", 0)}
 
 
-def build(people, headings):
+def build(people, headings, table=None, summary=None, total=None, typed_oct=None):
     """The workbook as bytes, each formula's value saved beside it as Excel saves it. people: [{sheet, name, nric,
-    basic, allow {heading: amount}, fig {epf, er_epf, socso, er_socso, eis, er_eis, skbbk, pcb}}]."""
+    basic, allow {heading: amount}, fig {epf, er_epf, socso, er_socso, eis, er_eis, skbbk, pcb}}]. table, summary:
+    {heading: heading written instead} in the monthly table and on the Summary; total: the heading (in headings) of a
+    column adding up the other allowances, which net pay, the TOTAL and the year to date then take instead of them;
+    typed_oct: {heading: amount} typed in the monthly table's October row in place of the link to the pay row."""
+    table, summary = table or {}, summary or {}
     wb, values = Workbook(), {}
     wb.remove(wb.active)
     keys = ["basic", "epf", "socso", "eis", "skbbk", "pcb", "total_ded", *headings, "net", "er_epf", "er_socso", "er_eis"]
     col = {k: get_column_letter(3 + i) for i, k in enumerate(keys)}  # the payslip's pay table from column C
-    al = [col[h] for h in headings]
+    al = [col[total]] if total else [col[h] for h in headings]
 
     def f(ws, ref, formula, value):
         ws[ref] = formula
@@ -89,7 +96,7 @@ def build(people, headings):
             ws[f"{col['epf']}{hrow}"] = "Employee Deductions"
             ws[f"{col['total_ded']}{hrow}"] = "Total \nDeduction"
             for h in headings:
-                ws[f"{col[h]}{hrow}"] = h
+                ws[f"{col[h]}{hrow}"] = table.get(h, h) if hrow == 38 else h
             ws[f"{col['net']}{hrow}"] = "Net Pay"
             ws[f"{col['er_epf']}{hrow}"] = "Employer Contributions"
             for k, t in (("epf", "EPF"), ("socso", "SOCSO"), ("eis", "EIS"), ("skbbk", "SKBBK"), ("pcb", "PCB"),
@@ -98,11 +105,15 @@ def build(people, headings):
         ws["B38"] = "Month"
         fig = p["fig"]
         ded = round(sum(fig[k] for k in ("epf", "socso", "eis", "skbbk", "pcb")), 2)
-        allow = round(sum(p["allow"].get(h, 0) for h in headings), 2)
+        allow = round(sum(p["allow"].get(h, 0) for h in headings if h != total), 2)
         net = round(p["basic"] - ded + allow, 2)
         val = {"basic": p["basic"], **fig, "total_ded": ded, "net": net, **{h: p["allow"].get(h, 0) for h in headings}}
+        if total:
+            val[total] = p["allow"].get(total, allow)
         for k in keys:
-            if k == "total_ded":
+            if k == total:
+                f(ws, f"{col[k]}17", "=" + "+".join(f"{col[h]}17" for h in headings if h != total), val[k])
+            elif k == "total_ded":
                 f(ws, f"{col[k]}17", f"=SUM({col['epf']}17:{col['pcb']}17)", ded)
             elif k == "net":
                 f(ws, f"{col[k]}17", f"={col['basic']}17-{col['total_ded']}17" + "".join(f"+{c}17" for c in al), net)
@@ -112,13 +123,17 @@ def build(people, headings):
         for i, m in enumerate(MONTHS):
             ws[f"B{40 + i}"] = m
         for k in keys:
+            if typed_oct and k in typed_oct:
+                ws[f"{col[k]}49"] = typed_oct[k]
+                f(ws, f"{col[k]}52", f"=SUM({col[k]}40:{col[k]}51)", typed_oct[k])
+                continue
             f(ws, f"{col[k]}49", f"={col[k]}17", val[k])
             f(ws, f"{col[k]}52", f"=SUM({col[k]}40:{col[k]}51)", val[k])
         ws["B52"] = "Total"
         # The year-to-date box: its Allowance line adds every allowance column's Total.
         ws["S22"] = "YTD Income and Employee Deductions"
         for i, (lab, form, v) in enumerate((("Gross Pay", f"={col['basic']}52", p["basic"]),
-                                            ("Allowance", "=" + "+".join(f"{c}52" for c in al), allow),
+                                            ("Allowance", "=" + "+".join(f"{c}52" for c in al), val[total] if total else allow),
                                             ("Net Pay", f"={col['net']}52", net), ("Employee EPF", f"={col['epf']}52", fig["epf"]),
                                             ("Employee SOCSO", f"={col['socso']}52", fig["socso"]), ("Employee EIS", f"={col['eis']}52", fig["eis"]),
                                             ("Employee SKBBK", f"={col['skbbk']}52", fig["skbbk"]), ("Employee PCB", f"={col['pcb']}52", fig["pcb"]))):
@@ -131,7 +146,8 @@ def build(people, headings):
          "er_epf", "er_socso", "er_eis", "tot_epf", "tot_socso", "tot_skbbk", "tot_eis"]
     sc = {k: get_column_letter(2 + i) for i, k in enumerate(S)}
     for k, t in (("no", "No."), ("name", "NAME"), ("nric", "NRIC NO."), ("basic", "Basic"), ("epf", "D E D U C T I O N"),
-                 ("net", "Net"), ("pay_total", "TOTAL"), ("er_epf", "E M P L O Y E R"), ("tot_epf", "T O T A L"), *((h, h) for h in headings)):
+                 ("net", "Net"), ("pay_total", "TOTAL"), ("er_epf", "E M P L O Y E R"), ("tot_epf", "T O T A L"),
+                 *((h, summary.get(h, h)) for h in headings)):
         ws[f"{sc[k]}6"] = t
     for k, t in (("epf", "KWSP"), ("socso", "Socso"), ("eis", "EIS"), ("skbbk", "SKBBK"), ("pcb", "e-PCB"), ("total_ded", "Total"),
                  ("er_epf", "KWSP"), ("er_socso", "Socso"), ("er_eis", "EIS"), ("tot_epf", "KWSP"), ("tot_socso", "SOCSO"),
@@ -141,9 +157,11 @@ def build(people, headings):
     for i, p in enumerate(people):
         r, s, fig = 8 + i, p["sheet"], p["fig"]
         v = {"basic": p["basic"], **fig, **{h: p["allow"].get(h, 0) for h in headings}}
+        if total:
+            v[total] = round(sum(v[h] for h in headings if h != total), 2)
         v["total_ded"] = round(sum(fig[k] for k in ("epf", "socso", "eis", "skbbk", "pcb")), 2)
         v["net"] = round(p["basic"] - v["total_ded"], 2)
-        v["pay_total"] = round(v["net"] + sum(v[h] for h in headings), 2)
+        v["pay_total"] = round(v["net"] + (v[total] if total else sum(v[h] for h in headings)), 2)
         v.update(tot_epf=round(fig["er_epf"] + fig["epf"], 2), tot_socso=round(fig["er_socso"] + fig["socso"], 2),
                  tot_skbbk=fig["skbbk"], tot_eis=round(fig["er_eis"] + fig["eis"], 2))
         ws[f"{sc['no']}{r}"] = i + 1
@@ -153,7 +171,8 @@ def build(people, headings):
             f(ws, f"{sc[k]}{r}", f"={s}!{col[k]}17", v[k])
         f(ws, f"{sc['total_ded']}{r}", f"=SUM({sc['epf']}{r}:{sc['pcb']}{r})", v["total_ded"])
         f(ws, f"{sc['net']}{r}", f"={sc['basic']}{r}-{sc['total_ded']}{r}", v["net"])
-        f(ws, f"{sc['pay_total']}{r}", f"=SUM({sc['net']}{r}:{sc[headings[-1]]}{r})", v["pay_total"])
+        f(ws, f"{sc['pay_total']}{r}", f"={sc['net']}{r}+{sc[total]}{r}" if total else f"=SUM({sc['net']}{r}:{sc[headings[-1]]}{r})",
+          v["pay_total"])
         f(ws, f"{sc['tot_epf']}{r}", f"=+{sc['er_epf']}{r}+{sc['epf']}{r}", v["tot_epf"])
         f(ws, f"{sc['tot_socso']}{r}", f"=+{sc['er_socso']}{r}+{sc['socso']}{r}", v["tot_socso"])
         f(ws, f"{sc['tot_skbbk']}{r}", f"={sc['skbbk']}{r}", v["tot_skbbk"])
@@ -312,6 +331,61 @@ check("...its only note is what was assumed for it", [y["what"] for y in g[""]["
 rep = pc.check(build([dict(TP, fig=dict(figures(TP, [], []), epf=230))] + staff(TQ, epf_from=[], socso_from=[]), ONE), "2026-10", "one.xlsx")
 check("...a wrong EPF reads as before: on wages of the basic", [y["what"] for y in groups(rep)["SP"]["findings"] if y["kind"] == "epf"]
       == ["Employee EPF is RM 230.00; the Third Schedule gives RM 220.00 on wages of RM 2,000.00."], groups(rep)["SP"]["findings"])
+
+# ---------- 4b. headings that differ between the tables, and a column adding the allowances up ----------
+
+rep = pc.check(build(staff(TP, TQ, epf_from=[], socso_from=[]), ONE, table={"Transport Allowance": "Allowance"},
+                     typed_oct={"Transport Allowance": 200}), "2026-10", "x.xlsx")
+mrow = [y for y in groups(rep)["SP"]["findings"] if y["kind"] == "month_row"]
+check("the monthly table headed Allowance over a pay row headed Transport Allowance: still compared, as before R14",
+      [(y["severity"], y["cell"]) for y in mrow] == [("fix", "J49")]
+      and "Transport Allowance RM 200.00 in the table, RM 150.00 on the pay row" in mrow[0]["what"], groups(rep)["SP"]["findings"])
+rep = pc.check(build(staff(TP, TQ, epf_from=[], socso_from=[]), ONE, table={"Transport Allowance": "Allowance"}), "2026-10", "x.xlsx")
+check("...and agreeing, nothing to fix or check", rep["counts"]["fix"] == 0 and rep["counts"]["check"] == 0, rep["headline"])
+rep = pc.check(build(staff(P, Q, R), THREE, table={"Transport Allowance": "Travel Allowance (RM)", "Fixed Allowance": "Allowance - Fixed"},
+                     typed_oct={"Fixed Allowance": 999}), "2026-10", "x.xlsx")
+mrow = [y for y in groups(rep)["SP"]["findings"] if y["kind"] == "month_row"]
+check("...with several allowances, the ones left over are paired left to right",
+      len(mrow) == 1 and mrow[0]["what"].endswith("differs from the pay row: Fixed Allowance RM 999.00 in the table, RM 300.00 on the pay row."),
+      mrow)
+
+TOT = ["Fixed Allowance", "Attendance Allowance", "Total Allowance"]
+TA = dict(P, allow={"Fixed Allowance": 300, "Attendance Allowance": 100})
+TB = dict(Q, allow={"Fixed Allowance": 500})
+rep = pc.check(build(staff(TA, TB), TOT, total="Total Allowance"), "2026-10", "total.xlsx")
+g = groups(rep)
+check("a Total Allowance column beside the others adds them up: not counted again in wages, net pay, TOTAL or the year to date",
+      rep["counts"]["fix"] == 0
+      and "EPF: under 60; on EPF wages of RM 2,400.00 (basic RM 2,000.00 + Fixed Allowance RM 300.00 + Attendance Allowance RM 100.00): "
+      "RM 264.00 employee, RM 312.00 employer." in g["SP"]["lines"],
+      ([(x["key"], f["kind"], f["cell"], f["what"]) for x in rep["groups"] for f in x["findings"] if f["severity"] == "fix"], g["SP"]["lines"]))
+check("...it isn't listed as an allowance to set, nor in the note",
+      sorted(a["key"] for a in rep["allowances"]) == ["attendanceallowance", "fixedallowance"]
+      and "Total Allowance" not in [y for y in g[""]["findings"] if y["kind"] == "allowance_unset"][0]["what"], rep["allowances"])
+check("...and the Summary's TOTAL takes it in place of the others",
+      pc.read_summary(pc.Sheet(*[x["Summary"] for x in pc.open_workbook(build(staff(TA, TB), TOT, total="Total Allowance"))[:2]]))
+      ["sums_words"]["pay_total"] == "Net + Insurance Premium + Total Allowance")
+rep = pc.check(build(staff(dict(TA, allow={**TA["allow"], "Total Allowance": 450}), TB), TOT, total="Total Allowance"), "2026-10", "x.xlsx")
+tot = [y for y in groups(rep)["SP"]["findings"] if y["kind"] == "pay_row_sum" and y["cell"] == "L17"]
+check("...a Total Allowance that isn't the others added up is to fix",
+      len(tot) == 1 and tot[0]["severity"] == "fix"
+      and tot[0]["what"] == "Total Allowance is RM 450.00 but the allowances beside it add up to RM 400.00.", groups(rep)["SP"]["findings"])
+
+GA = [dict(x, allow={"Allowance": x["allow"]["Transport Allowance"]}) for x in (P, Q)]
+rep = pc.check(build(staff(*GA, epf_from=[], socso_from=[]), ["Allowance"], summary={"Allowance": "Transport Allowance"}), "2026-10", "x.xlsx")
+check("payslips headed Allowance, the Summary Transport Allowance: the one allowance, left out of wages, as before R14",
+      rep["counts"]["fix"] == 0 and rep["counts"]["check"] == 0
+      and [a["key"] for a in rep["allowances"]] == ["transportallowance"]
+      and [y["what"] for y in groups(rep)[""]["findings"] if y["kind"] == "allowance_unset"]
+      == ["Transport Allowance left out of wages for EPF and SOCSO, EIS and SKBBK: change it on this page if not."],
+      ([(x["key"], f["kind"], f["what"]) for x in rep["groups"] for f in x["findings"] if f["severity"] != "note"], rep["allowances"]))
+rep = pc.check(build(staff(*GA, epf_from=["Allowance"], socso_from=[]), ["Allowance"], summary={"Allowance": "Transport Allowance"}),
+               "2026-10", "x.xlsx", allowances={"transportallowance": {"heading": "Transport Allowance", "epf": True, "socso": False}})
+check("...and the Summary heading's setting applies to it", rep["counts"]["fix"] == 0
+      and any("on EPF wages of RM 2,150.00 (basic RM 2,000.00 + Allowance RM 150.00)" in ln for ln in groups(rep)["SP"]["lines"]), fixes(rep))
+rep = pc.check(build(staff(TP, TQ, epf_from=[], socso_from=[]), ONE, summary={"Transport Allowance": "Allowance"}), "2026-10", "x.xlsx")
+check("...the other way round too: the Summary's Allowance is the payslips' Transport Allowance",
+      rep["counts"]["fix"] == 0 and [a["key"] for a in rep["allowances"]] == ["transportallowance"], rep["allowances"])
 
 # ---------- 5. the setting on the Payroll check page ----------
 

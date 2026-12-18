@@ -306,7 +306,11 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    **Allowances as wages** (update 54): each allowance column of the workbook is read on its own, by its heading as
    written (Transport Allowance, Fixed Allowance, Attendance Allowance...), on the payslips and the Summary; net pay, the
    Summary's TOTAL and the year to date take them all added up, so a workbook with one Transport Allowance column checks
-   as before. Which allowances count as wages is the company's setting, per heading (case, spaces and punctuation
+   as before. A column adding the others up (Total Allowance) is their total, not an allowance of its own: those sums take
+   it instead of them, it is never wages, and it is to fix if it isn't them added up. The monthly table's allowance
+   columns are compared with the pay row's by heading, else left to right when headed differently ("Allowance" under
+   "Transport Allowance"); a column headed only "Allowance" where the workbook names one allowance elsewhere (the
+   Summary's "Transport Allowance") is that allowance and takes its setting. Which allowances count as wages is the company's setting, per heading (case, spaces and punctuation
    ignored), with two ticks on the page: EPF wages, and SOCSO, EIS and SKBBK wages. Until a heading is set, a transport
    or travelling allowance is left out of both (EPF Act 1991 s.2, SOCSO Act 1969 s.2) and every other allowance counted,
    and the check notes what it assumed. EPF, SOCSO, EIS and SKBBK (foreign workers too) are worked out on the basic plus
