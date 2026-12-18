@@ -194,7 +194,8 @@ The message that confirms a change offers **Undo** for 8 seconds (longer while t
 the server keeps it valid for **2 minutes** after the change. It is offered on: a payment added (also from Recurring's
 Add to month, when the month was already set up); a payment's references, notes, reason for a difference or paid date typed
 in (not its amount, type, bank account or estimate, which move bank lines and figures); a bank line explained that was
-waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; and in Setup, a record added, saved,
+waiting to be explained; a No money moved pair confirmed or no longer confirmed; a bank statement imported or removed; a book opening removed; a payroll check's
+Allowances as wages tick (the month's workbook is checked again with the setting put back); and in Setup, a record added, saved,
 stopped, in use again, deleted (also a checklist item or a reminder) or put back, the order of matching words, the
 statutory accounts added (one Undo for them all), which statutory kinds apply, and General settings. Undo puts the change
 back through the same rules as changing it by hand, as one new entry in the audit trail whose reason says "Undo of entry
@@ -302,6 +303,16 @@ and Setup's checklist, reminder and required-documents saves have no Undo: chang
    and 2% employer (on wages from October 2025, KWSP's Third Schedule), SOCSO at the second category (the employer's
    share only) and EIS as none, so an employee SOCSO or EIS share, or the local EPF rates, is to fix; SKBBK at 0 is to
    check, as Lindung 24 Jam is compulsory for them.
+   **Allowances as wages** (update 54): each allowance column of the workbook is read on its own, by its heading as
+   written (Transport Allowance, Fixed Allowance, Attendance Allowance...), on the payslips and the Summary; net pay, the
+   Summary's TOTAL and the year to date take them all added up, so a workbook with one Transport Allowance column checks
+   as before. Which allowances count as wages is the company's setting, per heading (case, spaces and punctuation
+   ignored), with two ticks on the page: EPF wages, and SOCSO, EIS and SKBBK wages. Until a heading is set, a transport
+   or travelling allowance is left out of both (EPF Act 1991 s.2, SOCSO Act 1969 s.2) and every other allowance counted,
+   and the check notes what it assumed. EPF, SOCSO, EIS and SKBBK (foreign workers too) are worked out on the basic plus
+   the allowances counted, and each line names those wages ("on EPF wages of RM 2,300.00 (basic RM 2,000.00 + Fixed
+   Allowance RM 300.00)"). A change is one save with Undo, and the month's workbook is checked again with it (a filed
+   month's check stays as it was).
 4. **Bank statements** – import each Maybank statement PDF. Lines are matched to payments automatically; explain the rest.
    The statement's account number is checked against the one in Setup by its digits only, so it may be kept there with
    hyphens or spaces. A statement in another currency than its account's is refused ("This is a USD statement; Main is in
@@ -625,7 +636,7 @@ account are set to the first one).
   account_lines_test, account_lines_month_words_test, accounting_pages_test, addresses_test, audit_pack_extras_test, audit_pack_numbers_test, audit_trail_test, backup_before_update_test, backup_extras_test, backup_gone_test, backup_voucher_note_test, bank_code_resave_test, bank_rec_guard_test, bank_rec_opening_test, bank_rec_page_test, bank_rec_print_test, bank_rec_test, before_tracking_test, bell_page_test, book_opening_remove_test, books_excel_test, books_left_out_test, books_months_box_test, books_read_once_test, books_test, budget_blank_line_test, budget_caps_test, budget_carried_page_test, budget_carried_test, budget_copy_removed_test, budget_copy_test, budget_filed_delete_test, budget_excel_test, budget_history_words_test, budget_guards_page_test, budget_guards_test, budget_leftovers_test, budget_money_page_test, budget_money_test, budget_recurring_test, budget_settled_date_test, budget_sheet_fields_test, budget_sheet_page_test, budget_unlined_test, checklist_equivalence_test, checklist_test, dialog_shell_test,
   einvoices_groups_test, einvoices_page_test, events_read_test, events_test, extras_test, fetch_checks_test, filing_pages_test, financial_year_test, gl_reports_test, invoice_notes_test, invoice_pdf_test,
   journal_bank_test, ledger_fetch_test, ledger_store_test, link_company_test, masters_equivalence_test, matching_words_test, menu_after_save_test, menu_test, meta_pages_test, myinvois_amount_test,
-  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
+  myinvois_test, next_one_row_test, overview_cards_test, overview_charts_test, overview_pay_privacy_test, pack_check_test, page_load_test, palette_page_test, parties_excel_view_test, parties_test, parties_view_test, payment_dates_filed_test, payment_details_edit_test, payment_dialog_test, payment_faults_test, payment_values_test, payroll_allowances_test, payroll_check_test, receivables_test, recon_apply_overlink_test, recon_bank_lines_fixes_test, recon_bank_lines_test,
   recon_review_fixes_test, register_checklist_test, required_matrix_page_test, required_matrix_test, restore_test, search_test, search_unknown_scope_test, seed_names_test, seed_starter_checklist_test, settings_isolation_test, setup_page_test, setup_records_test, setup_test, sql_books_item_test, sql_create_all_match_test,
   sql_create_once_test, sql_doc_labels_test, sql_exports_test, sql_page_test, sql_typed_ref_test, stage1_leftovers_test, stage1_settle_test, start_test, states_test, statement_account_digits_test, statement_currency_test, statement_remove_test, statements_test, statutory_applies_test, statutory_kinds_test, statutory_off_move_test, statutory_test, topbar_test, trail_filters_test, trail_view_test, types_test, undo_offer_rules_test, undo_page_test, undo_refusals_test, undo_test, voucher_numbers_test, zakat_amounts_test, zakat_collectors_test, attention_past_due_test, stamp_reminder_gross_test, backup_packs_test, newer_records_test, overview_no_books_here_test, recon_older_payments_test, sql_page_counts_test, bank_code_chart_test, tb_first_opening_test and threaded_requests_test.
   `synthetic_tests.masters_equivalence_test --golden <file>` also compares this code's results with a snapshot taken on

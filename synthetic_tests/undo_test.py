@@ -1,6 +1,6 @@
 """Undo (slice 10, hrp/undo.py): every kind of Undo the server offers, made and reversed, on made-up records only.
 
-Checks, for each kind in undo.KINDS:
+Checks, for each kind in undo.KINDS (a payroll allowance setting, review R14, among them):
 - the change offers an Undo (its reply's undo key), and the offer points at the audit-trail entry that holds the change;
 - the Undo puts the records back: byte for byte (each row's json_object as the trail records it) for the exact kinds, and
   today's meaning for the kept-meaning kinds (a bank line explained is waiting to be explained again, as today's Undo of a line
@@ -398,6 +398,31 @@ offers, tx = offered("opening.removed", r, "opening.removed", "book_openings")
 seen.add("opening.removed")
 undone("opening.removed", offers, tx, "The Ombak current book opening is back as it was")
 check("opening.removed: the opening is back, byte for byte", snap("book_openings") == before)
+
+# ---------- payroll.allowance (review R14) ----------
+from openpyxl import Workbook  # noqa: E402
+
+wb = Workbook()
+ws = wb.active
+ws.title = "SX"
+for ref, v in (("C8", "Month :"), ("D8", "March 2016"), ("C9", "Name :"), ("D9", "Staff X"), ("C13", "Basic Salary"),
+               ("D13", "Employee Deductions"), ("D14", "EPF"), ("E13", "Fixed Allowance"), ("F13", "Net Pay"),
+               ("C17", 1000), ("D17", 110), ("E17", 200), ("F17", 1090)):
+    ws[ref] = v
+sm = wb.create_sheet("Summary")
+for ref, v in (("B4", "SALARY FOR THE MONTH OF MARCH 2016"), ("C6", "NAME"), ("F6", "Basic"), ("C8", "Staff X"), ("F8", 1000), ("B9", "Total")):
+    sm[ref] = v
+buf = io.BytesIO()
+wb.save(buf)
+j("post", "/api/payroll-check", data={"file": (io.BytesIO(buf.getvalue()), "Sample payroll March 2016.xlsx"), "entity_id": str(KOB),
+                                      "month": "2016-03"}, content_type="multipart/form-data")
+before, n_checks = snap("payroll_allowances"), len(q("SELECT id FROM payroll_checks"))
+r = j("post", "/api/payroll-check/allowance", json={"entity_id": KOB, "month": "2016-03", "heading": "fixedallowance", "wages": "epf", "on": False})
+offers, tx = offered("payroll.allowance", r, "payroll.allowance", "payroll_allowances")
+seen.add("payroll.allowance")
+undone("payroll.allowance", offers, tx, "The Fixed Allowance setting is back as it was")
+check("payroll.allowance: the setting is back as it was (the default), and the month's workbook was checked again with it",
+      snap("payroll_allowances") == before and len(q("SELECT id FROM payroll_checks")) == n_checks + 2)
 
 # ---------- settings.saved ----------
 before = snap("app_settings")

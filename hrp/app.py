@@ -3285,7 +3285,8 @@ def payroll_check_upload():
                    "replaced. Reopen it on the Monthly checklist first.")
     data = f.read(payrollcheck.MAX_BYTES + 1)
     try:
-        report = payrollcheck.check(data, month, f.filename, payrollcheck.foreign_keys(c, e["id"]))
+        report = payrollcheck.check(data, month, f.filename, payrollcheck.foreign_keys(c, e["id"]),
+                                    payrollcheck.allowance_settings(c, e["id"]))
         wb = report.get("workbook_month")
         if wb and wb != month:
             raise payrollcheck.Refused(f"This workbook is for {db.month_label(wb)}, but this is the check for "
@@ -3342,6 +3343,54 @@ def payroll_check_foreign():
     c.commit()
     out = payrollcheck.view(c, e, month, cid)
     out["message"] = said + again
+    return jsonify(out)
+
+
+@app.post("/api/payroll-check/allowance")
+def payroll_check_allowance():
+    """Whether an allowance counts as wages for the company (review R14): {entity_id, month, heading: the heading's key
+    as the page lists it, wages: "epf" (EPF wages) or "socso" (SOCSO, EIS and SKBBK wages), on: true or false}. The
+    setting is the company's, kept by heading, for every month checked from now on; Undo is on the message. The month's
+    latest workbook is then checked again with it, as filed, unless the month is filed: its check stays as it was."""
+    b = _body()
+    c = con()
+    e = entity(c, id_from(str(b.get("entity_id"))))
+    month = month_from(b.get("month"))
+    if not payrollcheck.ready(c) or not payrollcheck.allowances_ready(c):
+        return err("The records need update 54 for the allowance setting. Restart the app.")
+    which = b.get("wages")
+    if which not in payrollcheck.WAGES:
+        return err("Say which wages: EPF, or SOCSO, EIS and SKBBK.")
+    key = str(b.get("heading") or "")
+    a = next((x for x in payrollcheck.allowance_list(c, e["id"]) if key and x["key"] == key), None)
+    if not a:
+        return err(f"That allowance isn't on {e['code']}'s payroll workbooks. Show the page again and try again.")
+    on = b.get("on") is True
+    try:
+        rid, said = payrollcheck.set_allowance(c, e, a, which, on)
+        if not rid:
+            c.rollback()
+            out = payrollcheck.view(c, e, month)
+            out["message"] = (f"{a['heading']} {'already counts' if on else 'does not count'} as "
+                              f"{payrollcheck.WAGES[which]}. Nothing was changed.")
+            return jsonify(out)
+        cid, again = None, ""
+        if db.closed_at(c, e["id"], month):
+            again = f" {db.month_label(month)} is filed, so its check stays as it was; months checked from now on use it."
+        elif payrollcheck.latest(c, e["id"], month):
+            cid = payrollcheck.recheck(c, e, month, "which allowances count as wages")
+            again = (" The workbook was checked again with it." if cid else
+                     " The workbook filed for this month couldn't be read again, so upload it to check it with this.")
+        undo.offer(c, "payroll.allowance", [{"tbl": "payroll_allowances", "key": rid, "entity_id": e["id"],
+                                             "name": f"The {a['heading']} setting"}], e["id"])
+        c.commit()
+    except ValueError as ex:  # payrollcheck.Refused: the filed workbook can't be read now
+        c.rollback()
+        undo.forget(c)
+        return err(f"{ex} Nothing was changed.")
+    out = payrollcheck.view(c, e, month, cid)
+    out["message"] = f"{said} for {e['code']}.{again}"
+    out.update(_undo_key(c))
     return jsonify(out)
 
 

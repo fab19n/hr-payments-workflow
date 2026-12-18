@@ -454,6 +454,7 @@ expected = {
     ("hidden_sheet", "2024 Template", None, "note", None),
     ("pcb_not_checked", None, None, "note", None),
     ("external_file", None, None, "note", None),
+    ("allowance_unset", None, None, "note", None),          # review R14: Transport Allowance, never set, left out of wages
 }
 check("every seeded fault is found, with its sheet, cell, severity and expected figure", expected <= keys,
       sorted(map(str, expected - keys)))
@@ -485,8 +486,8 @@ check("no statutory figure is called wrong on the real-figure rows",
       not [f for f in F if f["kind"] in ("epf", "socso", "eis", "skbbk", "rate_group")])
 check("the clean person and row give nothing", not [f for f in F if f["sheet"] in ("Staff A", "SE", "SF")]
       and not [f for f in F if f["sheet"] == "Summary" and re.fullmatch(r"[A-Z]+(8|9|10)", f["cell"] or "")])
-check("the headline counts what to fix and check", rep["headline"] == "9 things to fix before paying, 6 to check; 6 notes"
-      and rep["counts"] == {"fix": 9, "check": 6, "note": 6}, rep["headline"])
+check("the headline counts what to fix and check", rep["headline"] == "9 things to fix before paying, 6 to check; 7 notes"
+      and rep["counts"] == {"fix": 9, "check": 6, "note": 7}, rep["headline"])
 g = {x["key"]: x for x in rep["groups"]}
 check("the report is grouped: Summary first, then each person, then the whole workbook",
       rep["groups"][0]["key"] == "Summary" and rep["groups"][-1]["key"] == "" and "SG" in g)
@@ -511,7 +512,8 @@ clean = pc.check(GOOD, "2026-10", "clean.xlsx")
 ck = {(f["kind"], f["sheet"], f["cell"]) for f in found(clean)}
 check("a clean workbook has nothing to fix or check", clean["counts"]["fix"] == 0 and clean["counts"]["check"] == 0, sorted(map(str, ck)))
 check("only the notes that are true of it", ck == {("hidden_sheet", "2024 Template", None), ("pcb_not_checked", None, None),
-                                                    ("skbbk_zero", "SB", "G17"), ("no_pay", "SI", "C17")}, sorted(map(str, ck)))
+                                                    ("skbbk_zero", "SB", "G17"), ("no_pay", "SI", "C17"),
+                                                    ("allowance_unset", None, None)}, sorted(map(str, ck)))
 
 # ---------- 3b. fixes from the review of the check ----------
 
@@ -941,7 +943,7 @@ with db.connect() as r_:
                         r_.execute("SELECT * FROM tasks WHERE id = ?", (task["id"],)).fetchone())
 check("the checklist's payroll summary need is met by it", "payroll" not in st["missing"], st)
 row = q("SELECT * FROM payroll_checks")[0]
-check("integer sen and the counts are kept with the report", row["to_fix"] == 9 and row["to_check"] == 6 and row["notes"] == 6
+check("integer sen and the counts are kept with the report", row["to_fix"] == 9 and row["to_check"] == 6 and row["notes"] == 7
       and isinstance(row["to_pay_sen"], int) and row["to_pay_sen"] == first["report"]["pay"]["totals"]["to_pay"])
 tx = q("SELECT * FROM audit_row WHERE tbl = 'payroll_checks'")
 check("the check is in the audit trail", len(tx) == 1 and tx[0]["op"] == "insert")
@@ -977,7 +979,7 @@ check("the report exports as Excel", resp.status_code == 200 and resp.mimetype.e
 xb = load_workbook(io.BytesIO(resp.data))
 fx = [r_ for r_ in xb["Findings"].iter_rows(values_only=True)]
 check("the Excel report has the headline and every finding with its cell", fx[2][0] == first["report"]["headline"]
-      and sum(1 for r_ in fx[6:] if r_[0]) == 21 and any(r_[3] == "I11" and r_[0] == "Fix before paying" for r_ in fx))
+      and sum(1 for r_ in fx[6:] if r_[0]) == 22 and any(r_[3] == "I11" and r_[0] == "Fix before paying" for r_ in fx))
 tp = [r_ for r_ in xb["To pay"].iter_rows(values_only=True)]
 check("and the amounts to pay, ICs masked", tp[0][:4] == ("Name", "NRIC", "Sheet", "To pay (RM)") and tp[1][1] == "••••••-••-5555"
       and tp[-1][0] == "Total" and not any(p["nric"] in str(tp) for p in PEOPLE))

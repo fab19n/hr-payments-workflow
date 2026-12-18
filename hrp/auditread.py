@@ -31,6 +31,7 @@ TABLE_LABELS = {
     "myinvois_docs": ("MyInvois e-Invoice", "MyInvois e-Invoices"),
     "payroll_checks": ("Payroll check", "payroll checks"),
     "payroll_staff": ("Foreign worker setting", "foreign worker settings"),
+    "payroll_allowances": ("Allowance as wages setting", "allowance as wages settings"),
     "statement_line_payments": ("Bank line link", "bank line links"),
     "recon_pairs": ("No money moved pair", "no money moved pairs"),
     "recon_reopens": ("Month reopened", "months reopened"),
@@ -62,7 +63,7 @@ RECORD_GROUPS = {
     "sql": ("SQL and the books", ("sql_imports", "sql_entries", "sql_journal_lines", "ledger_batches", "ledger_docs",
                                   "ledger_lines", "ledger_openings", "myinvois_docs"), ("books export",)),
     "advance": ("Salary advances", ("advances",), ()),
-    "payroll": ("Payroll checks", ("payroll_checks", "payroll_staff"), ("payroll check export",)),
+    "payroll": ("Payroll checks", ("payroll_checks", "payroll_staff", "payroll_allowances"), ("payroll check export",)),
     "files": ("Packs, backups and exports", ("pack", "backup", "backup_removed", "export", "read"), ()),
     "setup": ("Setup", ("entities", "accounts", "payment_types", "doc_types", "required_sets", "checklist_items",
                         "checklist_terms", "people_tasks", "people_task_terms", "guess_words", "hint_words", "filing_words",
@@ -120,6 +121,9 @@ FIELD_LABELS = {
     # a payroll workbook check (payrollcheck.save)
     "document_id": "Document", "filename": "File", "checked_at": "Checked", "workbook_month": "Month the workbook is for",
     "to_fix": "To fix before paying", "to_check": "To check", "to_pay_sen": "Total to pay (sen)", "report": "Report",
+    # which allowances count as wages (update 54)
+    "heading_key": "Allowance heading (as compared)", "heading": "Allowance heading", "epf_wages": "Counts as EPF wages",
+    "socso_wages": "Counts as SOCSO, EIS and SKBBK wages",
     "completion": "Shown done by", "in_use": "In use", "due_offset": "Due in", "deadline": "A deadline in Next up",
     "submit_as": "Submitted as", "rule": "Payments that show it done", "sort": "Order", "item_id": "Checklist template item",
     "people_task_id": "Reminder", "days": "Days from the date", "salary_over": "Salary over",
