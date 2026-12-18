@@ -943,11 +943,13 @@ def review(con, ent, st):
     """What the review screen shows for a statement: its figures and month summary, every line (open ones first, with
     the suggestions for them; matched ones with the payment and its id, its SQL voucher numbers and dates, the days the
     bank's date differs from the voucher's or payment's, and whether the line still needs the date tick: only while it
-    is not confirmed), and the payments a line can be linked to: those of the month and the month before, then older ones
-    of the account the bank hasn't covered yet, of a month neither filed nor before tracking (earlier: True)."""
+    is not confirmed; an open line only a filed month's payment matches says so, filed_match), and the payments a line
+    can be linked to: those of the month and the month before, then older ones of the account the bank hasn't covered
+    yet, of a month neither filed nor before tracking (earlier: True)."""
     acct = _acct(con, st["account_id"])
     summary = month_summary(con, ent, acct, st["month"])
     sugg = statements.suggest(con, ent["id"], st["id"])
+    held = statements.filed_matches(con, st["id"])  # lines left open as only a filed month's payment matches them
     links = _links_of(con, st)
     short = {x["line_id"]: x for x in short_lines(con, st)}
     rows = []
@@ -957,7 +959,9 @@ def review(con, ent, st):
                "balance": l["balance"], "status": l["status"], "note": l["note"], "confirmed_at": l["confirmed_at"],
                "state": "matched" if pid else "explained" if l["status"] == "no_docs" else "open",
                "payment_id": pid, "payment": None, "payment_desc": None, "vouchers": [], "suggestions": sugg.get(l["id"], []),
-               "gap_days": 0, "book_date": None, "book_date_kind": None, "needs_date_tick": False, "group": None, "short": None}
+               "gap_days": 0, "book_date": None, "book_date_kind": None, "needs_date_tick": False, "group": None, "short": None,
+               "filed_match": (f"Matches a payment in {db.month_label(held[l['id']])}, which is filed. Reopen it to link."
+                               if l["id"] in held and not pid else None)}
         its = links.get(l["id"]) or []
         if len(its) > 1 or l["id"] in short:
             # One line paying several payments (a bulk transfer): each with the part of the line it stands for (or one
