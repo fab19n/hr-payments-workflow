@@ -294,13 +294,14 @@ def kind(p):
 
 P = month["payments"]
 want = {"all": len(P), "unpaid": sum(kind(p) == "unpaid" for p in P), "attention": sum(kind(p) == "attention" for p in P),
-        "nosql": sum(bool(p["not_in_sql"]) for p in P), "complete": sum(kind(p) == "complete" for p in P)}
+        "nosql": sum(bool(p["not_in_sql"]) for p in P), "lines": sum(bool((p.get("entry") or {}).get("flag")) for p in P),
+        "complete": sum(kind(p) == "complete" for p in P)}
 got = tab_counts(o["reg"], "data-reg-tab")
-check("the register's tabs are All, Not paid, Needs attention, Not in SQL, Complete, in that order",
-      list(got) == ["all", "unpaid", "attention", "nosql", "complete"], list(got))
+check("the register's tabs are All, Not paid, Needs attention, Not in SQL, Account lines to sort (review R45), Complete, in that order",
+      list(got) == ["all", "unpaid", "attention", "nosql", "lines", "complete"], list(got))
 check("...each counting its payments", got == want and want["unpaid"] >= 2 and want["nosql"] >= 1 and want["complete"] >= 1, (got, want))
 check("the tabs follow the keyboard rules: role=tab, aria-selected, one tab in the Tab order, a labelled tablist and panel",
-      'role="tablist" class="segtabs" id="regTabs" aria-label="Filter payments"' in o["reg"] and o["reg"].count('role="tab"') == 5
+      'role="tablist" class="segtabs" id="regTabs" aria-label="Filter payments"' in o["reg"] and o["reg"].count('role="tab"') == 6
       and o["reg"].count('tabindex="0">') == 1 and 'id="reg-tab-all" data-reg-tab="all" aria-selected="true"' in o["reg"]
       and 'id="regPanel" role="tabpanel" tabindex="0" aria-labelledby="reg-tab-all"' in o["reg"])
 gh = tab_counts(o["here"], "data-reg-tab")
@@ -318,7 +319,7 @@ check("the columns are Payment, Type, Paid / received, Amount, Documents, Status
       ["Payment", "Type", "Paid", "/", "received", "Amount", "Documents", "Status"])
 s = o["search"]
 check("search narrows the list", rows_in(s["panel"]) == [nosql_pay], rows_in(s["panel"]))
-check("...and the tab counts", tab_counts(s["tabs"], "data-reg-tab") == {"all": 1, "unpaid": 0, "attention": 1, "nosql": 1, "complete": 0}, s["tabs"])
+check("...and the tab counts", tab_counts(s["tabs"], "data-reg-tab") == {"all": 1, "unpaid": 0, "attention": 1, "nosql": 1, "lines": int(bool((next(p for p in P if p["id"] == nosql_pay).get("entry") or {}).get("flag"))), "complete": 0}, s["tabs"])
 check("...says how many match, and stays out of the address", s["say"] == "1 payment matches" and "courier" not in s["addr"].lower() and "?" not in s["addr"], s)
 u = o["unpaid"]
 check("a tab is written in the address", u["addr"] == f"#/EXA/{M}/payments/register?tab=unpaid" and o["all_addr"] == f"#/EXA/{M}/payments/register", (u["addr"], o["all_addr"]))

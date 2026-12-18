@@ -671,4 +671,19 @@ def view(c, p, ch=None):
                       "Check the bank account's account code in Setup › Bank accounts."})
     return {"mode": mode, "account": next((r["account_code"] for r in rows if r["role"] == "booked"), None),
             "account_description": next((r["description"] for r in rows if r["role"] == "booked"), None),
-            "lines": out_lines, "totals": {"debit": rm(dr), "credit": rm(cr), "difference": rm(dr - cr)}, "bank": bank, "notes": notes}
+            "lines": out_lines, "totals": {"debit": rm(dr), "credit": rm(cr), "difference": rm(dr - cr)}, "bank": bank, "notes": notes,
+            "flag": flag(p, rows, dr, cr)}
+
+
+def flag(p, rows, dr=None, cr=None):
+    """What the Payments register marks on a payment's row (review R45): 'none' when it has no account lines, 'differs'
+    when its debits or credits don't come to its amount (a bank line still to be made counts too), else None. A payment
+    whose amount isn't known yet isn't marked for its lines."""
+    if not rows:
+        return "none"
+    if p.get("amount") is None:
+        return None
+    dr = sum(sen(r["debit"]) for r in rows) if dr is None else dr
+    cr = sum(sen(r["credit"]) for r in rows) if cr is None else cr
+    amt = abs(sen(p.get("amount")))
+    return "differs" if dr != amt or cr != amt else None

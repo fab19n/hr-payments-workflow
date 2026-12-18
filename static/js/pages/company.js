@@ -2,8 +2,8 @@
 /* ---------------- Payments › Payments register (slice 2) ----------------
    The company month page of before slice 2 is two pages now: this one, the month's payments (view key entity, address
    #/<CODE>/<YYYY-MM>/payments/register), and the Monthly checklist (pages/checklist.js). Built to design/canvas/PaymentsRegister.dc.html
-   (DarkCompany.dc.html for dark): the figures that filter, the tabs (All, Not paid, Needs attention, Not in SQL for a company Kept in
-   SQL Account, Complete; the tab is in the address, the search is not), the payments grouped by due date with money out and money in
+   (DarkCompany.dc.html for dark): the figures that filter, the tabs (All, Not paid, Needs attention, Not in SQL and Account lines to sort
+   for a company Kept in SQL Account, Complete; the tab is in the address, the search is not), the payments grouped by due date with money out and money in
    added up apart, 25 at a time, the bulk bar, Excel, and a filed month read only (reopened on the Monthly checklist). A link to the
    company's to-dos on the Overview stands where the company's Next up card was (core/next.js todoLinks). */
 
@@ -29,11 +29,16 @@ const pageAddr = (view, d, params) => esc(addrOf({ view, entity: d.entity.id, mo
 
 // The tabs: [key, label]. Not in SQL only for a company Kept in SQL Account. A payment is Not paid (no paid date), Complete, or
 // else Needs attention (paid with a document missing, or part paid); Not in SQL is the server's word (paid, no SQL voucher linked).
-const REG_TABS = [["all", "All"], ["unpaid", "Not paid"], ["attention", "Needs attention"], ["nosql", "Not in SQL"], ["complete", "Complete"]];
-const REG_WORD = { all: "payments", unpaid: "not paid", attention: "needing attention", nosql: "not in SQL", complete: "complete" };
-const regTabs = d => REG_TABS.filter(([k]) => k !== "nosql" || !!d.entity.uses_sql);
+// Account lines to sort (review R45), where a payment has account lines (a company Kept in SQL Account, as the payment dialog
+// has them): the payments with none, or whose lines don't come to the amount (acctlines.flag, marked on the row too).
+const REG_TABS = [["all", "All"], ["unpaid", "Not paid"], ["attention", "Needs attention"], ["nosql", "Not in SQL"], ["lines", "Account lines to sort"], ["complete", "Complete"]];
+const REG_WORD = { all: "payments", unpaid: "not paid", attention: "needing attention", nosql: "not in SQL", lines: "with account lines to sort", complete: "complete" };
+const regLined = d => !!d.entity.uses_sql && d.payments.some(p => p.entry);
+const regTabs = d => REG_TABS.filter(([k]) => k === "nosql" ? !!d.entity.uses_sql : k === "lines" ? regLined(d) : true);
 const regKind = p => p.status === "planned" ? "unpaid" : p.status === "complete" ? "complete" : "attention";
-const regIn = (p, k) => k === "all" || (k === "nosql" ? !!p.not_in_sql : regKind(p) === k);
+const regIn = (p, k) => k === "all" || (k === "nosql" ? !!p.not_in_sql : k === "lines" ? !!p.entry?.flag : regKind(p) === k);
+const REG_LINES = { none: ["No account lines", "This payment has no account lines yet. Open it to book it."],
+  differs: ["Lines differ", "Its account lines don't come to the payment's amount. Open it to see by how much."] };
 const regTab = d => { const t = state.addr?.params?.tab; return regTabs(d).some(([k]) => k === t) ? t : "all"; };
 const REG_STEP = 25;
 // What the page keeps while it is on one company and month: the search (never in the address), how many rows show, the payments
@@ -65,6 +70,7 @@ const regNote = (d, tab) => ({
   unpaid: `Not paid: no paid date yet. The status says why, from the bank statement${d.entity.uses_sql ? ", SQL" : ""} and the legal deadline.`,
   attention: "Needs attention: paid, but a required document is missing, or part of the amount isn't on the bank statement.",
   nosql: "Not in SQL: paid, but no SQL voucher is linked yet.",
+  lines: "Account lines to sort: payments with no account lines yet, or whose lines don't come to the payment's amount.",
   complete: `Complete: paid, and every required document is uploaded or shown by ${d.entity.uses_sql ? "SQL or " : ""}the bank line.` }[tab]);
 function regEmpty(d, tab, q, elsewhere) {
   if (q) return { glyph: "search", tone: "mute", title: `No payments match “${q}”`, clear: true,
@@ -74,6 +80,7 @@ function regEmpty(d, tab, q, elsewhere) {
     unpaid: { glyph: "check", tone: "ok", title: "Every payment is paid", body: `Nothing in ${MN} is waiting to go out or come in.` },
     attention: { glyph: "check", tone: "ok", title: "Nothing needs attention", body: "Every paid payment has its documents, and no amount is short on the bank statement." },
     nosql: { glyph: "check", tone: "ok", title: "Every paid payment is in SQL", body: "Each paid payment has its SQL voucher linked." },
+    lines: { glyph: "check", tone: "ok", title: "No account lines to sort", body: "Every payment has account lines that come to its amount." },
     complete: { glyph: "clock", tone: "mute", title: "No payment is complete yet", body: "A payment is complete once it is paid and every required document is there." } }[tab];
 }
 const listEmpty = x => `<div class="state compact list-empty">${stPlate(x.glyph, x.tone)}<b>${esc(x.title)}</b>${x.body ? `<p>${esc(x.body)}</p>` : ""}${x.clear ? `<div class="state-actions"><button type="button" class="ghost" data-reg-clear="1">Clear search</button></div>` : ""}</div>`;
@@ -120,10 +127,12 @@ function regRow(d, p, canPick, picked) {
   // never broken over two lines at its hyphen (.nb), and stays with its "Our no." words.
   const sqlNos = [...new Set([...(p.sql_ref ? p.sql_ref.split(/[,;\s]+/).filter(Boolean) : []), ...(p.sql_entries || []).map(x => x.doc_no)])];
   const nos = d.entity.uses_sql && (p.voucher_no || sqlNos.length) ? `<div class="note vno">${p.voucher_no ? `<span class="nb">Our no. <b>${esc(p.voucher_no)}</b></span>` : ""}${p.voucher_no && sqlNos.length ? " · " : ""}${sqlNos.length ? `SQL no. ${sqlNos.map(x => `<span class="nb">${esc(x)}</span>`).join(", ")}` : ""}</div>` : "";
+  const lf = REG_LINES[p.entry?.flag];
+  const lined = lf ? ` <span class="pill warn reg-lines" title="${esc(lf[1])}">${esc(lf[0])}<span class="sr-only">: ${esc(lf[1])}</span></span>` : "";
   const differs = p.sql_difference ? `<div class="note warn sql-diff" title="${esc(p.sql_difference)}">SQL differs<span class="sr-only">: ${esc(p.sql_difference)}</span></div>` : "";
   return `<tr class="click${picked ? " picked" : ""}" id="pay-${p.id}" data-payment="${p.id}">
     ${canPick ? `<td class="reg-pick"><input type="checkbox" data-reg-pick="${p.id}" ${picked ? "checked " : ""}aria-label="Select ${esc(p.description)}"></td>` : ""}
-    <td><button type="button" class="pname" data-payment="${p.id}" aria-haspopup="dialog">${esc(p.description)}</button>${est}${nos}${p.notes ? `<div class="note">${esc(p.notes)}</div>` : ""}${payrollLink(d, p)}</td>
+    <td><button type="button" class="pname" data-payment="${p.id}" aria-haspopup="dialog">${esc(p.description)}</button>${est}${lined}${nos}${p.notes ? `<div class="note">${esc(p.notes)}</div>` : ""}${payrollLink(d, p)}</td>
     <td class="muted">${esc(state.meta.categories[p.category] || p.category)}</td>
     <td class="nowrap">${p.paid_date ? shortDate(p.paid_date) : ""}</td>
     <td class="num">${signed(p.amount, p.currency, p.direction)}${estimateShort(p) ? `<div class="note">Estimated ${money(p.planned_amount, p.currency)}</div>` : ""}${differs}</td>
