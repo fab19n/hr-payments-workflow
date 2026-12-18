@@ -284,6 +284,18 @@ check("a stopped account is left out of the check", "skbbk" not in {a["kind"] fo
 check("with no problem in the months asked, the summary says cleared up to the last of them",
       R2["summary"] == "All statutory payables cleared up to May 2026.", R2["summary"])
 
+# EXS: two people on the payroll each month (a made-up payroll check, written as seed data), so its EPF, SOCSO and PCB are
+# not one person's deductions and their amounts show (a one-person company's don't: owner, 18 December,
+# one_person_statutory_test)
+with db.connect() as _r:
+    _r.arm("seed", "test: two people on the payroll")
+    for _m in [f"2026-{i:02d}" for i in range(1, 13)]:
+        _r.execute("""INSERT INTO payroll_checks (entity_id, month, filename, checked_at, workbook_month, to_fix, to_check, notes,
+                      to_pay_sen, report) VALUES (?, ?, 'sample.xlsx', ?, ?, 0, 0, 0, 0, ?)""",
+                   (EID, _m, db.now(), _m, json.dumps({"pay": {"people": [{"name": "One"}, {"name": "Two"}]}})))
+    _r.commit()
+    _r.disarm()
+
 # ---------- 4. Next up ----------
 
 with db.connect() as r:

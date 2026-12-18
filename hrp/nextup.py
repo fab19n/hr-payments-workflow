@@ -121,6 +121,13 @@ def _is_zakat(con, p):
     return budget.is_zakat_payment(con, p)
 
 
+def _no_amount(con, p):
+    """A payment named with no amount, and in no total: zakat (_is_zakat), or EPF, SOCSO, EIS, SKBBK, PCB or HRDF of a
+    company with one person on its payroll, or whose head count isn't known (budget.is_one_person_statutory; owner, 18
+    December): that person's deductions would tell their pay."""
+    return budget.hides_amount(con, p)
+
+
 def _pay_words(ps, R):
     """Pay-type payments counted by their type, with no name or amount: 1 salary payment, 2 director allowance payments."""
     n = Counter(p["category"] for p in ps)
@@ -290,9 +297,10 @@ def _not_found(con, e, pays, iso, soon, R):
     for (code, m, way), ps in groups.items():
         n, one = len(ps), len(ps) == 1
         same = len({p["currency"] for p in ps}) == 1 and all(p["amount"] is not None for p in ps)
-        # a group holding pay (a salary...) or zakat gives no total: it would show that pay (the "Never on the Overview" list)
+        # a group holding pay (a salary...), zakat or a one-person company's statutory payment (_no_amount) gives no total:
+        # it would show that pay (the "Never on the Overview" list)
         total = (round(sum(p["amount"] for p in ps), 2)
-                 if same and not any(_is_pay(con, R, p) or _is_zakat(con, p) for p in ps) else None)
+                 if same and not any(_is_pay(con, R, p) or _no_amount(con, p) for p in ps) else None)
         if code != "not_on_statement":
             legal = db.legal_due(ps[0], R)
             what = (f"{n} {e['code']} statutory payments are" if n > 3
@@ -325,7 +333,8 @@ def _to_pay(con, e, pays, iso, ahead):
     counts as it is), how many are estimates and how many have no amount yet. A date shared by two months says which month each row is for.
     Statutory payments are not given here: each has a row of its own (_statutory_pays). Pay-type payments (a salary, a
     director's allowance) are one row per month, counted, with no name or amount: "Pay salaries for October (3 payments)".
-    A zakat payment (_is_zakat) is a row of its own, named, with no amount, and in no other row's total."""
+    A zakat payment, or a one-person company's EPF, SOCSO, EIS, SKBBK, PCB or HRDF (_no_amount), is a row of its own, named,
+    with no amount, and in no other row's total."""
     groups, pay, rows = {}, {}, []
     R = rulebook.get(con)
     for x in pays:
@@ -333,7 +342,7 @@ def _to_pay(con, e, pays, iso, ahead):
         if p["direction"] == "out" and not p["paid_date"] and iso <= p["due_date"] <= ahead:
             if _is_pay(con, R, p):
                 pay.setdefault(p["month"], []).append(p)
-            elif _is_zakat(con, p):
+            elif _no_amount(con, p):
                 rows.append(_row(5, e, p["month"], f"Pay {db._names([p], [p])} from {e['code']} by {db.short_day(p['due_date'])}",
                                  p["due_date"], P1 if p["due_date"] == iso else P2, _pay_go([p]), f"zakat-{p['id']}"))
             else:
@@ -389,7 +398,7 @@ def _statutory_pays(con, e, pays, iso, ahead, open_months, R):
         if _is_pay(con, R, p):
             pay.setdefault((p["month"], p["due_date"], why, unseen), []).append(p)
             continue
-        if _is_zakat(con, p):  # named, with no amount (about 2.5% of pay)
+        if _no_amount(con, p):  # named, with no amount (zakat: about 2.5% of pay; a one-person company's deductions)
             text = (f"Pay {db._names([p], [p])} for {calendar.month_name[int(p['month'][5:7])]}"
                     + (f" ({why}{': link its bank line or enter the paid date' if unseen else ''})" if why else ""))
             rows.append(_row(4 if late else 5, e, p["month"], text, p["due_date"], P1, _pay_go([p]), f"stat-{p['id']}"))
@@ -531,7 +540,7 @@ def _part_paid(con, e, mine):
                 rows.append(_row(8, e, p["month"], f"A {_pay_words([p], R)[2:]} is part paid: not all of it is found on the "
                                  f"{e['code']} statements", None, P2, _pay_go([p]), f"part-{p['id']}"))
                 continue
-            if _is_zakat(con, p):  # named, with no amount (about 2.5% of pay)
+            if _no_amount(con, p):  # named, with no amount (zakat: about 2.5% of pay; a one-person company's deductions)
                 rows.append(_row(8, e, p["month"], f"{db._names([p], [p])} is part paid: not all of it is found on the "
                                  f"{e['code']} statements", None, P2, _pay_go([p]), f"part-{p['id']}"))
                 continue
@@ -619,7 +628,8 @@ def _statutory(con, e, today, covered=None):
     no payment to point at (paid short, or never entered). Net salaries payable is pay: its row says only whether the
     month's net pay was paid by its due day or in full, with no amount (the "Never on the Overview" list). So is zakat
     (owner, 4 December): about 2.5% of pay, one payer's amount would tell their pay, so its row has no amount or
-    currency and its words none either (Statutory payables still shows the amounts)."""
+    currency and its words none either (Statutory payables still shows the amounts), and so are EPF, SOCSO, EIS, SKBBK, PCB
+    and HRDF of a company with one person on its payroll that month, or whose head count isn't known (owner, 18 December)."""
     if not statutory.ready(con):
         return []
     rows = []
@@ -635,7 +645,9 @@ def _statutory(con, e, today, covered=None):
             rows.append(_row(14, e, p["month"], f"{e['code']}: {words} Check it on Statutory payables.", p["due"], P1, go,
                              f"{p['kind']}:{p['payable_code']}"))
             continue
-        if p["kind"] == "zakat":  # about 2.5% of pay: one payer's amount would tell their pay, so no amount here either
+        # zakat (about 2.5% of pay), and a one-person company's EPF, SOCSO, EIS, SKBBK, PCB or HRDF (budget.one_person;
+        # owner, 18 December): one person's amount would tell their pay, so no amount here either
+        if p["kind"] == "zakat" or (p["kind"] in budget.PERSON_KINDS and budget.one_person(con, e["id"], p["month"])):
             words = (f"{p['label']} for {db.month_label(p['month'])} wasn't paid by {statutory.day_words(p['due'])}."
                      if p["status"] == "late" else f"{p['label']} for {db.month_label(p['month'])} isn't paid in full.")
             rows.append(_row(14, e, p["month"], f"{e['code']}: {words} Check it on Statutory payables.", p["due"], P1, go,
@@ -667,9 +679,14 @@ def _backup(con, today):
     day given). Any backup counts, encrypted or on this PC only (owner, 4 December), read from the audit trail's backup
     events (auditread.last_backup, which falls back to the activity log when the trail holds no backup at all), the one
     source the Backup page's status and the Audit pack's Next step read too. A backup known not to be encrypted says
-    "on this PC only"."""
+    "on this PC only". A backup whose file is gone (auditread.backup_missing: no longer in the backups folder on this PC, or
+    empty there, and never copied to a backup folder; review R28, owner 18 December) counts as no backup: the row always
+    shows and says the last backup file is missing."""
     end = f"{today.isoformat()}T23:59:59"
     newest = auditread.last_backup(con, upto=end)
+    if auditread.backup_missing(newest):
+        return [_row(13, None, None, f"Last backup file is missing (made {db.short_day(newest['at'][:10])}): make a new backup",
+                     None, P3, {"view": "settings"}, "backup")]
     last = newest["at"][:19] if newest else None
     if not last:
         return [_row(13, None, None, "Last backup: never", None, P3, {"view": "settings"}, "backup")]

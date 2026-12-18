@@ -700,6 +700,8 @@ async function sqlRead(kind) {
     (kind === "paste" ? $("#sqlPaste") : $("#sqlFile"))?.focus?.();
   }
 }
+// What an import or Create payments left in filed months, one sentence per month naming it (batch 7 A2, A3).
+const filedNotes = filed => (filed || []).map(f => `. ${f.text}`).join("");
 // What an import did, said in place of the preview (the board's result), not in a toast that goes after a few seconds.
 function sqDone(p, res) {
   if (res.journal_lines) {
@@ -718,7 +720,7 @@ function sqDone(p, res) {
   // Vouchers edited in SQL: one linked to nothing replaced its earlier entry; one linked waits under Changed in SQL.
   const edits = `${res.replaced?.length ? `. Changed in SQL, listed once at the new figure: ${res.replaced.join(", ")}` : ""}${res.changed_linked ? `. ${res.changed_linked} linked ${res.changed_linked === 1 ? "voucher was" : "vouchers were"} changed in SQL: see Changed in SQL` : ""}`;
   return { kind: "import", src, changed: !!res.changed_linked, title: `Imported ${res.added} entries`,
-    text: `${res.linked} linked to payments${res.skipped ? `, ${res.skipped} already imported` : ""}${matchedNote(res)}${lines ? `. ${lines}` : ""}${einv ? `. ${einv}` : ""}${edits}${moved}${heldNote(res.held)}.` };
+    text: `${res.linked} linked to payments${res.skipped ? `, ${res.skipped} already imported` : ""}${matchedNote(res)}${lines ? `. ${lines}` : ""}${einv ? `. ${einv}` : ""}${edits}${moved}${heldNote(res.held)}${filedNotes(res.filed)}.` };
 }
 async function sqlApply(t) {
   const p = state.sqlPreview;
@@ -795,7 +797,7 @@ async function sqAsk(what) {
       const r = await api("/api/sql/entries/create-all", { json: { entity_id: state.entity } });
       kept = true;
       const choose = r.choose || [];
-      toast(`Created ${r.created} payments from SQL${r.linked ? `; ${r.linked} linked to existing payments (the same SQL number, or the one payment it matches)` : ""}${choose.length ? `; ${choose.map(x => x.doc_no).join(", ")} left for you to choose the payment with Link (more than one could match)` : ""}${r.left ? `; ${r.left} left for you to check (number already linked, changed in SQL?)` : ""}${r.corrections.length ? `; ${r.corrections.length} left out as probably corrections (no money moved)` : ""}; ${r.bank_lines_matched} bank lines matched${heldNote(r.held)}`);
+      toast(`Created ${r.created} payments from SQL${r.linked ? `; ${r.linked} linked to existing payments (the same SQL number, or the one payment it matches)` : ""}${choose.length ? `; ${choose.map(x => x.doc_no).join(", ")} left for you to choose the payment with Link (more than one could match)` : ""}${r.left ? `; ${r.left} left for you to check (number already linked, changed in SQL?)` : ""}${r.corrections.length ? `; ${r.corrections.length} left out as probably corrections (no money moved)` : ""}; ${r.bank_lines_matched} bank lines matched${heldNote(r.held)}${filedNotes(r.filed)}`);
     } else {
       const r = await api("/api/sql/entries/ignore", { json: { ids: state.sqlCorrections } });
       kept = true;

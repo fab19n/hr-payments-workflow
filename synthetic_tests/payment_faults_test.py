@@ -2,8 +2,10 @@
 
 A month marked as filed: a person can't change or remove its payments, by any route (Save details and the bulk bar's paid date,
 Remove this payment, Undo, linking, unlinking and moving an SQL voucher, explaining and undoing a bank line, the review screen).
-Documents still attach, a link that leaves the payment as it was still goes through, the matching the app does by itself is as
-before, and a company Kept here is as before.
+Documents still attach, and a link that leaves the payment as it was still goes through. The matching the app does by itself
+leaves a filed month alone (batch 7 A3: Create payments skips a voucher whose number is typed on a filed month's payment, and
+names the month), and a company Kept here is as before but for Remove this payment, refused in a filed month for every
+company (batch 7 A6).
 
 A figure a person typed, or one planned as fixed, is never replaced by SQL's. A blank or estimated amount is still filled, an
 amount SQL put there still follows the vouchers' total, and unlinking puts back what was there.
@@ -464,14 +466,17 @@ j("post", f"/api/statement-lines/{hand_line}", json={"payment_id": by_hand})
 check("filed: a bank line that changes nothing in the payment (typed date and amount) still links", pay(by_hand) == was
       and q("SELECT payment_id FROM statement_lines WHERE id = ?", (hand_line,))[0]["payment_id"] == by_hand, pay(by_hand))
 res = j("post", "/api/sql/entries/create-all", json={"entity_id": EXS})
-check("filed: the matching the app does by itself is as before (Create payments links a number typed in)",
-      q("SELECT payment_id FROM sql_entries WHERE id = ?", (entry("PV-F14"),))[0]["payment_id"] == typed_ref, res)
+check("filed: the matching the app does by itself skips the filed month (Create payments doesn't link a number typed in), "
+      "and names it", q("SELECT payment_id FROM sql_entries WHERE id = ?", (entry("PV-F14"),))[0]["payment_id"] is None
+      and any(x["month"] == FILED for x in res.get("filed", [])), res)
 
 # a company kept here is as before
 kept_filed = add("Kept here filed", 55, eid=EXK, month=FILED)
 j("post", "/api/months/close", json={"entity_id": EXK, "month": FILED, "closed": True})
-check("a company kept here is left as before", call("patch", f"/api/payments/{kept_filed}", json={"amount": 56}).status_code == 200
-      and call("delete", f"/api/payments/{kept_filed}", json={}).status_code == 200)
+check("a company kept here is left as before: its filed month's payment can still be changed",
+      call("patch", f"/api/payments/{kept_filed}", json={"amount": 56}).status_code == 200)
+check("...but not removed, as for every company (batch 7 A6)", call("delete", f"/api/payments/{kept_filed}", json={}).status_code == 400
+      and pay(kept_filed) is not None)
 
 j("post", "/api/months/close", json={"entity_id": EXS, "month": FILED, "closed": False})
 check("reopened: changed, unlinked and removed as usual", call("patch", f"/api/payments/{rent}", json={"amount": 501}).status_code == 200

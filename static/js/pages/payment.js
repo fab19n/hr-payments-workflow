@@ -421,8 +421,8 @@ async function paySave() {
   }
   S.saving = false; S.histStale = true; S.entry = null;   // the lines are drawn again as saved
   if (here()) state.payLoaded = now;
-  // Undo, when the server offers it (references, notes, a paid date typed in: nothing else follows from them; hrp/undo.py). A change
-  // of amount, estimate or bank account moves bank lines and figures with it, so it is changed back by hand.
+  // Undo, when the server offers it (hrp/undo.py): references, notes, a paid date typed in are set back; a change of amount, estimate,
+  // type or bank account is put back with the bank lines, account lines and figures that followed it (batch 7 C2).
   const moved = "account_id" in changed;
   toast(moved ? "Details saved. Both bank accounts' reconciliations are checked again." : "Details saved", false, undoOffer(r));
   const form = pdQ("#payForm");

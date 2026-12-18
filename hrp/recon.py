@@ -943,11 +943,13 @@ def review(con, ent, st):
     """What the review screen shows for a statement: its figures and month summary, every line (open ones first, with
     the suggestions for them; matched ones with the payment and its id, its SQL voucher numbers and dates, the days the
     bank's date differs from the voucher's or payment's, and whether the line still needs the date tick: only while it
-    is not confirmed), and the payments a line can be linked to: those of the month and the month before, then older ones
-    of the account the bank hasn't covered yet, of a month neither filed nor before tracking (earlier: True)."""
+    is not confirmed; an open line only a filed month's payment matches says so, filed_match), and the payments a line
+    can be linked to: those of the month and the month before, then older ones of the account the bank hasn't covered
+    yet, of a month neither filed nor before tracking (earlier: True)."""
     acct = _acct(con, st["account_id"])
     summary = month_summary(con, ent, acct, st["month"])
     sugg = statements.suggest(con, ent["id"], st["id"])
+    held = statements.filed_matches(con, st["id"])  # lines left open as only a filed month's payment matches them
     links = _links_of(con, st)
     short = {x["line_id"]: x for x in short_lines(con, st)}
     rows = []
@@ -957,7 +959,9 @@ def review(con, ent, st):
                "balance": l["balance"], "status": l["status"], "note": l["note"], "confirmed_at": l["confirmed_at"],
                "state": "matched" if pid else "explained" if l["status"] == "no_docs" else "open",
                "payment_id": pid, "payment": None, "payment_desc": None, "vouchers": [], "suggestions": sugg.get(l["id"], []),
-               "gap_days": 0, "book_date": None, "book_date_kind": None, "needs_date_tick": False, "group": None, "short": None}
+               "gap_days": 0, "book_date": None, "book_date_kind": None, "needs_date_tick": False, "group": None, "short": None,
+               "filed_match": (f"Matches a payment in {db.month_label(held[l['id']])}, which is filed. Reopen it to link."
+                               if l["id"] in held and not pid else None)}
         its = links.get(l["id"]) or []
         if len(its) > 1 or l["id"] in short:
             # One line paying several payments (a bulk transfer): each with the part of the line it stands for (or one
@@ -1493,12 +1497,25 @@ def pin_no_account(con, before_sole, before_ids):
     """After a Setup change to bank accounts: the payments with no account of each company and currency whose one
     account (before_sole) no longer counts them (another account in that currency was added, put back or switched to
     it) are set to that account, where their books already counted them, so no book figure moves. Logged. before_ids:
-    the account ids there were before, to name the new ones. Returns how many payments were set."""
+    the account ids there were before, to name the new ones. Returns how many payments were set. A payment of a month
+    marked as filed, for a company kept in SQL Account, is read only until the month is reopened, as a person's change
+    of its bank account is refused (batch 7 A4): when one would be set, the whole change is refused (Locked), naming the
+    month, and nothing is set."""
     now = sole_map(con)
     total = 0
     for (eid, cur), acct_id in before_sole.items():
         if not acct_id or now.get((eid, cur)) == acct_id or not _acct(con, acct_id):
             continue
+        filed = con.execute(
+            """SELECT p.month, COUNT(*) AS n, e.code FROM payments p JOIN entities e ON e.id = p.entity_id
+               JOIN months m ON m.entity_id = p.entity_id AND m.month = p.month
+               WHERE p.entity_id = ? AND p.account_id IS NULL AND COALESCE(p.currency, 'MYR') = ? AND e.uses_sql
+               AND m.closed_at IS NOT NULL GROUP BY p.month ORDER BY p.month""", (eid, cur)).fetchone()
+        if filed:
+            n, label = filed["n"], _acct(con, acct_id)["label"]
+            raise Locked(f"{db.month_label(filed['month'])} is filed for {filed['code']} and has {n} payment{'s' if n > 1 else ''} "
+                         f"with no bank account, which {label} counts: this change would set {'them' if n > 1 else 'it'} to "
+                         f"{label}. Reopen the month on the Monthly checklist first. Nothing was saved.")
         n = con.execute("UPDATE payments SET account_id = ? WHERE entity_id = ? AND account_id IS NULL AND COALESCE(currency, 'MYR') = ?",
                         (acct_id, eid, cur)).rowcount
         if n:

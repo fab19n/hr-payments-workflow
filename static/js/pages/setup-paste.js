@@ -128,7 +128,7 @@ async function pasteSave(preview, over = {}) {
   const still = suDialog(() => state.setup.paste), r = await api(`/api/setup/${P.kind}/paste`, { json: body });
   if (r.message) return toast(r.message, true);  // nothing was saved: the drawer stays open
   const kind = P.kind;
-  toast(pasteCounts(r.counts));
+  toast(pasteCounts(r.counts), false, undoOffer(r, () => async o => { await afterSetupChange(kind); return render(o); }));
   if (still()) closeDrawer(true);  // a dialog opened meanwhile is left alone
   return afterSaved(async o => { await afterSetupChange(kind); return render(o); });
 }

@@ -238,7 +238,7 @@ async function payeeDialog(dlg, id, { saved = null, keep = {} } = {}) {
       try { r = await api("/api/payees", { json: body }); } catch (e) { return toast(here() ? changeError(e) : `${body.name}: ${changeError(e)}`, true); }
       added = id === "new";
       const keep = Object.fromEntries(Object.entries(drawerEdits()).filter(([k]) => k.startsWith("adv-")));  // an advance being typed stays
-      toast(id === "new" ? `${body.name} added` : "Saved");
+      toast(id === "new" ? `${body.name} added` : "Saved", false, undoOffer(r, payeeUndoAgain(r.id ?? (id === "new" ? null : +id))));
       // The list is read again (and state.payees with the row as saved), and the drawer stays open on that row. A new one is found by its
       // id if the server gives it, else by its name.
       await afterSaved(render, () => {
@@ -271,6 +271,13 @@ const advBody = k => {
   return { monthly_deduction: amt === "" ? null : +amt, start_month: $(`#adv-${k}-from`).value || null, end_month: $(`#adv-${k}-to`).value || null,
     note: $(`#adv-${k}-note`).value.trim() };
 };
+// Undo of a change to a recurring payment (batch 7 C2): the list is read again; its drawer, when still on show on that recurring payment,
+// is drawn again as the undo left it, or closed when the undo took it off (one added) and nothing is typed in it.
+const payeeUndoAgain = pid => () => {
+  const still = pid != null && drawerShown() ? dialogHere() : () => false;
+  return { refresh: render, reopen: res => !still() || !drawerShown() ? null
+    : res.gone ? (drawerDirty() ? null : closeDrawer(true)) : state.payees?.some(x => x.id === pid) ? editPayee(pid, { keep: drawerEdits() }) : null };
+};
 // After a change made in the recurring payment's drawer: the list is drawn again, then the drawer, showing what the change
 // did and keeping what was typed elsewhere in it (drop: the inputs whose values were just saved). here: as for afterSaved.
 async function payeeChanged(pid, r, head, drop = "", here = null) {
@@ -283,13 +290,13 @@ async function payeeAct(act, pid, btn) {
   return askWhy(btn, label, async (reason, used) => {
     const here = dialogHere();
     if (act === "delete") {
-      await api(`/api/payees/${pid}`, { method: "DELETE", json: { reason } });
+      const r = await api(`/api/payees/${pid}`, { method: "DELETE", json: { reason } });
       if (here()) closeDrawer(true);
-      toast("Recurring payment deleted"); return afterSaved(render);
+      toast("Recurring payment deleted", false, undoOffer(r)); return afterSaved(render);
     }
     const r = await api(`/api/payees/${pid}/${act}`, { json: { reason } });
     used();
-    toast(act === "stop" ? "Stopped. Its history stays." : "In use again");
+    toast(act === "stop" ? "Stopped. Its history stays." : "In use again", false, undoOffer(r, payeeUndoAgain(pid)));
     return payeeChanged(pid, r, act === "stop" ? "Stopped" : "In use again", "", here);
   });
 }
@@ -302,7 +309,7 @@ async function advAdd(pid, btn) {
     const r = await api(`/api/payees/${pid}/advances`, { json: body }).catch(e => { throw changeThrown(e); });
     // added: the row it was typed in is emptied, so a drawer left open can't add it a second time
     if (here()) for (const k of ["amt", "from", "to", "note"]) { const el = $(`#adv-new-${k}`); if (el) el.value = ""; }
-    toast("Advance added"); return await payeeChanged(pid, r, "Advance added", "adv-new-", here);
+    toast("Advance added", false, undoOffer(r, payeeUndoAgain(pid))); return await payeeChanged(pid, r, "Advance added", "adv-new-", here);
   }
   finally { if (btn.isConnected) btn.disabled = false; }
 }
@@ -310,7 +317,7 @@ async function advSave(aid, btn) {
   const pid = state.payees?.find(p => (p.advances || []).some(a => a.id === aid))?.id;
   btn.disabled = true;
   const here = dialogHere();
-  try { const r = await api(`/api/advances/${aid}`, { method: "PATCH", json: advBody(aid) }).catch(e => { throw changeThrown(e); }); toast("Advance saved"); return await payeeChanged(pid, r, "Advance saved", `adv-${aid}-`, here); }
+  try { const r = await api(`/api/advances/${aid}`, { method: "PATCH", json: advBody(aid) }).catch(e => { throw changeThrown(e); }); toast("Advance saved", false, undoOffer(r, payeeUndoAgain(pid))); return await payeeChanged(pid, r, "Advance saved", `adv-${aid}-`, here); }
   finally { if (btn.isConnected) btn.disabled = false; }
 }
 function advDelete(aid, btn) {
@@ -319,6 +326,6 @@ function advDelete(aid, btn) {
     const here = dialogHere();
     const r = await api(`/api/advances/${aid}`, { method: "DELETE", json: { reason } });
     used();
-    toast("Advance removed"); return payeeChanged(pid, r, "Advance removed", `adv-${aid}-`, here);
+    toast("Advance removed", false, undoOffer(r, payeeUndoAgain(pid))); return payeeChanged(pid, r, "Advance removed", `adv-${aid}-`, here);
   });
 }

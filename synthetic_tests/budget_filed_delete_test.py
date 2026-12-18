@@ -1,10 +1,13 @@
 """A filed month's budget when a payment is deleted or retyped (review R17 and its follow-up), on made-up records only,
-through the real routes, for a company kept here (not in SQL Account), where such a payment may still be retyped and removed:
+through the real routes, for a company kept here (not in SQL Account), where such a payment may still be retyped:
   - retyping a payment of a filed month to a pay type gives its line that pay type, as elsewhere (privacy: the pay never
     shows as a bill's), and changes no figure of the budget but the Overview's bills, which leave the pay out;
-  - deleting a payment of a filed month marks its line "Payment removed: not counted" and keeps its amount, words and
-    type, the line the app linked by itself too: a payment that is gone never shows as still to pay, so a paid one's line
-    still counts nothing and the filed budget's total to pay and funds to request don't go up;
+  - Remove this payment in a filed month is refused, for a company kept here too (batch 7 A6): nothing on the budget
+    changes;
+  - a payment of a filed month that still goes another way (budget.delete_payments, the one way a payment is deleted,
+    called here as the app's other routes call it) marks its line "Payment removed: not counted" and keeps its amount,
+    words and type, the line the app linked by itself too: a payment that is gone never shows as still to pay, so a paid
+    one's line still counts nothing and the filed budget's total to pay and funds to request don't go up;
   - the Overview's bills to pay never becomes one person's pay when that pay's payment is deleted;
   - in a month not filed, deleting still marks the line "Payment removed: not counted", as before.
 
@@ -128,8 +131,21 @@ check("...the filed budget's total to pay and funds to request don't change", (t
       ((total0, funds0), (total1, funds1)))
 check("...and the Overview's bills to pay leave the pay out", bills1 == 0, bills1)
 
+def remove(pid):
+    """A payment deleted by a route other than Remove this payment (budget.delete_payments, as each of them deletes one)."""
+    from hrp import budget as stored
+    con = db.connect()
+    con.arm("user", "test: a payment deleted by another route")
+    stored.delete_payments(con, [pid], "Removed: test")
+    con.commit()
+    con.close()
+
+
 code, out = call("delete", f"/api/payments/{wages}")
-check("a payment of a filed month of a company kept here can still be removed", code == 200, (code, out))
+check("Remove this payment in a filed month of a company kept here is refused (batch 7 A6)",
+      code == 400 and out.get("error") == f"{db.month_label(M)} is filed: reopen it on the Monthly checklist first.", (code, out))
+check("...and nothing on the budget changes", line_of(M, "Made-up wages Q")["payment_id"] == wages and figures(M) == (total1, funds1, bills1))
+remove(wages)
 after = line_of(M, "Made-up wages Q")
 check("...its budget line is marked 'Payment removed' and keeps its amount, words and pay type",
       after["payment_removed"] is not None and after["category"] == "salary"
@@ -141,7 +157,7 @@ check("...the Overview's bills to pay never becomes that person's pay", bills2 =
 check("...and the filed budget's total to pay doesn't go up", total2 <= total1, (total1, total2))
 
 for desc, pid in (("Made-up rent", rent), ("Made-up lamp oil", oil)):
-    j("delete", f"/api/payments/{pid}")
+    remove(pid)
     after = line_of(M, desc)
     check(f"deleting the paid '{desc}' marks its filed line as having lost its payment, keeping its amount, words and type",
           after["payment_removed"] is not None and after["linked_auto"] is None and after["category"] == before[desc]["category"]

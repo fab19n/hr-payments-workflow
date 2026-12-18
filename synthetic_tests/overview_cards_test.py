@@ -111,6 +111,19 @@ write("the first month tracked, an address and a registration number",
       ("UPDATE entities SET address = ?, old_reg_no = ? WHERE id = ?", (ADDRESS, REG_NO, EXA)),
       ("INSERT INTO payees (entity_id, name, category, desc_template, amount, bank_details, active) VALUES (?, 'Test Payee', 'other', 'Test Payee', 10, ?, 0)",
        (EXA, BANK_DETAILS)))
+# Two people on each company's payroll (a payroll check of each month, made up and written as seed data so Recent activity
+# leaves it out): its EPF, SOCSO and PCB are not one person's deductions, so their amounts show (a one-person company's
+# don't: owner, 18 December, one_person_statutory_test).
+con = db.connect()
+con.arm("seed", "test: two people on each payroll")
+for e in (EXA, EXH, EXN):
+    for m in ("2026-09", "2026-10", "2026-11", "2026-12"):
+        con.execute("""INSERT INTO payroll_checks (entity_id, month, filename, checked_at, workbook_month, to_fix, to_check, notes,
+                       to_pay_sen, report) VALUES (?, ?, 'sample.xlsx', ?, ?, 0, 0, 0, 0, ?)""",
+                    (e, m, db.now(), m, json.dumps({"pay": {"people": [{"name": "One"}, {"name": "Two"}]}})))
+con.commit()
+con.disarm()
+con.close()
 
 
 def pay(eid, desc, cat, amount, due, paid=None):
@@ -239,13 +252,13 @@ d = card("due", EXA)
 check("Due and overdue counts from today: payments not paid that are overdue (with what is still to pay)",
       d["overdue"]["n"] == 4 and d["overdue"]["sums"] == {"MYR": round(45 + 300 + 1500, 2)}, d)
 check("...the salary among them counted, never added to the amounts", d["overdue"]["pay_n"] == 1 and d["soon"]["pay_n"] == 0, d)
-check("...and those due in the next 7 days (later ones left out)", d["soon"] == {"n": 1, "sums": {"MYR": 85.5}, "pay_n": 0, "zakat_n": 0} and d["days"] == 7, d)
+check("...and those due in the next 7 days (later ones left out)", d["soon"] == {"n": 1, "sums": {"MYR": 85.5}, "pay_n": 0, "zakat_n": 0, "person_n": 0} and d["days"] == 7, d)
 check("...its link opens the month of the oldest of them", d["link_month"] == M, d)
 dh = card("due", EXH)
 check("...a filed month's payments are not counted", dh["overdue"]["n"] == 0 and dh["soon"]["n"] == 0, dh)
 dn = card("due", EXN)
 check("...when the only payment overdue is a salary, the card counts it and shows no amount at all (one person's pay)",
-      dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1, "zakat_n": 0} and str(NPAY) not in json.dumps(dn), dn)
+      dn["overdue"] == {"n": 1, "sums": {}, "pay_n": 1, "zakat_n": 0, "person_n": 0} and str(NPAY) not in json.dumps(dn), dn)
 fn = card("funds", EXN, "2026-11")
 check("Still to pay excluding pay: with pay alone left to pay, the card still gives its figure (nothing: no bill left), never the pay",
       fn.get("bills_to_pay") == 0 and fn["set_up"] is True and not {"pay_hidden", "funds", "still_to_pay", "balance", "bank", "empty"} & set(fn)
@@ -551,6 +564,7 @@ const column = () => ({ nothing: !el("ov-nothing").hidden, count: el("ov-nothing
     pl_nototal: calm("pl", [co(1, "AAA", pl(null, null)), co(2, "BBB", pl(null, null))]),
     due_left: calm("due", [co(1, "AAA", { overdue: { n: 3, sums: { MYR: 500 }, pay_n: 1, zakat_n: 1 }, soon: { n: 1, sums: {}, pay_n: 1, zakat_n: 0 }, days: 7 })]),
     due_zakat: calm("due", [co(1, "AAA", { overdue: { n: 1, sums: {}, pay_n: 0, zakat_n: 1 }, soon: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, days: 7 })]),
+    due_person: calm("due", [co(1, "AAA", { overdue: { n: 2, sums: { MYR: 70 }, pay_n: 0, zakat_n: 0, person_n: 1 }, soon: { n: 1, sums: {}, pay_n: 0, zakat_n: 0, person_n: 1 }, days: 7 })]),
     due_soon: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 2, sums: { MYR: 90 }, pay_n: 0, zakat_n: 0 }, days: 7 })]),
     due_none: calm("due", [co(1, "AAA", { overdue: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, soon: { n: 0, sums: {}, pay_n: 0, zakat_n: 0 }, days: 7 })]),
     sup_zero: calm("suppliers", [co(1, "AAA", { overdue_sen: 0, overdue_count: 0, due_sen: 0, due_count: 0, before_tracking_sen: 0, count: 2, days: 14, sql_to: "2026-11-17" }), co(2, "BBB", { empty: "No balances", overdue_sen: 0, before_tracking_sen: 0 })]),
@@ -802,6 +816,8 @@ check("...with All companies, the amounts added per currency, never one into ano
 check("...the line under them names what the amounts leave out, only what there is of it",
       "Amounts leave out 2 pay payments and 1 zakat payment." in t["due_left"] and "Amounts leave out 1 zakat payment." in t["due_zakat"] and "pay payment" not in t["due_zakat"]
       and "leave out" not in t["due_soon"], (t["due_left"], t["due_zakat"]))
+check("...and a one-person company's EPF, SOCSO or PCB counted apart (owner, 18 December)",
+      "Amounts leave out 2 statutory payments of a one-person payroll." in t["due_person"] and "RM 70" in t["due_person"], t["due_person"])
 check("...overdue with zakat alone: the count is the large text, never RM 0", '<b class="ov-big bad">1 payment</b>' in t["due_zakat"] and "RM 0" not in t["due_zakat"], t["due_zakat"])
 check("...nothing overdue: 'Nothing overdue', with no red; nothing at all: 'Nothing due'",
       "Nothing overdue" in t["due_soon"] and "ov-alert" not in t["due_soon"] and "bad" not in t["due_soon"] and '<b class="ov-mid">RM 90</b>' in t["due_soon"]

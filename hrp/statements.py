@@ -139,60 +139,33 @@ def auto_match(con, statement_id, only=None):
     36.25 out, dated within FEE_DAYS of it, worded as the bank's charge or marked so by classify, and not confirmed: see
     _by_bank_lines); never both, and never a fee line on its own. When neither is there it is matched by its amount, as before.
     The bank's date replaces a paid date that came from an SQL voucher, but never one typed in. A line undone by hand,
-    or freed by removing its payment, is left for a person to explain.
+    or freed by removing its payment, is left for a person to explain. A payment of a month marked as filed, for a
+    company kept in SQL Account, is never linked (it is read only until the month is reopened, as Link by hand refuses
+    it): it still takes the lines it matches best, as before, so no other payment gets them, but they stay to explain
+    and the review says so (filed_matches).
     """
     from . import recon
-    from .db import line_links
     st = con.execute("SELECT * FROM statements WHERE id = ?", (statement_id,)).fetchone()
     if st["reconciled_at"]:
         return 0  # a signed-off month is locked: nothing on it is matched until it is reopened
-    lines = con.execute("""SELECT * FROM statement_lines WHERE statement_id = ? AND payment_id IS NULL AND status = 'unmatched'
-                           AND undone_payment_id IS NULL""", (statement_id,)).fetchall()
-    # Lines classify marked as the bank's own charges, not confirmed yet: one may be the fee of a document's other line.
-    fees = con.execute("""SELECT * FROM statement_lines WHERE statement_id = ? AND payment_id IS NULL AND status = 'no_docs'
-                          AND note = 'Bank charge' AND confirmed_at IS NULL AND undone_payment_id IS NULL""", (statement_id,)).fetchall()
-    pays = con.execute(
-        f"""SELECT p.*, py.match_words, py.name AS payee_name FROM payments p LEFT JOIN payees py ON py.id = p.payee_id
-           WHERE p.account_id = ? AND p.month BETWEEN ? AND ? AND p.amount IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM {line_links(con)} s WHERE s.payment_id = p.id)
-           ORDER BY p.amount_is_estimate, p.due_date""",  # firm amounts first, so estimates can't take their lines
-        (st["account_id"], shift(st["month"], -1), st["month"])).fetchall()
-    if only is not None:
-        pays = [p for p in pays if p["id"] in only]
-    acct = con.execute("SELECT entity_id FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()
-    parts = recon.bank_parts(con, acct["entity_id"], [p["id"] for p in pays]) if acct and pays else {}
+    acct, lines, fees, pays, parts, closed = _candidates(con, st, only)
     # whether the account's books are the payments recorded here (they count a line needing no documents by its date)
     payments_book = bool(acct) and recon.book_source(con, con.execute("SELECT * FROM entities WHERE id = ?", (acct["entity_id"],)).fetchone(),
                                                      con.execute("SELECT * FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()) == "payments"
-    from datetime import date as _d
-
-    def gap(p, chosen):
-        due = _d.fromisoformat(p["paid_date"] or p["due_date"])
-        return max(abs((_d.fromisoformat(l["txn_date"]) - due).days) for l in chosen)
-
     taken, matched, remaining = set(), 0, list(pays)
     # Repeatedly settle the payment whose lines sit closest to its due date, so a September transfer goes to
     # September's consultant fee and not to August's identical one.
     while remaining:
-        best = None
-        for p in remaining:
-            key = words(p["match_words"] or p["payee_name"] or p["description"])
-            if not key:
-                continue
-            others = [words(o["match_words"] or o["payee_name"] or o["description"]) for o in remaining if o is not p]
-            chosen = _by_bank_lines(parts.get(p["id"]), key, lines, fees, taken, others)
-            cands = [l for l in lines if l["id"] not in taken and overlaps(key, words(l["description"]))
-                     and (l["amount"] < 0) == (p["direction"] == "out")]
-            chosen = chosen or _combination(cands, p["amount"])
-            if not chosen and p["amount_is_estimate"] and len(cands) == 1 and p["amount"] \
-                    and 0.5 <= abs(cands[0]["amount"]) / p["amount"] <= 1.5:
-                chosen = cands
-            if chosen and gap(p, chosen) <= 45 and (best is None or gap(p, chosen) < best[0]):
-                best = (gap(p, chosen), p, chosen)
+        best = _best(remaining, lines, fees, parts, taken)
         if not best:
             break
         _, p, chosen = best
         remaining.remove(p)
+        if p["month"] in closed:
+            # A filed month's payment still takes the lines it matches best, so no open month's payment gets them, but
+            # they are not linked: they stay to explain until the month is reopened (filed_matches names it).
+            taken.update(l["id"] for l in chosen)
+            continue
         # A payment whose paid date or amount the match would change in a signed-off month's books (or one carrying on
         # from them) is left alone: the month is locked. Tried inside a savepoint, so a refusal undoes only this match.
         if not con.in_transaction:
@@ -224,6 +197,97 @@ def auto_match(con, statement_id, only=None):
         taken.update(l["id"] for l in chosen)
         matched += len(chosen)
     return matched
+
+
+def _filed_months(con, entity_id):
+    """The months marked as filed of a company kept in SQL Account (their payments are read only until reopened), else
+    none: a company kept here has its payments matched in any month, as a person may still link them."""
+    e = con.execute("SELECT uses_sql FROM entities WHERE id = ?", (entity_id,)).fetchone()
+    if not e or not e["uses_sql"]:
+        return set()
+    return {m for (m,) in con.execute("SELECT month FROM months WHERE entity_id = ? AND closed_at IS NOT NULL", (entity_id,))}
+
+
+def _candidates(con, st, only=None):
+    """What auto_match works on for statement st: (its account's company row, the lines still to explain, the bank charge
+    lines a document's fee may be, the payments of the account in the statement's month and the month before with an
+    amount and no bank line yet, recon.bank_parts of those, the filed months (_filed_months)). A filed month's payments
+    are among them, so they still compete for their lines as before: auto_match takes those lines without linking them."""
+    from . import recon
+    from .db import line_links
+    lines = con.execute("""SELECT * FROM statement_lines WHERE statement_id = ? AND payment_id IS NULL AND status = 'unmatched'
+                           AND undone_payment_id IS NULL""", (st["id"],)).fetchall()
+    # Lines classify marked as the bank's own charges, not confirmed yet: one may be the fee of a document's other line.
+    fees = con.execute("""SELECT * FROM statement_lines WHERE statement_id = ? AND payment_id IS NULL AND status = 'no_docs'
+                          AND note = 'Bank charge' AND confirmed_at IS NULL AND undone_payment_id IS NULL""", (st["id"],)).fetchall()
+    pays = con.execute(
+        f"""SELECT p.*, py.match_words, py.name AS payee_name FROM payments p LEFT JOIN payees py ON py.id = p.payee_id
+           WHERE p.account_id = ? AND p.month BETWEEN ? AND ? AND p.amount IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM {line_links(con)} s WHERE s.payment_id = p.id)
+           ORDER BY p.amount_is_estimate, p.due_date""",  # firm amounts first, so estimates can't take their lines
+        (st["account_id"], shift(st["month"], -1), st["month"])).fetchall()
+    if only is not None:
+        pays = [p for p in pays if p["id"] in only]
+    acct = con.execute("SELECT entity_id FROM accounts WHERE id = ?", (st["account_id"],)).fetchone()
+    closed = _filed_months(con, acct["entity_id"]) if acct else set()
+    parts = recon.bank_parts(con, acct["entity_id"], [p["id"] for p in pays]) if acct and pays else {}
+    return acct, lines, fees, pays, parts, closed
+
+
+def _gap(p, chosen):
+    from datetime import date as _d
+    due = _d.fromisoformat(p["paid_date"] or p["due_date"])
+    return max(abs((_d.fromisoformat(l["txn_date"]) - due).days) for l in chosen)
+
+
+def _best(remaining, lines, fees, parts, taken):
+    """auto_match's next pick: (days from its date, the payment, its lines) for the payment among remaining whose lines,
+    not yet taken, sit closest to its paid or due date (within 45 days), else None."""
+    best = None
+    for p in remaining:
+        key = words(p["match_words"] or p["payee_name"] or p["description"])
+        if not key:
+            continue
+        others = [words(o["match_words"] or o["payee_name"] or o["description"]) for o in remaining if o is not p]
+        chosen = _by_bank_lines(parts.get(p["id"]), key, lines, fees, taken, others)
+        cands = [l for l in lines if l["id"] not in taken and overlaps(key, words(l["description"]))
+                 and (l["amount"] < 0) == (p["direction"] == "out")]
+        chosen = chosen or _combination(cands, p["amount"])
+        if not chosen and p["amount_is_estimate"] and len(cands) == 1 and p["amount"] \
+                and 0.5 <= abs(cands[0]["amount"]) / p["amount"] <= 1.5:
+            chosen = cands
+        if chosen and _gap(p, chosen) <= 45 and (best is None or _gap(p, chosen) < best[0]):
+            best = (_gap(p, chosen), p, chosen)
+    return best
+
+
+def filed_matches(con, statement_id):
+    """{line id: the month} for each line of the statement still to explain that auto_match would have linked to a
+    payment of a month marked as filed (a company kept in SQL Account), had the month been open: the review says "Matches
+    a payment in <month>, which is filed. Reopen it to link." Reads only; a line a person undid is left out, as
+    auto_match leaves it."""
+    st = con.execute("SELECT * FROM statements WHERE id = ?", (statement_id,)).fetchone()
+    if not st or st["reconciled_at"]:
+        return {}
+    _, lines, fees, pays, parts, closed = _candidates(con, st)
+    if not closed or not any(p["month"] in closed for p in pays):
+        return {}
+    # auto_match's own picks, every payment competing as it does, so a line counts here only when a filed month's
+    # payment wins it, not when an open month's payment would take it first.
+    out, taken, remaining = {}, set(), list(pays)
+    open_ids = {l["id"] for l in lines}
+    while remaining and lines:
+        best = _best(remaining, lines, fees, parts, taken)
+        if not best:
+            break
+        _, p, chosen = best
+        remaining.remove(p)
+        if p["month"] in closed:
+            for l in chosen:
+                if l["id"] in open_ids:
+                    out[l["id"]] = p["month"]
+        taken.update(l["id"] for l in chosen)
+    return out
 
 
 def take_line_total(con, payment_id):

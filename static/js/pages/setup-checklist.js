@@ -150,7 +150,7 @@ function chkFields(isNew) {
 // opened again on what the change did, if the dialog it was made in (own) is still the one on show. What was typed in it and not saved
 // goes along (keep: the month the change starts from).
 async function chkDone(r, id, head, keep = {}, own = false) {
-  toast(`${head}. ${effectText(r.affected, "checklist item")}`);
+  toast(`${head}. ${effectText(r.affected, "checklist item")}`, false, undoOffer(r, () => async o => { await reloadMeta(); return render(o); }));  // batch 7 C1
   return afterSaved(async o => { await reloadMeta(); return render(o); }, () => {
     if (id != null && (state.setup.chk?.items || []).some(x => x.id === +id)) return openChecklist(+id, { force: true, keep: { ...keep, ...drawerEdits() }, saved: { ...r, head } });
     if (!drawerDirty()) closeDrawer(true);  // one with something typed in it since stays (it can't add again)

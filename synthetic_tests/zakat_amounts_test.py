@@ -11,7 +11,8 @@ One made-up company with real unpaid payments through the real Next up (nextup.i
   - the Still to pay, excluding pay card leaves zakat out (bills_to_pay is the bills alone), and Due and overdue counts
     zakat apart (zakat_n) with none of it in its amounts.
 Then every figure shown, and every sum or difference of two, is checked against each zakat amount and what is left of it.
-PCB, EPF and SOCSO are not changed here (a separate owner question): a statutory-type EPF payment keeps its amount.
+EPF keeps its amount here, as the company has two people on its payroll (two salaried recurring payments); a company
+with one person, or none known, shows no EPF, SOCSO or PCB amount either (owner, 18 December: one_person_statutory_test).
 
 Run: .venv\\Scripts\\python -m synthetic_tests.zakat_amounts_test
 """
@@ -106,6 +107,10 @@ sid = write("a statement", ("INSERT INTO statements (account_id, month, statemen
 write("its line", ("INSERT INTO statement_lines (statement_id, line_no, txn_date, description, amount, balance, payment_id, status) "
                    "VALUES (?, 1, ?, 'TRANSFER TEST', ?, 19940.5, ?, 'matched')", (sid, day(3), -Z_PART_FOUND, z_part)))
 
+# two people on the payroll (the staff records: two salaried recurring payments), so EPF is not one person's deductions
+write("two salaried people", *[("INSERT INTO payees (entity_id, name, category, desc_template, active) VALUES (?, ?, 'salary', 'Salary', 1)",
+                                (QZA, n)) for n in ("Sample staff one", "Sample staff two")])
+
 con = db.connect()
 check("each payment named Zakat, or paid to a zakat board, is zakat; the bills and EPF aren't",
       [budget.is_zakat_payment(con, con.execute("SELECT * FROM payments WHERE id = ?", (i,)).fetchone())
@@ -137,7 +142,7 @@ check("rule 8: the zakat paid in part is named, with neither what was found nor 
       len(r) == 1 and r[0]["rule"] == 8 and "Zakat for March - sample" in r[0]["text"] and r[0]["amount"] is None
       and "60.00" not in r[0]["text"] and not said(r[0]), r)
 r = by(epf)
-check("EPF is not changed: its row keeps its amount", len(r) == 1 and r[0]["amount"] == EPF, r)
+check("EPF of a company with two people on its payroll keeps its amount", len(r) == 1 and r[0]["amount"] == EPF, r)
 
 due = ov.card(con, "due", M, QZA, TODAY)["companies"][0]
 funds = ov.card(con, "funds", M, QZA, TODAY)["companies"][0]

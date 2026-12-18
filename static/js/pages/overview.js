@@ -76,16 +76,18 @@ const OV_CARDS = {
     get: c => {
       const n = c.overdue.n, n2 = c.soon.n, soon = n2 ? `${n2} due in the next ${c.days} days` : `nothing due in the next ${c.days} days`;
       const payN = (c.overdue.pay_n || 0) + (c.soon.pay_n || 0), zakatN = (c.overdue.zakat_n || 0) + (c.soon.zakat_n || 0);
+      const personN = (c.overdue.person_n || 0) + (c.soon.person_n || 0);
       const bit = `${c.code}: ${n} overdue${n && sumsText(c.overdue.sums) ? `, ${sumsText(c.overdue.sums)}` : ""}; ${soon}${n2 && sumsText(c.soon.sums) ? `, ${sumsText(c.soon.sums)}` : ""}.`
         + (payN ? ` ${plural(payN, "pay payment")} (a salary, an allowance) counted but not added to the amounts.` : "")
-        + (zakatN ? ` ${plural(zakatN, "zakat payment")} counted but not added to the amounts.` : "");
-      const f = { u: "n", n, n2, over: c.overdue.sums, due: c.soon.sums, days: c.days, payN, zakatN };
+        + (zakatN ? ` ${plural(zakatN, "zakat payment")} counted but not added to the amounts.` : "")
+        + (personN ? ` ${plural(personN, "statutory payment")} (EPF, SOCSO or PCB of a company with one person on its payroll) counted but not added to the amounts.` : "");
+      const f = { u: "n", n, n2, over: c.overdue.sums, due: c.soon.sums, days: c.days, payN, zakatN, personN };
       if (!n && !n2) return { ...f, over: {}, due: {}, zero: true, line: "None" };
       return { ...f, line: n ? `${sumsText(c.overdue.sums) || plural(n, "payment")} overdue` : `${n2} due`, lineTone: n ? "bad" : "", bit };
     },
     // the counts added up, and the amounts per currency (never one currency into another; pay is counted, never in them)
     sum: L => { const t = k => L.reduce((s, x) => s + x[k], 0);
-      return { n: t("n"), n2: t("n2"), over: addSums(L.map(x => x.over)), due: addSums(L.map(x => x.due)), days: L[0].days, payN: t("payN"), zakatN: t("zakatN") }; } },
+      return { n: t("n"), n2: t("n2"), over: addSums(L.map(x => x.over)), due: addSums(L.map(x => x.due)), days: L[0].days, payN: t("payN"), zakatN: t("zakatN"), personN: t("personN") }; } },
   // The route is still funds. Only the part that is not pay (the server's bills_to_pay: everything still to pay except pay, claims and consultant fees too): never a total with pay, a shortfall, funds
   // to request or the balance, as any of them less what Due and overdue and Next up show would give one person's pay. The pointer
   // (ovCalm) says the full figure is on the Budget page. A company with its month not set up says so in a sentence of its own,
@@ -93,7 +95,7 @@ const OV_CARDS = {
   funds: { title: "Still to pay, excluding pay", glyph: "ovWallet", empty: () => `${monthName(state.month)} isn't set up yet: set it up on the Monthly checklist to see what is still to pay`,
     open: "Open Budget", where: ", Payments, Budget",
     href: c => ovHref("budget", c.entity_id), pointer: true,
-    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Zakat is left out too (about 2.5% of pay, it would tell one person's pay). Bills, the other statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay and zakat, is on the Budget page.`,
+    src: () => `From the Budget: what is still to pay for ${monthName(state.month)}, except pay. Pay is a payment type whose documents ask for a payslip (salaries, allowances): it is left out (a line typed by hand has no type, so it counts as not pay; a line moved onto a pay payment becomes pay and stays pay, so a bill moved there by mistake is left out until its line is deleted and added again). Zakat is left out too (about 2.5% of pay, it would tell one person's pay), and so are EPF, SOCSO, EIS, SKBBK, PCB and HRDF of a company with one person on its payroll (or whose head count isn't known). Bills, the other statutory payments, claims, consultant fees and other payments are in it; the full figure, with pay and zakat, is on the Budget page.`,
     get: c => {
       if (!c.set_up) return { empty: c.empty, short: "Not set up" };
       return { u: "RM", n: c.bills_to_pay, head: money0(c.bills_to_pay), line: money(c.bills_to_pay), note: "everything still to pay except pay",
@@ -253,10 +255,11 @@ function ovRows(id, per, sqlTo, small) {
 // A large figure of 100,000,000 or more is drawn a size down, so it stays whole: a number is never broken across lines.
 const ovLong = s => /[0-9][0-9,]{9,}/.test(String(s)) ? " ov-long" : "";
 // Due and overdue's figures: what is overdue large, what is due in the next days under it, and what the amounts leave out.
-// Overdue payments with no amount to show (all pay or zakat) give their count as the large text, never RM 0.
+// Overdue payments with no amount to show (all pay, zakat or a one-person payroll's statutory) give their count as the large text, never RM 0.
 function ovDueFigs(H) {
   const over = ovAmounts(H.over), big = a => `<b class="ov-big bad${ovLong(a)}">${esc(a)}</b>`;
-  const left = [H.payN && plural(H.payN, "pay payment"), H.zakatN && plural(H.zakatN, "zakat payment")].filter(Boolean);
+  const left = [H.payN && plural(H.payN, "pay payment"), H.zakatN && plural(H.zakatN, "zakat payment"),
+    H.personN && `${plural(H.personN, "statutory payment")} of a one-person payroll`].filter(Boolean);
   return `<div>${H.n ? `<span class="ov-over">${H.n} overdue</span>${(over.length ? over : [plural(H.n, "payment")]).map(big).join("")}` : `<b class="ov-mid">Nothing overdue</b>`}</div>
     <div><span class="ov-lbl">${H.n2 ? `${H.n2} due in the next ${H.days} days` : `nothing due in the next ${H.days} days`}</span>${H.n2 ? ovAmounts(H.due).map(a => `<b class="ov-mid">${esc(a)}</b>`).join("") : ""}</div>
     ${left.length ? `<span class="ov-fine">Amounts leave out ${left.join(" and ")}.</span>` : ""}`;

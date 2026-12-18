@@ -74,6 +74,10 @@ M = "2026-10"
 write("no monthly checklist", ("DELETE FROM checklist_terms WHERE item_id IN (SELECT id FROM checklist_items WHERE entity_id = ?)", (EXS,)),
       ("DELETE FROM checklist_items WHERE entity_id = ?", (EXS,)))
 j("post", "/api/months/open", json={"entity_id": EXS, "month": M})
+# two salaried people on the payroll (staff records): the KWSP amount is not one person's deductions, so it shows (a
+# one-person company's doesn't: owner, 18 December, one_person_statutory_test)
+write("two salaried people", *[("INSERT INTO payees (entity_id, name, category, desc_template, active) VALUES (?, ?, 'salary', 'Salary', 1)",
+                                (EXS, n)) for n in ("Sample staff one", "Sample staff two")])
 CHART = [("100-0000", "SHARE CAPITAL", "equity", "CP"), ("150-0000", "RETAINED EARNINGS", "equity", "RE"),
          ("310-1000", "BANK-EXAMPLE 0001", "asset", "CA"), ("420-1001", "EPF - PAYABLE", "liability", "CL"),
          ("700-0000", "SALARY - EXAMPLE", "expense", "EP")]

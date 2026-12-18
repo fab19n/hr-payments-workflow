@@ -470,6 +470,7 @@ function rvMine(l) {
       ${sqlTodo(V.d.summary) ? `<div class="note bk-sqlnote">If it belongs in the books, enter it in SQL Account too. This only explains the line here.</div>` : ""}` : "";
   return `<div class="row" style="gap:6px"><span class="pill warn">To explain</span>
     <button class="ghost small" id="br-more-${l.id}" data-explain="${l.id}" ${locked ? "disabled" : ""}>More options</button></div>
+    ${l.filed_match ? `<div class="note bk-filed">${esc(l.filed_match)}</div>` : ""}
     <select data-rv-choice="${l.id}" aria-label="What this bank line is" ${locked ? "disabled" : ""}>${opts}</select>${extra}`;
 }
 

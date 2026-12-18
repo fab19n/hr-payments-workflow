@@ -229,6 +229,17 @@ FAKE = [{"kind": "zakat", "label": "Zakat", "payable_code": "420-1006", "month":
          "due": "2026-05-15", "text": "Zakat for April 2026 wasn't paid by 15 May 2026."},
         {"kind": "epf", "label": "EPF (KWSP)", "payable_code": "420-1001", "month": "2026-04", "status": "short", "difference_sen": -12345,
          "due": "2026-05-15", "text": "EPF (KWSP) for April 2026: RM 123.45 less was paid than was taken off the salaries."}]
+# QSA: two people on the payroll each month (a made-up payroll check, written as seed data), so its EPF, SOCSO and PCB are
+# not one person's deductions and their amounts show (a one-person company's don't: owner, 18 December,
+# one_person_statutory_test)
+with db.connect() as _r:
+    _r.arm("seed", "test: two people on the payroll")
+    for _m in [f"2026-{i:02d}" for i in range(1, 13)]:
+        _r.execute("""INSERT INTO payroll_checks (entity_id, month, filename, checked_at, workbook_month, to_fix, to_check, notes,
+                      to_pay_sen, report) VALUES (?, ?, 'sample.xlsx', ?, ?, 0, 0, 0, 0, ?)""",
+                   (QSA, _m, db.now(), _m, json.dumps({"pay": {"people": [{"name": "One"}, {"name": "Two"}]}})))
+    _r.commit()
+    _r.disarm()
 real_next = statutory.next_up
 statutory.next_up = lambda con, eid, today: [dict(x) for x in FAKE]
 try:

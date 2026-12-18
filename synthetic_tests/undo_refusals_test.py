@@ -318,7 +318,7 @@ n = len(q("SELECT * FROM undo_offers"))
 r = j("post", f"/api/setup/restore/{row}", json={"preview": True})
 check("a preview gives no undo key and leaves no offer", r.get("preview") is True and "undo" not in r and len(q("SELECT * FROM undo_offers")) == n, r)
 r = call("patch", f"/api/payments/{pid}", json={"amount": 75})
-check("a payment's amount saved offers no Undo (it moves bank lines and figures)", r.status_code == 200 and "undo" not in r.get_json(), r.get_json())
+check("a payment's amount saved offers its Undo, put back row by row (batch 7 C2)", r.status_code == 200 and "undo" in r.get_json(), r.get_json())
 n = len(q("SELECT * FROM undo_offers"))
 r = j("patch", f"/api/payments/{pid}", json={"notes": q("SELECT notes FROM payments WHERE id = ?", (pid,))[0]["notes"]})
 check("a Details save that changed nothing on the server (another tab saved the same) offers no Undo and leaves no offer",

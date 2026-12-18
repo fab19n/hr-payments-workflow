@@ -564,6 +564,13 @@ sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&des
        f"&due_date=2028-02-20&amount=")
 check("...nor an earlier zakat payment's", sg["mode"] == "split" and all(x["debit"] is None and x["credit"] is None for x in sg["lines"])
       and "112.5" not in json.dumps(sg), sg)
+# a company with one person on its payroll, or none known (no payroll check, no salaried recurring payment here): its EPF is
+# that person's deductions, so its figures don't show either (owner, 18 December; one_person_statutory_test)
+add("EPF made up for staff", f"{PZ}-15", 987.65, entry=SPLIT(("2100-01", 987.65), ("3100-001", None, 987.65)))
+sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=EPF%20made%20up%20for%20staff&account_id={MAIN}"
+       f"&due_date=2028-02-15&amount=")
+check("...nor an earlier EPF payment's where the head count isn't known", sg["mode"] == "split" and sg.get("amounts_hidden") is True
+      and all(x["debit"] is None and x["credit"] is None for x in sg["lines"]) and "987.65" not in json.dumps(sg), sg)
 sg = j("get", f"/api/entry/suggest?entity={EXA}&category=other&direction=out&description=Internet%20bill&account_id={MAIN}&due_date=2028-02-20&amount=")
 check("...other payments' figures still show", sg.get("amounts_hidden") is False and sg["lines"][0]["debit"] is not None, sg)
 from hrp.app import quiet_search  # noqa: E402

@@ -154,11 +154,15 @@ async function budgetDraw(page, main) {
     return true;
   };
   const eid = d.entity.id, month = d.month;
+  // A line saved, added, linked or deleted offers Undo in its message (batch 7 C2); after it the lines are read again, as after a change.
+  const lineUndo = r => undoOffer(r, () => savedPart(shown, async () => { await refresh(); }));
+  const lineSaved = (words, r) => { const u = lineUndo(r); if (words || u.undo) toast(words || "Line saved", false, u); };
   const header = body => api("/api/budget/header", { json: { entity_id: eid, month, ...body } });
   // A line in Delete line's list: its amount, or "no amount set" for a line with none (review R50: never RM 0.00, which looks safe).
   const delItem = x => ({ glyph: "trash", tone: "muted", text: `${x.description || "New line"} · ${x.amount == null ? "no amount set" : money(x.amount, x.currency)}` });
   const remove = async (ids, title, text, list) => (await ask(text, { title, yes: ids.length === 1 ? "Delete line" : `Delete ${ids.length} lines`, no: "Cancel", danger: true, tone: "bad", glyph: "trash",
-    list, note: "The payments themselves are not changed. Each deleted line keeps its History." })) && change(() => api("/api/budget/lines/delete", { json: { ids } }));
+    list, note: "The payments themselves are not changed. Each deleted line keeps its History." })) && change(() => api("/api/budget/lines/delete", { json: { ids } }),
+    null, r => lineSaved(ids.length === 1 ? "Line deleted" : `${ids.length} lines deleted`, r));
   let opener = null, saving = false;
   // A button that saves is pressed once: pressed again while its save is under way (a double click), nothing more is sent.
   // The page drawn again replaces it; one left on show (refused, or Cancel in a question) can be pressed again.
@@ -274,7 +278,7 @@ async function budgetDraw(page, main) {
       if (Number.isNaN(n) || n < 0) return markField(t.id, "Enter an amount such as 10,000.00");
       markField(t.id, ""); v = n;
     }
-    change(() => api(`/api/budget/lines/${tr.dataset.line}`, { method: "PATCH", json: { [t.dataset.f]: v } }));
+    change(() => api(`/api/budget/lines/${tr.dataset.line}`, { method: "PATCH", json: { [t.dataset.f]: v } }), null, r => lineSaved(null, r));
   });
   box.addEventListener("focusout", e => {
     // The date box left empty: a date is needed, so the last one is put back and nothing is saved or read again. Only on leaving
@@ -316,29 +320,29 @@ async function budgetDraw(page, main) {
     if (ds.add) return once(t, () => change(() => api("/api/budget/lines", { json: { entity_id: eid, month, currency: ds.add } }),
       r => { BUD.shown[ds.add] = Math.max(BUD.shown[ds.add] ?? BUD_STEP, d.lines.filter(x => x.currency === ds.add).length); draw();
         document.querySelector?.(`tr[data-line="${r.result}"] [data-f="description"]`)?.focus(); },
-      () => toast("Line added. Describe it and set its amount.")));  // said also with the page left, or read again, before the answer
+      r => lineSaved("Line added. Describe it and set its amount.", r)));  // said also with the page left, or read again, before the answer
     if (ds.clearCarried) {  // only the two figures shown on the budget change: no total does
       // The page drawn again takes the note, and the Clear pressed in it, away: the focus goes to the line's Gross box, as after Add
       // and the Paid toggle, whether the Clear was saved or refused (a button still there, the page not drawn again, keeps it).
       const focusGross = () => document.querySelector?.(`#bl-g-${ds.clearCarried}`)?.focus?.({ preventScroll: true });
       return change(() => api(`/api/budget/lines/${ds.clearCarried}`, { method: "PATCH", json: { clear_carried: true } }), focusGross,
-        () => toast("Gross and Allowance cleared")).then(saved => { if (!saved && t.isConnected === false) focusGross(); });
+        r => lineSaved("Gross and Allowance cleared", r)).then(saved => { if (!saved && t.isConnected === false) focusGross(); });
     }
-    if (ds.addPayment) return once(t, () => change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, () => toast("Added to the budget")));
+    if (ds.addPayment) return once(t, () => change(() => api("/api/budget/lines", { json: { entity_id: eid, month, payment_id: +ds.addPayment } }), null, r => lineSaved("Added to the budget", r)));
     if (ds.budLink) {  // the pair the warning names, linked only while the line is still on no payment
       const [lid, pid] = ds.budLink.split(":");
       return once(t, () => change(() => api(`/api/budget/lines/${lid}`, { method: "PATCH", json: { payment_id: +pid, if_unlinked: true } }), null,
-        () => toast("Linked: the payment is counted once, through the line.")));
+        r => lineSaved("Linked: the payment is counted once, through the line.", r)));
     }
     if (ds.del) {
       const x = d.lines.find(l => l.id === +ds.del);
-      return remove([+ds.del], "Delete this line?", "The line comes out of the budget. This cannot be undone here.", x ? [delItem(x)] : []);
+      return remove([+ds.del], "Delete this line?", "The line comes out of the budget.", x ? [delItem(x)] : []);
     }
     if (t.id === "bud-delsel") {
       const gone = d.lines.filter(x => BUD.sel.has(x.id) && BUD.visible.has(x.id)), ids = gone.map(x => x.id);  // only lines shown
       if (!ids.length) return;
       return remove(ids, ids.length === 1 ? "Delete this line?" : `Delete ${ids.length} lines?`,
-        ids.length === 1 ? "The line comes out of the budget. This cannot be undone here." : `These ${ids.length} lines come out of the budget. This cannot be undone here.`,
+        ids.length === 1 ? "The line comes out of the budget." : `These ${ids.length} lines come out of the budget.`,
         gone.map(delItem));
     }
   });

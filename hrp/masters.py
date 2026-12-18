@@ -1119,7 +1119,17 @@ def update(con, kind, rid, fields, quiet=False):
     if not quiet:
         db.log(con, f"Changed {s['label'].lower()} {rec[s['name_field']]}: {named}")
     rulebook.forget(con)
-    return notes(con, kind, {**rec, **vals})
+    out = notes(con, kind, {**rec, **vals})
+    if kind == "accounts" and str(vals.get("gl_code") or "").strip() and \
+            str(vals["gl_code"]).strip().upper() != str(rec.get("gl_code") or "").strip().upper():
+        # The code gives the payments waiting for their bank line theirs (acctlines' triggers), but a filed month's are
+        # left waiting until it is reopened (batch 7 A4): said, so the owner knows.
+        from . import acctlines
+        left = acctlines.filed_waiting(con, rid)
+        if left:
+            out.append(f"{left} payment{'s' if left > 1 else ''} in filed months left: they get their bank line when the month "
+                       "is reopened.")
+    return out
 
 
 ORDER_CHANGED = "These rules, or their order, have changed since this list was read."

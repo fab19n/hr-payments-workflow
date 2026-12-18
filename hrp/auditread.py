@@ -546,6 +546,26 @@ def _logged_backup(con, upto=None, after_second=None):
             "size": None, "copied_to": None, "copy_failed": None, "from_log": True}
 
 
+def backup_missing(b):
+    """Whether a backup (last_backup's) is known to be gone: the trail recorded it, it was never copied to a backup folder,
+    and its file is no longer in the backups folder on this PC, or is there with nothing in it (review R28; owner, 18
+    December). Next up's rule 13 then counts it as no backup, and the Backup page says it is gone. A backup known only from
+    the activity log (no trail entry: made before the trail recorded backups) isn't judged. Only a name is looked up in the
+    backups folder, never a path."""
+    from pathlib import Path
+    from .config import BACKUP_DIR
+    if not b or b.get("entry") is None or b.get("copied_to"):
+        return False
+    name = b.get("file") or ""
+    if not name or Path(name).name != name:
+        return True
+    try:
+        f = BACKUP_DIR / name
+        return not f.is_file() or f.stat().st_size <= 0
+    except OSError:
+        return True
+
+
 def backups(con, limit=BACKUPS_SHOWN):
     """The backups made, as the audit trail recorded each (app.backup's event): {recent: the newest first, at most limit,
     each {at, entry, file, encrypted, size, copied_to, copy_failed}; last: the newest of either kind (last_backup: with

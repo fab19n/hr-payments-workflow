@@ -512,19 +512,38 @@ def _budget_totals(c, eid, month, as_at):
     return _budget(c, eid, month, as_at)[2]
 
 
-def _budget_call(fn):
-    """Runs a change to a stored budget; what it refuses comes back as a plain message."""
+def _budget_call(fn, offer=None):
+    """Runs a change to a stored budget; what it refuses comes back as a plain message. offer(c, out): offers its Undo once
+    it is made (a budget line saved, batch 7 C2), given back with the reply."""
     c = con()
     try:
         out = fn(c)
+        if offer:
+            offer(c, out)
     except LookupError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), 404)
     except ValueError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x))
     c.commit()
-    return jsonify({"ok": True, "result": out})
+    return jsonify({"ok": True, "result": out, **_undo_key(c)})
+
+
+def _offer_lines(lids, name=None):
+    """The Undo of a budget line save (batch 7 C2): every row it wrote put back (undo.py, budget.line). lids: the lines saved,
+    or a function of the change's result giving them."""
+    def offer(c, out):
+        ids = lids(out) if callable(lids) else lids
+        rows_ = [c.execute("SELECT id, entity_id, description FROM budget_lines WHERE id = ?", (i,)).fetchone() for i in ids or []]
+        eid = next((r["entity_id"] for r in rows_ if r), None)
+        one = [r for r in rows_ if r]
+        label = name or (f"The budget line {one[0]['description']}" if len(ids or []) == 1 and one and one[0]["description"]
+                         else "The budget line" if len(ids or []) == 1 else "The budget lines")
+        undo.offer(c, "budget.line", [{"tbl": "budget_lines", "key": i, "entity_id": eid, "name": label} for i in ids or []], eid)
+    return offer
 
 
 def _body():
@@ -568,7 +587,7 @@ def budget_delete():
 def budget_add_line():
     b = _body()
     eid, month = _budget_key(b)
-    return _budget_call(lambda c: stored.add_line(c, eid, month, b))
+    return _budget_call(lambda c: stored.add_line(c, eid, month, b), _offer_lines(lambda lid: [lid]))
 
 
 @app.post("/api/budget/lines/delete")
@@ -576,17 +595,25 @@ def budget_delete_lines():
     ids = _body().get("ids")
     if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
         return err("Choose the lines to delete.")
-    return _budget_call(lambda c: stored.delete_lines(c, ids))
+    return _budget_call(lambda c: stored.delete_lines(c, ids), _deleted_lines(ids))
+
+
+def _deleted_lines(ids):
+    """The Undo of budget lines deleted (batch 7 C2): named before they go, offered once they are gone."""
+    def offer(c, out):
+        n = len(ids)
+        _offer_lines(ids, "The budget line" if n == 1 else f"The {n} budget lines")(c, out)
+    return offer
 
 
 @app.patch("/api/budget/lines/<int:lid>")
 def budget_update_line(lid):
-    return _budget_call(lambda c: stored.update_line(c, lid, _body()))
+    return _budget_call(lambda c: stored.update_line(c, lid, _body()), _offer_lines([lid]))
 
 
 @app.delete("/api/budget/lines/<int:lid>")
 def budget_delete_line(lid):
-    return _budget_call(lambda c: stored.delete_lines(c, [lid]))
+    return _budget_call(lambda c: stored.delete_lines(c, [lid]), _deleted_lines([lid]))
 
 
 @app.get("/api/overview")
@@ -752,6 +779,10 @@ def close_month():
     if not b.get("closed") and was:
         c.execute("UPDATE months SET closed_at = NULL WHERE entity_id = ? AND month = ?", (e["id"], month))
         db.log(c, f"Reopened {label} (filed {db.day_label(was[:10])})" + ("; the audit pack item stays ticked" if ticked else ""))
+        # The payments whose bank line waited while the month was filed get it now (batch 7 A4).
+        made = acctlines.fill_reopened(c, e["id"], month)
+        if made:
+            db.log(c, f"Made the bank's account line of {made} payment{'s' if made > 1 else ''} of {label}, left waiting while it was filed")
     c.commit()
     return jsonify({"closed_at": db.closed_at(c, e["id"], month), "pack_ticked": ticked})
 
@@ -810,8 +841,9 @@ def tidy_months():
     c.executemany("DELETE FROM tasks WHERE id = ?", [(i,) for i in tasks])
     db.log(c, f"Tidied up the months before {db.month_label(e['first_month'])} for {e['code']}: removed {len(pays)} payments "
               f"and {len(tasks)} checklist items nothing was recorded on")
+    undo.offer(c, "months.tidied", [{"tbl": "payments", "key": 0, "entity_id": e["id"], "name": f"What Tidy up removed for {e['code']}"}], e["id"])
     c.commit()
-    return jsonify({"payments": len(pays), "tasks": len(tasks)})
+    return jsonify({"payments": len(pays), "tasks": len(tasks), **_undo_key(c)})
 
 
 @app.post("/api/tasks/<int:tid>")
@@ -895,6 +927,19 @@ def _refuse_filed_changes(c, was):
             refuse_filed_payment(c, p, "removed")
         elif {**dict(now_), "amount_from_sql": p["amount_from_sql"]} != p:  # the app's own note of where the amount is from
             refuse_filed_payment(c, p, "changed")
+
+
+def _filed_month_of(c, e, pid):
+    """The month of payment pid when it is marked as filed for e, a company kept in SQL Account (the payment is read
+    only until it is reopened, as refuse_filed_payment says), else None."""
+    p = c.execute("SELECT month FROM payments WHERE id = ?", (pid,)).fetchone() if pid else None
+    return p["month"] if p and e["uses_sql"] and db.closed_at(c, e["id"], p["month"]) else None
+
+
+def _filed_said(per, words):
+    """What an import or Create payments says of what it left in filed months (batch 7 A2, A3): per, {month: set of what
+    it left there}; words(n, month label): the sentence for one month. A list of {month, count, text}, oldest month first."""
+    return [{"month": m, "count": len(per[m]), "text": words(len(per[m]), db.month_label(m))} for m in sorted(per)]
 
 
 def pay_amount(v):
@@ -1090,15 +1135,15 @@ def entry_suggest():
     src, note, rows = got
     mode = acctlines.mode_of(rows)
     booked = next((r for r in rows if r["role"] == "booked"), None)
-    # An earlier pay or zakat payment's figures never show here: Add payment opens from the Overview too, which never shows a
+    # An earlier pay or zakat payment's figures, or a one-person company's EPF, SOCSO or PCB (budget.hides_amount), never show here: Add payment opens from the Overview too, which never shows a
     # pay or zakat amount. The accounts and where they came from are shown; the amounts are copied when the payment is saved.
     like = {"id": None, "entity_id": e["id"], "category": a.get("category") or "other", "month": due[:7],
             "description": a.get("description") or "", "payee_id": None}
     R = rulebook.get(c)
-    hide = stored.is_pay_payment(c, R, like) or stored.is_zakat_payment(c, like)
+    hide = stored.is_pay_payment(c, R, like) or stored.hides_amount(c, like)
     if not hide and came.get("payment_id"):
         x = c.execute("SELECT * FROM payments WHERE id = ?", (came["payment_id"],)).fetchone()
-        hide = bool(x and (stored.is_pay_payment(c, R, x) or stored.is_zakat_payment(c, x)))
+        hide = bool(x and (stored.is_pay_payment(c, R, x) or stored.hides_amount(c, x)))
     return jsonify({"mode": mode, "account": booked["account_code"] if booked else None, "description": booked["description"] if booked else None,
                     "lines": [{"code": r["account_code"], "description": r["description"], "debit": None if hide else r["debit"],
                                "credit": None if hide else r["credit"], "role": r["role"]} for r in rows],
@@ -1112,9 +1157,10 @@ def _undo_key(c):
     return {"undo": u} if u else {}
 
 
-# The fields of a payment whose change nothing else follows from: its Undo is offered (a change of amount, estimate, type or
-# bank account moves bank lines, figures and budget lines with it, so it is changed back by hand). The paid date counts when it
-# was typed in by hand or was empty before.
+# The fields of a payment whose change nothing else follows from: its Undo (payment.details) sets them back through the dialog's
+# own Save. The paid date counts when it was typed in by hand or was empty before. A change of amount, estimate, type, bank
+# account or another figure moves bank lines, figures and budget lines with it: its Undo (payment.changed, batch 7 C2) puts back
+# every row the Save wrote.
 PLAIN_FIELDS = ("bank_ref", "sql_ref", "einvoice_ref", "notes", "difference_note")
 
 
@@ -1138,6 +1184,8 @@ def update_payment(pid):
         undo.offer(c, "payment.details", ref, p["entity_id"])
     elif lined and not sets:
         undo.offer(c, "lines.saved", ref, p["entity_id"])
+    elif sets or lined:  # its amount, estimate, bank account, type or another figure (batch 7 C2): put back row by row
+        undo.offer(c, "payment.changed", ref, p["entity_id"])
     c.commit()
     return jsonify({"ok": True, **_undo_key(c)})
 
@@ -1313,13 +1361,16 @@ def delete_payment(pid):
 
 def _delete_payment(c, pid, why="Removed: Remove this payment"):
     """Removes payment pid as Remove this payment does (the caller commits): refused (masters.Refused) when it is gone or
-    has documents on it, and (recon.ReconError) when a signed-off month's lock holds it. Returns {unlinked, before_tracking,
+    has documents on it, and (recon.ReconError) when a signed-off month's lock holds it or its month is marked as filed,
+    for every company, paid or not (batch 7 A6, review R17). Returns {unlinked, before_tracking,
     lines, cancelled: the voucher number of ours it had, now cancelled for good, or None}. Used by the route and by the
     Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
     refuse_filed_payment(c, p, "removed")
+    if db.closed_at(c, p["entity_id"], p["month"]):  # a company kept here too: the filed month's budget and pack stay as filed
+        raise recon.Locked(f"{db.month_label(p['month'])} is filed: reopen it on the Monthly checklist first.")
     if c.execute("SELECT 1 FROM documents WHERE payment_id = ? AND replaced_by IS NULL AND removed_at IS NULL", (pid,)).fetchone():
         raise masters.Refused("This payment has documents attached, so it can't be removed. If it was added by mistake, remove its "
                               "documents first; the files are kept on this PC.")
@@ -1387,6 +1438,10 @@ def upload():
         if not same or old["replaced_by"] is not None or old["removed_at"] is not None:
             return err("The document to replace isn't a current document of this payment or checklist item, so nothing "
                        "was uploaded. Close this and try again from the document's own row.")
+        # Replacing takes the old document off as Remove does, so it is refused in a filed month as Remove is (batch 7 A5).
+        if db.closed_at(c, owner["entity_id"], owner["month"]):
+            return err(f"{db.month_label(owner['month'])} is filed: reopen it on the Monthly checklist to replace this "
+                       "document. Nothing was uploaded.", 409)
     try:
         did = store(c, entity=e, month=owner["month"], folder=folder, doc_type=doc_type, filename=f.filename, data=f.read(),
                     payment_id=pid, task_id=tid, note=request.form.get("note"))
@@ -1431,15 +1486,18 @@ INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/j
 @app.post("/api/documents/<int:did>/remove")
 def remove_document(did):
     """Takes a document off its payment or checklist item: it leaves the lists, the counts and the audit pack. The file
-    stays on disk, read-only, and its record stays, so what was filed can still be traced."""
+    stays on disk, read-only, and its record stays, so what was filed can still be traced. Refused while the month of its
+    payment or checklist item is marked as filed, for every company (batch 7 A5): its audit pack is filed with it."""
     c = con()
     d = c.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone() or abort(404)
     if not (d["payment_id"] or d["task_id"]):
         return err("Only a document uploaded to a payment or a checklist item can be removed.")
     if d["removed_at"] or d["replaced_by"]:
         return err("This document has already been removed or replaced.")
-    owner = (c.execute("SELECT description AS name, month FROM payments WHERE id = ?", (d["payment_id"],)) if d["payment_id"]
-             else c.execute("SELECT title AS name, month FROM tasks WHERE id = ?", (d["task_id"],))).fetchone()
+    owner = (c.execute("SELECT description AS name, month, entity_id FROM payments WHERE id = ?", (d["payment_id"],)) if d["payment_id"]
+             else c.execute("SELECT title AS name, month, entity_id FROM tasks WHERE id = ?", (d["task_id"],))).fetchone()
+    if owner and db.closed_at(c, owner["entity_id"], owner["month"]):
+        return err(f"{db.month_label(owner['month'])} is filed: reopen it on the Monthly checklist to remove this document.", 409)
     c.execute("UPDATE documents SET removed_at = ? WHERE id = ?", (db.now(), did))
     db.log(c, f"Removed {rulebook.get(c).doc_label(d['doc_type'])} '{d['original_name']}' from {owner['name']} "
               f"({owner['month']}); the file is kept")
@@ -1539,8 +1597,15 @@ def save_payee():
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
     changes += stored.fill_from_payee(c, old, new)  # gross and allowance onto its budget lines that have neither
+    _offer_payee(c, new)
     c.commit()
-    return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept})
+    return jsonify({"ok": True, "id": pid, "changes": changes, "kept": kept, **_undo_key(c)})
+
+
+def _offer_payee(c, p):
+    """The Undo of a recurring payment saved, stopped, used again or deleted, or of its salary advance (batch 7 C2): every row
+    the save wrote put back (undo.py, payee.saved), the months' payments it brought into line with it."""
+    undo.offer(c, "payee.saved", [{"tbl": "payees", "key": p["id"], "entity_id": p["entity_id"], "name": p["name"]}], p["entity_id"])
 
 
 def _payee(c, pid):
@@ -1576,8 +1641,9 @@ def _payee_active(pid, active):
     new = _payee(c, pid)
     changes, kept = db.sync_payee(c, old, new)
     changes += db.sync_reminders(c, new)
+    _offer_payee(c, new)
     c.commit()
-    return jsonify({"changes": changes, "kept": kept})
+    return jsonify({"changes": changes, "kept": kept, **_undo_key(c)})
 
 
 @app.post("/api/payees/<int:pid>/stop")
@@ -1604,8 +1670,9 @@ def payee_delete(pid):
         return err(f"Used by {masters._words(used)}, so it can't be deleted. Stop using it instead.", 409)
     c.execute("DELETE FROM payees WHERE id = ?", (pid,))
     db.log(c, f"Deleted recurring payment: {p['name']}")
+    _offer_payee(c, p)
     c.commit()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, **_undo_key(c)})
 
 
 def _advance_change(pid, write):
@@ -1621,8 +1688,9 @@ def _advance_change(pid, write):
         return err(str(x), x.status)
     changes, kept = db.sync_payee(c, p, p, was_plans=was)
     changes += db.sync_reminders(c, p)
+    _offer_payee(c, p)
     c.commit()
-    return jsonify({**(out or {}), "changes": changes, "kept": kept})
+    return jsonify({**(out or {}), "changes": changes, "kept": kept, **_undo_key(c)})
 
 
 def _advance_text(a):
@@ -1840,8 +1908,12 @@ def update_line(lid):
         c.rollback()
         return err(str(ex))
     now_ = c.execute("SELECT payment_id, status FROM statement_lines WHERE id = ?", (lid,)).fetchone()
-    if waiting and (now_["payment_id"] is not None or now_["status"] != "unmatched"):
+    explained = now_["payment_id"] is not None or now_["status"] != "unmatched"
+    if waiting and explained:
         undo.offer(c, "line.explained", [{"tbl": "statement_lines", "key": lid, "entity_id": l["entity_id"], "name": "The bank line"}],
+                   l["entity_id"])
+    elif explained:  # explained again (batch 7 C2): put back as it was explained before, row by row. Taken off to wait is the page's own Undo
+        undo.offer(c, "line.reexplained", [{"tbl": "statement_lines", "key": lid, "entity_id": l["entity_id"], "name": "The bank line"}],
                    l["entity_id"])
     c.commit()
     return jsonify({"ok": True, "removed": removed, **_undo_key(c)})
@@ -2661,6 +2733,7 @@ def sql_apply():
     sqlimport.propose(c, eid, recs)  # for the checklist task of journals and invoices
     added = linked = skipped = revived = 0
     touched, held = set(), []  # held: entries a lock kept from linking to their payment
+    filed = {}  # {month: payments of that filed month a voucher wasn't linked to} (batch 7 A2)
     einv_ready = myinvois.ready(c)
     can_supersede = sqlimport.supersede_ready(c)
     for r in recs:
@@ -2733,6 +2806,14 @@ def sql_apply():
         if pid and r["kind"] == "invoice":
             linked += 1  # the invoice is the receipt's sales invoice; nothing is added to its SQL ref (that is the OR's)
         elif pid:
+            # A payment of a month marked as filed is read only (batch 7 A2): SQL's entry is imported, not linked to it, so
+            # its paid date, SQL ref and amount stay as filed; the import says how many per month.
+            closed = _filed_month_of(c, e, pid)
+            if closed:
+                c.execute("UPDATE sql_entries SET payment_id = NULL, status = 'unlinked' WHERE id = ?", (cur.lastrowid,))
+                filed.setdefault(closed, set()).add(int(pid))
+                db.log(c, f"Imported SQL entry {r['doc_no']} not linked: {db.month_label(closed)} is filed for {e['code']}")
+                continue
             # A link that would change a signed-off month's books (the lock) isn't made: the entry is imported not
             # linked, for a person to link once the month is reopened, and the import says so.
             _, why = _held_by_lock(c, lambda: _add_sql_ref(c, pid, r["doc_no"], r["amount"], r.get("einvoice"), r["date"], cur.lastrowid), [pid])
@@ -2789,8 +2870,11 @@ def sql_apply():
     _pending_fetch.pop(b["token"], None)
     _pending_sql.pop(b["token"], None)
     _preview_made.pop(b["token"], None)
+    filed = _filed_said(filed, lambda n, m: f"{n} payment{'s' if n > 1 else ''} in filed {m} not linked: reopen the month, then link "
+                                            f"{'them' if n > 1 else 'it'} with Link on the SQL page")
     return jsonify({"added": added, "linked": linked, "skipped": skipped, "bank_lines_matched": matched,
                     "recon_changed": changed or [], **({"replaced": replaced} if replaced else {}), **({"held": held} if held else {}),
+                    **({"filed": filed} if filed else {}),
                     **({"changed_linked": waiting} if waiting else {}), **({"ledger": kept} if kept else {}), **({"myinvois": einv} if einv else {})})
 
 
@@ -3623,6 +3707,15 @@ def sql_create_all():
     created = linked = left = 0
     skipped, held, choose = [], [], []
     filed = _filed_pays(c)  # a payment of a filed month is read only: its link is held, as Link by hand refuses it
+    closed = {}  # {filed month: the entries left in it, not added or linked} (batch 7 A3)
+
+    def in_filed(s, pid=None):
+        """The filed month the entry would go into (its payment's, or the month a new payment from it is in), else None."""
+        m = _filed_month_of(c, e, pid) if pid else db.entry_month(e, s["description"], s["doc_date"])
+        if m and (pid or db.closed_at(c, eid, m)):
+            closed.setdefault(m, []).append(s["doc_no"])
+            return True
+        return False
 
     def link(s, pid):
         def run():
@@ -3638,6 +3731,8 @@ def sql_create_all():
         # A voucher already named on a payment (its number typed in the SQL ref box) is linked, not added again. One
         # whose link or new payment would change a signed-off month's books is left for a person (the lock), and said.
         if no in by_ref:
+            if in_filed(s, by_ref[no]["id"]):
+                continue
             _, why = link(s, by_ref[no]["id"])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
@@ -3652,12 +3747,16 @@ def sql_create_all():
             continue
         elif s["id"] in matches:
             pid = matches[s["id"]][0]
+            if in_filed(s, pid):
+                continue
             _, why = link(s, pid)
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
                 continue
             linked += 1
         else:
+            if in_filed(s):
+                continue
             _, why = _held_by_lock(c, lambda: [_payment_from_entry(c, s)], [])
             if why:
                 held.append({"doc_no": s["doc_no"], "why": why})
@@ -3666,12 +3765,16 @@ def sql_create_all():
         done.add(no)
     for h in held:
         db.log(c, f"Left SQL entry {h['doc_no']} not linked: {h['why']}")
+    for m, nos in sorted(closed.items()):
+        db.log(c, f"Left SQL entries in filed {db.month_label(m)} of {e['code']} not added or linked: {', '.join(nos)}")
     if choose:
         db.log(c, f"Left SQL entries for a person to choose their payment: {', '.join(x['doc_no'] for x in choose)}")
     matched = _rematch(c, eid)  # the new payments can now explain bank lines imported earlier
     c.commit()
+    closed = _filed_said(closed, lambda n, m: f"{n} SQL entr{'ies' if n > 1 else 'y'} in filed {m} not added or linked: reopen the "
+                                              "month, then Create payments again")
     return jsonify({"created": created, "linked": linked, "left": left, "corrections": skipped, "bank_lines_matched": matched,
-                    "choose": choose, **({"held": held} if held else {})})
+                    "choose": choose, **({"held": held} if held else {}), **({"filed": closed} if closed else {})})
 
 
 @app.post("/api/sql/entries/ignore")
@@ -4358,8 +4461,9 @@ def backup_status():
     days = (date.today() - date.fromisoformat(last["at"][:10])).days if last else None
     for x in b["recent"]:
         x["exists"] = _backup_on_pc(x["file"])
-    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged
-    gone = bool(last and last.get("entry") is not None and not _backup_on_pc(last.get("file")) and not last.get("copied_to"))
+    # a backup known only from the activity log (no trail entry: made before the trail recorded backups) isn't judged; an
+    # empty file counts as gone, as Next up has it (auditread.backup_missing, the one rule of the two)
+    gone = auditread.backup_missing(last)
     state = "never" if last is None else "gone" if gone else "today" if days <= 0 else "stale" if days >= every else "recent"
     return jsonify({**b, "state": state, "days": days, "every": every, "last_gone": gone, "data_dir": str(DATA_DIR),
                     "backup_dir": SETTINGS.get("backup_dir") or "", "voucher_note": vouchers.BACKUP_NAME,
@@ -4574,16 +4678,20 @@ def setup_required_save():
     changes, preview}: masters.required_save_many; preview makes the change, says what it would do and undoes it). Either
     is one change of the audit trail, with the reason sent."""
     b = _body()
+
+    def offered(c, out, eid):  # one Undo for the save (batch 7 C1)
+        undo.offer(c, "required.saved", [{"tbl": "required_sets", "key": 0, "entity_id": eid, "name": "Required documents"}], eid)
+        return out
     if "changes" in b:
         # Which company must be said as it is: a value read as none would change every company's documents.
         eid = b.get("entity_id")
         if "entity_id" not in b or not (eid is None or type(eid) is int):
             return err("Say which company the change is for, or every company.")
-        return _setup_call(lambda c: {"ok": True, "affected": masters.required_save_many(c, eid, b.get("from_month"), b.get("changes"))},
+        return _setup_call(lambda c: offered(c, {"ok": True, "affected": masters.required_save_many(c, eid, b.get("from_month"), b.get("changes"))}, eid),
                            preview=b.get("preview") is True)
     eid = b.get("entity_id") if isinstance(b.get("entity_id"), int) and not isinstance(b.get("entity_id"), bool) else None
-    return _setup_call(lambda c: {"ok": True, "affected": masters.required_save(
-        c, b.get("payment_type"), eid, b.get("docs"), b.get("from_month"))})
+    return _setup_call(lambda c: offered(c, {"ok": True, "affected": masters.required_save(
+        c, b.get("payment_type"), eid, b.get("docs"), b.get("from_month"))}, eid))
 
 
 @app.get("/api/setup/checklist")
@@ -4604,6 +4712,12 @@ def setup_checklist_save():
         if it:  # an item deleted: its Undo puts it back (restore.put_back), as Show deleted does
             undo.offer(c, "setup.deleted", [{"tbl": "checklist_items", "key": it["id"], "entity_id": it["entity_id"], "name": f"Checklist item {it['name']}"}],
                        it["entity_id"])
+        elif b.get("action") != "delete":  # added, changed, stopped, used again, copied or started (batch 7 C1)
+            eid = b.get("entity_id")
+            now = c.execute("SELECT name FROM checklist_items WHERE id = ?", (out["item_id"],)).fetchone() if out.get("item_id") else None
+            code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+            undo.offer(c, "checklist.saved", [{"tbl": "checklist_items", "key": out.get("item_id") or 0, "entity_id": eid,
+                                               "name": f"Checklist item {now[0]}" if now else f"The checklist of {code[0] if code else 'the company'}"}], eid)
         return out
     return _setup_call(run, preview=b.get("preview") is True)
 
@@ -4624,6 +4738,10 @@ def setup_reminders_save():
         out = monthly.reminders_save(c, b)
         if p:  # a reminder deleted: its Undo puts it back (restore.put_back)
             undo.offer(c, "setup.deleted", [{"tbl": "people_tasks", "key": p["id"], "entity_id": None, "name": f"Reminder {p['key']}"}])
+        elif b.get("action") != "delete" and out.get("id"):  # added, changed, stopped or used again (batch 7 C1)
+            now = c.execute("SELECT key FROM people_tasks WHERE id = ?", (out["id"],)).fetchone()
+            undo.offer(c, "reminders.saved", [{"tbl": "people_tasks", "key": out["id"], "entity_id": None,
+                                               "name": f"Reminder {now[0]}" if now else "The reminder"}])
         return out
     return _setup_call(run, preview=b.get("preview") is True)
 
@@ -4645,7 +4763,7 @@ def undo_change():
         n = c.execute("SELECT t.id FROM audit_row r JOIN audit_tx t ON t.token = r.token WHERE r.tbl = 'undo' AND r.op = 'event' "
                       "AND r.row_key = (SELECT token FROM undo_offers WHERE id = ?)", (ids[0],)).fetchone()
         entry = n[0] if n else None
-        return {"ok": True, "entry": entry, "words": undo.words(out, entry), "gone": out["kind"] in undo.TAKEN_OFF,
+        return {"ok": True, "entry": entry, "words": undo.words(out, entry), "gone": out["kind"] in undo.TAKEN_OFF or bool(out.get("taken_off")),
                 **({"removed": out["removed"]} if out.get("removed") else {})}
     try:
         return _setup_call(lambda c: undo.apply(c, ids), books=books, after=after)
@@ -4694,7 +4812,15 @@ def setup_order(kind):
 @app.post("/api/setup/<kind>/paste")
 def setup_paste(kind):
     b = _body()
-    return _setup_call(lambda c: partybook.paste(c, kind, b), preview=b.get("preview") is True)
+
+    def run(c):
+        out = partybook.paste(c, kind, b)
+        if kind in partybook.HEADINGS:  # one Undo for the whole list (batch 7 C1): what it added deleted, what it changed saved back
+            s = masters.spec(kind)
+            eid = None if kind == "parties" and b.get("scope") == "all" else b.get("entity_id")
+            undo.offer(c, "setup.pasted", [{"tbl": s["table"], "key": 0, "entity_id": eid, "name": f"The pasted {s['plural']}"}], eid)
+        return out
+    return _setup_call(run, preview=b.get("preview") is True)
 
 
 @app.get("/api/setup/types")
@@ -4991,11 +5117,19 @@ def setup_image(rid, which):
     e = entity(c, rid)
     try:
         invoicepdf.store_image(c, e, which, f.filename, f.read())
+        _offer_image(c, e, which)
     except invoicepdf.InvoiceError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), x.status)
     c.commit()
-    return jsonify(_print_settings(c, entity(c, rid)))
+    return jsonify({**_print_settings(c, entity(c, rid)), **_undo_key(c)})
+
+
+def _offer_image(c, e, which):
+    """The Undo of a logo or signature uploaded or taken off (batch 7 C1): the company's image as it was (the files stay)."""
+    undo.offer(c, "image.saved", [{"tbl": "entities", "key": e["id"], "entity_id": e["id"],
+                                   "name": f"The {which} on {e['code']}'s invoices"}], e["id"])
 
 
 @app.delete("/api/setup/entities/<int:rid>/image/<which>")
@@ -5005,11 +5139,13 @@ def setup_image_remove(rid, which):
     e = entity(c, rid)
     try:
         invoicepdf.clear_image(c, e, which)
+        _offer_image(c, e, which)
     except invoicepdf.InvoiceError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), x.status)
     c.commit()
-    return jsonify(_print_settings(c, entity(c, rid)))
+    return jsonify({**_print_settings(c, entity(c, rid)), **_undo_key(c)})
 
 
 @app.get("/api/setup/entities/<int:rid>/sql-names")
@@ -5029,11 +5165,13 @@ def setup_sql_name_remove(rid, nid):
     entity(c, rid)
     try:
         name = sqlfetch.forget(c, rid, nid)
+        undo.offer(c, "names.removed", [{"tbl": "sql_company_names", "key": nid, "entity_id": rid, "name": f"The printed company name \"{name}\""}], rid)
     except sqlfetch.FetchError as ex:
         c.rollback()
+        undo.forget(c)
         return err(str(ex))
     c.commit()
-    return jsonify({"removed": name, "ready": sqlfetch.names_ready(c), "names": sqlfetch.names_of(c, rid)})
+    return jsonify({"removed": name, "ready": sqlfetch.names_ready(c), "names": sqlfetch.names_of(c, rid), **_undo_key(c)})
 
 
 @app.get("/api/audit/status")
