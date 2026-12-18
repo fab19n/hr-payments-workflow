@@ -58,12 +58,12 @@ function partiesPaint() {
   body.innerHTML = P.party ? partyHtml(P.data) : partiesHtml(P.data);
 }
 
-// No balances: a company kept here with nothing posted in its books (the Overview's two cards read the same).
+// No balances: a company kept here with nothing posted in its books (the Overview's two cards read the same). Books for a
+// company kept here come later (review R54): it says so plainly, with no button to Sales or Purchases, which aren't built yet.
 function ptNoBalances(e) {
   return `<section class="state" aria-labelledby="bp-nb-h">${stPlate("users", "mute")}<h2 id="bp-nb-h">No balances</h2>
-    <p>${esc(e.name)} is kept here, and nothing is posted in its books yet, so no customer owes it anything and it owes no supplier. Balances start with the first invoice or receipt posted here.</p>
-    <div class="state-actions"><a class="btn" href="${esc(menuHref(MENU_BY_PAGE["accounting/sales"]))}">Sales and Purchases</a>
-      <button type="button" class="ghost" data-pt-setup="parties">Customers and suppliers in Setup</button></div></section>`;
+    <p>${esc(e.name)} is kept here. Books for a company kept here come later, with the Sales and Purchases pages, which aren't built yet: until then no customer's or supplier's balance is kept for it. Its customers and suppliers can be entered in Setup meanwhile.</p>
+    <div class="state-actions"><button type="button" class="ghost" data-pt-setup="parties">Customers and suppliers in Setup</button></div></section>`;
 }
 
 // The list: the side's control accounts, each with its codes (25 at a time), totals and the check against the trial balance.

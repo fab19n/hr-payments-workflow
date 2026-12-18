@@ -42,6 +42,10 @@ FIFO_NOTE = ("SQL's exports don't say which receipt or payment settled which inv
              "or journal is taken to settle the oldest invoice still open first. SQL's exports carry no due dates either, "
              "so invoices are aged by their own date: current is within 30 days of it. An opening balance with no invoices "
              "kept behind it is aged as brought forward.")
+# The same rule for a company kept here (review R54): no SQL in its words.
+HERE_NOTE = ("Each receipt, payment, credit note or journal is taken to settle the oldest invoice still open first, and "
+             "invoices are aged by their own date: current is within 30 days of it. An opening balance with no invoices "
+             "kept behind it is aged as brought forward.")
 SIDE_WORDS = {"customers": ("customer", "customers", "received"), "suppliers": ("supplier", "suppliers", "paid")}
 
 
@@ -366,7 +370,8 @@ def balances(con, eid, d_from=None, d_to=None, side=None, age_at=None):
         notes.append(f"Not in Setup › Customers and suppliers, so named from the chart or the name SQL printed: {', '.join(unnamed)}.")
     notes += books._coverage_notes(con, B, d_from, d_to)
     return {"from": d_from, "to": d_to, "aged_at": age_at or d_to, "sides": list(sides), "controls": controls, "ties": ties, "text": text,
-            "ageing_note": FIFO_NOTE, "buckets": [{"key": b, "words": BUCKET_WORDS[b]} for b in BUCKETS], "notes": notes}
+            "ageing_note": FIFO_NOTE if B.uses_sql else HERE_NOTE, "buckets": [{"key": b, "words": BUCKET_WORDS[b]} for b in BUCKETS],
+            "notes": notes}
 
 
 OVERDUE = ("d31_60", "d61_90", "over_90")  # older than 30 days (the Overview's Customers overdue, slice 1)
@@ -486,5 +491,5 @@ def statement(con, eid, code, d_from=None, d_to=None):
     return {"code": code, "name": name, "name_from": name_from, "control": ctl, "control_name": P.name(ctl)[0], "side": side,
             "from": d_from, "to": d_to, "opening_sen": opening, "closing_sen": closing,
             "owed_sen": None if closing is None else sign * closing, "credit": bool(ag and ag["credit"]), "rows": rows,
-            "open_items": ag["items"] if ag else [], "ageing": ag["ageing"] if ag else None, "ageing_note": FIFO_NOTE,
+            "open_items": ag["items"] if ag else [], "ageing": ag["ageing"] if ag else None, "ageing_note": FIFO_NOTE if P.B.uses_sql else HERE_NOTE,
             "buckets": [{"key": b, "words": BUCKET_WORDS[b]} for b in BUCKETS], "notes": notes}

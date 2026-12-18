@@ -71,12 +71,13 @@ function bkDatesBack(from, to) { const f = $("#bk-from"), t = $("#bk-to"); if (f
 const bkFailHtml = (e, body = BK_FAIL) => e && e.status && e.status < 500
   ? `<section class="banner warn" role="alert">${icon("alert")}<span>${esc(e.message)}</span></section>`
   : errorState({ title: "Couldn't load this page", body: [e?.message, body].filter(Boolean).join(" "), nothingChanged: false, detail: e?.message || "" });
-// No books yet: a company kept here with nothing posted (the Overview's Profit or loss card says the same).
+// No books yet: a company kept here with nothing posted (the Overview's Profit or loss card says the same). Books for a
+// company kept here come later (review R54): it says so plainly, with no button to Journals, Sales or Purchases, which
+// aren't built yet; its bank statements are kept on Bank and reconciliation meanwhile.
 function bkNoBooks(e) {
   return `<section class="state bk-nobooks" aria-labelledby="bk-nb-h">${stPlate("books", "mute")}<h2 id="bk-nb-h">No books yet</h2>
-    <p>${esc(e.name)} is kept here, so its books are what is posted in this app. Nothing is posted yet: the first payment voucher, official receipt or journal starts them, and the trial balance, ledger and statements fill in from there.</p>
-    <div class="state-actions"><a class="btn" href="${esc(menuHref(MENU_BY_PAGE["accounting/bank"]))}">${icon("bank")}Book a statement line</a>
-      <a class="ghost" href="${esc(menuHref(MENU_BY_PAGE["accounting/journals"]))}">Opening balances in Journals</a></div></section>`;
+    <p>${esc(e.name)} is kept here. Books for a company kept here come later, with the Sales, Purchases and Journals pages, which aren't built yet: until then there is no trial balance, ledger or statement for it. Its payments and bank statements are kept on the Payments register and Bank and reconciliation meanwhile.</p>
+    <div class="state-actions"><a class="ghost" href="${esc(menuHref(MENU_BY_PAGE["accounting/bank"]))}">${icon("bank")}Bank and reconciliation</a></div></section>`;
 }
 // A document's lines, opened under its row (the document pop-up): the same view as on the SQL page.
 async function bkDocLoad(no) {
