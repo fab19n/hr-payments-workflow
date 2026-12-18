@@ -1448,15 +1448,18 @@ INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/j
 @app.post("/api/documents/<int:did>/remove")
 def remove_document(did):
     """Takes a document off its payment or checklist item: it leaves the lists, the counts and the audit pack. The file
-    stays on disk, read-only, and its record stays, so what was filed can still be traced."""
+    stays on disk, read-only, and its record stays, so what was filed can still be traced. Refused while the month of its
+    payment or checklist item is marked as filed, for every company (batch 7 A5): its audit pack is filed with it."""
     c = con()
     d = c.execute("SELECT * FROM documents WHERE id = ?", (did,)).fetchone() or abort(404)
     if not (d["payment_id"] or d["task_id"]):
         return err("Only a document uploaded to a payment or a checklist item can be removed.")
     if d["removed_at"] or d["replaced_by"]:
         return err("This document has already been removed or replaced.")
-    owner = (c.execute("SELECT description AS name, month FROM payments WHERE id = ?", (d["payment_id"],)) if d["payment_id"]
-             else c.execute("SELECT title AS name, month FROM tasks WHERE id = ?", (d["task_id"],))).fetchone()
+    owner = (c.execute("SELECT description AS name, month, entity_id FROM payments WHERE id = ?", (d["payment_id"],)) if d["payment_id"]
+             else c.execute("SELECT title AS name, month, entity_id FROM tasks WHERE id = ?", (d["task_id"],))).fetchone()
+    if owner and db.closed_at(c, owner["entity_id"], owner["month"]):
+        return err(f"{db.month_label(owner['month'])} is filed: reopen it on the Monthly checklist to remove this document.", 409)
     c.execute("UPDATE documents SET removed_at = ? WHERE id = ?", (db.now(), did))
     db.log(c, f"Removed {rulebook.get(c).doc_label(d['doc_type'])} '{d['original_name']}' from {owner['name']} "
               f"({owner['month']}); the file is kept")
