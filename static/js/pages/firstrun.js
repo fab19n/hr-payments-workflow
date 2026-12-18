@@ -31,12 +31,14 @@ function firstRunShell(on) {
   if (on) c?.add?.("first-run"); else c?.remove?.("first-run");
 }
 
+// Each step: its glyph, title, words, where it is done, and its address (none: a grey pill). Staff records aren't built yet (the
+// menu's Staff is coming later), so that step says so and opens nothing (review R62); the backup step says what Make backup does now.
 const FR_STEPS = [
   ["bank", "Add a bank account", "Each payment is matched against the company's bank statement. Add the account in Setup.", "Admin › Setup", () => "#/admin/setup/accounts"],
-  ["staff", "Add your staff or paste the Excel list", "One person at a time, or paste your Excel staff list: each row is checked and shown before anything is saved. Leave, claims and payroll start from these records.", "HR › Staff", () => menuHref(MENU_BY_PAGE["hr/staff"])],
+  ["staff", "Add your staff (coming later)", "Staff records come in a later version, with leave, claims and payroll starting from them. There is nothing to do here yet.", "Coming later", () => null, true],
   ["recurring", "Add recurring payments", "Salaries, rent and other regular payments, so each month starts with them already listed.", "Payments › Recurring", () => menuHref(MENU_BY_PAGE["payments/recurring"])],
   ["calendar", "Set up the month", "Open the first month you want to track. Earlier months stay as they are.", "Payments › Payments register", () => menuHref(MENU_BY_PAGE["payments/register"])],
-  ["vault", "Make the first backup", "An encrypted copy of the records, kept in the backup folder.", "Admin › Backup", () => "#/admin/backup"],
+  ["vault", "Make the first backup", "An encrypted copy of the records, with a password you choose, saved in the backups folder on this PC. Choose a backup folder there (in OneDrive, for example) to have each one copied off this PC too.", "Admin › Backup", () => "#/admin/backup"],
 ];
 
 function frHtml() {
@@ -50,20 +52,20 @@ function frHtml() {
     : `${FR.refused ? moveRefusal(FR.name, FR.refused) : ""}${FR.error ? `<div class="refused" role="alert" id="fr-imp-err">${icon("alert")}<div class="refused-text">${esc(FR.error)}</div></div>` : ""}
       <div class="row"><button type="button" class="ghost" data-fr-pick="1"${FR.error || FR.refused ? ` aria-describedby="fr-imp-err"` : ""}>${FR.error || FR.refused ? "Choose another file…" : "Choose a setup file…"}</button><span class="note">A file saved as setup.json</span></div>`;
   const kindCard = (v, title, body) => `<label class="fr-kind${FR.kind === v ? " on" : ""}" for="fr-kind-${v}"><input id="fr-kind-${v}" type="radio" name="fr-kind" value="${v}" data-fr-kind="${v}"${FR.kind === v ? " checked" : ""}><span><b>${title}</b><span class="note">${body}</span></span></label>`;
-  const bad = { code: FR.tried && !FR.code.trim() ? "Type a short name for the company." : "", name: FR.tried && !FR.cname.trim() ? "Type the company name." : "", kind: FR.tried && !FR.kind ? "Choose where the books are kept." : "" };
+  const bad = { code: FR.tried && !FR.code.trim() ? "Type a code for the company." : "", name: FR.tried && !FR.cname.trim() ? "Type the company name." : "", kind: FR.tried && !FR.kind ? "Choose where the books are kept." : "" };
   const field = (id, label, hint, val, err, extra = "") => `<div class="field"><label for="fr-${id}">${label}</label><input id="fr-${id}" type="text" autocomplete="off" value="${esc(val)}"${err ? ` aria-invalid="true"` : ""} aria-describedby="${[hint ? `fr-${id}-hint` : "", err ? `fr-${id}-err` : ""].filter(Boolean).join(" ")}"${extra}>${hint ? `<span class="note" id="fr-${id}-hint">${hint}</span>` : ""}${err ? `<span class="field-err" id="fr-${id}-err">${icon("alert")}${esc(err)}</span>` : ""}</div>`;
   const add = FR.busy === "add";
   const addBody = !FR.addOpen ? `<div class="row"><button type="button" class="btn" id="fr-add-open" data-fr-add-open="1">${icon("plus")}Add a company</button></div>`
     : `<form id="frForm" novalidate>${FR.addError ? refusedNote(FR.addError, { title: "The company wasn't added" }) : ""}
-      ${field("code", "Short name", "Shown in the company switcher, for example ABC.", FR.code, bad.code, " data-upper")}
+      ${field("code", "Code", "Short, capitals: ABC. Shown in the company switcher; folders and audit packs are named by it.", FR.code, bad.code, " data-upper")}
       ${field("name", "Company name", "", FR.cname, bad.name)}
       ${field("reg", `Registration number <span class="req">Optional</span>`, "", FR.reg, "")}
       <fieldset class="fr-kinds" aria-describedby="${bad.kind ? "fr-kind-err" : ""}"><legend>Where are the books kept?</legend>
         ${kindCard("sql", "Kept in SQL Account", "Payments then need their PV, JV or OR from SQL.")}
-        ${kindCard("here", "Kept here", "The books are kept in this app: sales, purchases, journals and period close.")}
+        ${kindCard("here", "Kept here", "No SQL Account: payments and bank statements are kept in this app. Its books (sales, purchases, journals and period close) come later.")}
         ${bad.kind ? `<span class="field-err" id="fr-kind-err">${icon("alert")}${esc(bad.kind)}</span>` : ""}</fieldset>
       <div class="row"><button type="submit" class="btn"${add ? ` disabled aria-busy="true"` : ""}>${add ? `<span class="spin" aria-hidden="true"></span>Adding` : "Add company"}</button><button type="button" class="ghost" data-fr-add-cancel="1"${add ? " disabled" : ""}>Cancel</button></div></form>`;
-  const steps = FR_STEPS.map(([glyph, title, body, where, href], i) => `<li class="fr-step"><span class="plate ${done ? "brand" : "mute"}">${icon(glyph)}</span><span class="fr-step-words"><b>${i + 1}. ${esc(title)}</b><span class="note">${esc(body)}</span></span>${done
+  const steps = FR_STEPS.map(([glyph, title, body, where, href, soon], i) => `<li class="fr-step"><span class="plate ${done ? "brand" : "mute"}">${icon(glyph)}</span><span class="fr-step-words"><b>${i + 1}. ${esc(title)}</b><span class="note">${esc(body)}</span></span>${soon ? `<span class="pill grey">${esc(where)}</span>` : done
     ? (a => a && a !== "#/" ? `<a class="pill" href="${esc(a)}" data-fr-step="${esc(glyph)}">${esc(where)}</a>` : `<span class="pill grey">${esc(where)}</span>`)(href())
     : `<span class="pill grey">After a company is added</span>`}</li>`).join("");
   return `<div class="fr-page"><header class="fr-top">${brand}<span class="fr-brand">HR Payments</span></header>
