@@ -305,13 +305,21 @@ OFFERED = {  # file: the messages that pass undoOffer
                        'check the PDF." : ""}`, false, undoOffer(r)'],  # a bank statement imported (review R31; R51 adds the closing balance sentence)
     "pages/setup.js": ["`${spec.label} added`, false, undoOffer(r, suUndoAgain(D.kind, r.id))", 'toast("Saved", false, undoOffer(r, suUndoAgain(D.kind, D.id)))',
                        "`${spec.label} deleted`, false, undoOffer(r, suUndoAgain(D.kind, D.id))", '"In use again", false, undoOffer(r, suUndoAgain(D.kind, D.id))',
-                       'toast("Saved", false, undoOffer(r));'],
+                       'toast("Saved", false, undoOffer(r));',
+                       # batch 7 C1: a printed company name removed, a logo or signature uploaded or taken off, Tidy up
+                       "until Take it for is clicked again.`, false,\n    undoOffer(r, () => async () => { if (String(state.setup.drawer?.id) === String(id)) await drawSqlNames(id); }));",
+                       "`${name} uploaded`, false,\n    undoOffer(r, () => async () => { if (String(state.setup.id) === String(id)) await drawPrintSettings(id); }));",
+                       'checklist items from ${e?.code || "the company"}`, false, undoOffer(r, () => o => render(o)));'],
     "pages/setup-words.js": ["const u = undoOffer(r);", "toast(`The new order is saved. ${words}`, false, u)"],
     "pages/statutory.js": ['statutory account")} added`, false, undoOffer(r)'],
     "pages/trail.js": ['` as #${r.id}`}`, false, undoOffer(r, () => again)'],
-    "pages/setup-paste.js": ['toast("Saved", false, undoOffer(r, () => {'],
-    "pages/setup-checklist.js": ['toast("Item deleted", false, undoOffer(r, '],
-    "pages/setup-reminders.js": ['toast("Reminder deleted", false, undoOffer(r, '],
+    "pages/setup-paste.js": ['toast("Saved", false, undoOffer(r, () => {',
+                             "toast(pasteCounts(r.counts), false, undoOffer(r, "],  # a pasted list (batch 7 C1)
+    "pages/setup-checklist.js": ['toast("Item deleted", false, undoOffer(r, ',
+                                 'effectText(r.affected, "checklist item")}`, false, undoOffer(r, '],  # added, saved, stopped, in use again (batch 7 C1)
+    "pages/setup-reminders.js": ['toast("Reminder deleted", false, undoOffer(r, ',
+                                 'effectText(r.affected, "reminder")}`, false, undoOffer(r, '],  # added, saved, stopped, in use again (batch 7 C1)
+    "pages/setup-required.js": ['said.replace(/^Saved\\. /, "")}`, false, undoOffer(r));', "toast(`Saved from ${monthName(month)}`, false, undoOffer(r));"],  # batch 7 C1
     "pages/payroll.js": ['toast(out.message || "Saved", false, undoOffer(out, () => savedPagePart(pageHere(), () => viewPayroll(main))))'],  # an allowance tick (review R14)
 }
 for f, wants in OFFERED.items():
@@ -319,7 +327,7 @@ for f, wants in OFFERED.items():
     check(f"{f}: its messages pass the server's offer", not missing, missing)
 uses = {f: s.count("undoOffer(") for f, s in src.items() if "undoOffer(" in s}
 want_uses = {**{f: len(w) - (1 if f == "pages/setup-words.js" else 0) for f, w in OFFERED.items()}, "core/saved.js": 2}  # its own, and the one its note names
-check("no other message passes it (a removal, filing, an import other than a bank statement's or a Setup save kept without Undo never does)", uses == want_uses, (uses, want_uses))
+check("no other message passes it (a removal, filing, or an import other than a bank statement's never does)", uses == want_uses, (uses, want_uses))
 own = {f: len(re.findall(r"\{\s*undo\s*:", s)) for f, s in src.items() if re.search(r"\{\s*undo\s*:", s)}
 check("the page works out no Undo of its own: only the SQL page's Linked, Created and Ignored keep theirs", own == {"pages/sql.js": 3, "core/saved.js": 1}, own)
 check("...the payment dialog no longer picks the fields to send back, nor removes the payment itself",

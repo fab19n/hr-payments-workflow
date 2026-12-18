@@ -126,7 +126,8 @@ def undone(label, offers, tx, words=None):
         check(f"{label}: the words say what was put back", r["words"].startswith(words), r["words"])
     kind = q("SELECT kind FROM undo_offers WHERE id = ?", (offers[0],))[0]["kind"]
     check(f"{label}: ...and whether the record is gone again (the page then closes its dialog rather than open it again)",
-          r.get("gone") is (kind in ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")), (kind, r.get("gone")))
+          r.get("gone") is (kind in ("payment.added", "payee.to_month", "setup.added", "setup.put_back", "statutory.added")
+                            or kind in ("checklist.saved", "reminders.saved") and " is taken off again" in r["words"]), (kind, r.get("gone")))  # a checklist item or reminder added (batch 7 C1)
     return r
 
 
@@ -423,6 +424,71 @@ seen.add("payroll.allowance")
 undone("payroll.allowance", offers, tx, "The Fixed Allowance setting is back as it was")
 check("payroll.allowance: the setting is back as it was (the default), and the month's workbook was checked again with it",
       snap("payroll_allowances") == before and len(q("SELECT id FROM payroll_checks")) == n_checks + 2)
+
+# ---------- Setup saves of dated wordings and the like (batch 7 C1; setup_saves_undo_test checks each more closely) ----------
+CHK = ("checklist_items", "checklist_terms", "tasks")
+before = snap(*CHK)
+r = j("post", "/api/setup/checklist", json={"action": "add", "entity_id": KOB, "from_month": M, "fields": {
+    "completion": "hand", "title": "Sample fire drill", "detail": "", "due_offset": 1, "due_day": 9, "docs": []}})
+offers, tx = offered("checklist.saved", r, "checklist.saved", "checklist_items")
+seen.add("checklist.saved")
+undone("checklist.saved", offers, tx, "Checklist item Sample fire drill is taken off again")
+check("checklist.saved: the item and the month's item it brought in are gone, byte for byte", snap(*CHK) == before)
+RM = ("people_tasks", "people_task_terms", "tasks")
+pt = q("SELECT id FROM people_tasks ORDER BY id LIMIT 1")[0]["id"]
+now = j("get", "/api/setup/reminders")["rules"]
+rule = next(x for x in now if x["id"] == pt)
+before = snap(*RM)
+r = j("post", "/api/setup/reminders", json={"action": "change", "id": pt, "from_month": M, "short_name": rule["short_name"],
+                                            "fields": {**{k: rule["now"][k] for k in ("days", "salary_over", "title", "docs")}, "detail": "A made-up detail."}})
+offers, tx = offered("reminders.saved", r, "reminders.saved", "people_task_terms")
+seen.add("reminders.saved")
+undone("reminders.saved", offers, tx)
+check("reminders.saved: the reminder's wording is back as it was, byte for byte", snap(*RM) == before)
+before = snap("required_sets")
+r = j("post", "/api/setup/required", json={"payment_type": "utility", "entity_id": KOB, "docs": ["invoice"], "from_month": M})
+offers, tx = offered("required.saved", r, "required.saved", "required_sets")
+seen.add("required.saved")
+undone("required.saved", offers, tx)
+check("required.saved: the sets are back as they were, byte for byte", snap("required_sets") == before)
+before = snap("gl_accounts")
+r = j("post", "/api/setup/gl_accounts/paste", json={"entity_id": KOB, "text": "Code\tDescription\n6100-951\tSample cleaning supplies\n"})
+offers, tx = offered("setup.pasted", r, "setup.pasted", "gl_accounts")
+seen.add("setup.pasted")
+undone("setup.pasted", offers, tx, "The list is back as it was before the paste")
+check("setup.pasted: the account it added is gone, byte for byte", snap("gl_accounts") == before)
+EARLY = db.shift_month(M, -3)
+j("post", "/api/months/open", json={"entity_id": LTR, "month": EARLY})
+j("post", f"/api/entities/{LTR}/first-month", json={"month": db.shift_month(M, -2)})
+TID = ("payments", "tasks", "budget_lines", "payment_lines")
+before = snap(*TID)
+r = j("post", "/api/months/tidy", json={"entity_id": LTR, "reason": "A made-up reason"})
+offers, tx = offered("months.tidied", r, "months.tidied", "tasks")
+seen.add("months.tidied")
+undone("months.tidied", offers, tx, "The payments and checklist items Tidy up removed are back")
+check("months.tidied: what Tidy up removed is back, byte for byte", snap(*TID) == before)
+j("post", f"/api/entities/{LTR}/first-month", json={"month": None})
+from hrp import sqlfetch  # noqa: E402
+write("a confirmed printed company name", ("INSERT INTO sql_company_names (entity_id, name_key, name, confirmed_at) VALUES (?, ?, ?, ?)",
+                                            (KOB, sqlfetch._key("SAMPLE OMBAK PRINTED (2026)"), "SAMPLE OMBAK PRINTED (2026)", db.now())))
+nid = j("get", f"/api/setup/entities/{KOB}/sql-names")["names"][0]["id"]
+before = snap("sql_company_names")
+r = j("delete", f"/api/setup/entities/{KOB}/sql-names/{nid}", json={})
+offers, tx = offered("names.removed", r, "names.removed", "sql_company_names")
+seen.add("names.removed")
+undone("names.removed", offers, tx)
+check("names.removed: the name is kept for the company again, byte for byte", snap("sql_company_names") == before)
+from PIL import Image  # noqa: E402
+
+img = io.BytesIO()
+Image.new("RGB", (40, 20), (30, 60, 90)).save(img, "PNG")
+before = snap("entities")
+r = j("post", f"/api/setup/entities/{KOB}/image/signature", data={"file": (io.BytesIO(img.getvalue()), "Sample signature.png"), "entity_id": str(KOB)},
+      content_type="multipart/form-data")
+offers, tx = offered("image.saved", r, "image.saved", "entities")
+seen.add("image.saved")
+undone("image.saved", offers, tx, "The signature on KOB's invoices is back as it was")
+check("image.saved: the company has no signature again, byte for byte", snap("entities") == before)
 
 # ---------- settings.saved ----------
 before = snap("app_settings")

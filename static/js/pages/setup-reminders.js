@@ -106,7 +106,7 @@ function remFields() {
 
 // As chkDone, for a reminder. A new one is found by the id the server gives, else by its key.
 async function remDone(r, id, head, keep = {}, own = false, key = null) {
-  toast(`${head}. ${effectText(r.affected, "reminder")}`);
+  toast(`${head}. ${effectText(r.affected, "reminder")}`, false, undoOffer(r, () => async o => { await reloadMeta(); return render(o); }));  // batch 7 C1
   return afterSaved(async o => { await reloadMeta(); return render(o); }, () => {
     const x = (state.setup.rem?.rules || []).find(y => id != null ? y.id === +id : key != null && y.key === key);
     if (x) return openReminder(x.id, { force: true, keep: { ...keep, ...drawerEdits() }, saved: { ...r, head } });

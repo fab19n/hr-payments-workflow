@@ -814,8 +814,9 @@ def tidy_months():
     c.executemany("DELETE FROM tasks WHERE id = ?", [(i,) for i in tasks])
     db.log(c, f"Tidied up the months before {db.month_label(e['first_month'])} for {e['code']}: removed {len(pays)} payments "
               f"and {len(tasks)} checklist items nothing was recorded on")
+    undo.offer(c, "months.tidied", [{"tbl": "payments", "key": 0, "entity_id": e["id"], "name": f"What Tidy up removed for {e['code']}"}], e["id"])
     c.commit()
-    return jsonify({"payments": len(pays), "tasks": len(tasks)})
+    return jsonify({"payments": len(pays), "tasks": len(tasks), **_undo_key(c)})
 
 
 @app.post("/api/tasks/<int:tid>")
@@ -4629,16 +4630,20 @@ def setup_required_save():
     changes, preview}: masters.required_save_many; preview makes the change, says what it would do and undoes it). Either
     is one change of the audit trail, with the reason sent."""
     b = _body()
+
+    def offered(c, out, eid):  # one Undo for the save (batch 7 C1)
+        undo.offer(c, "required.saved", [{"tbl": "required_sets", "key": 0, "entity_id": eid, "name": "Required documents"}], eid)
+        return out
     if "changes" in b:
         # Which company must be said as it is: a value read as none would change every company's documents.
         eid = b.get("entity_id")
         if "entity_id" not in b or not (eid is None or type(eid) is int):
             return err("Say which company the change is for, or every company.")
-        return _setup_call(lambda c: {"ok": True, "affected": masters.required_save_many(c, eid, b.get("from_month"), b.get("changes"))},
+        return _setup_call(lambda c: offered(c, {"ok": True, "affected": masters.required_save_many(c, eid, b.get("from_month"), b.get("changes"))}, eid),
                            preview=b.get("preview") is True)
     eid = b.get("entity_id") if isinstance(b.get("entity_id"), int) and not isinstance(b.get("entity_id"), bool) else None
-    return _setup_call(lambda c: {"ok": True, "affected": masters.required_save(
-        c, b.get("payment_type"), eid, b.get("docs"), b.get("from_month"))})
+    return _setup_call(lambda c: offered(c, {"ok": True, "affected": masters.required_save(
+        c, b.get("payment_type"), eid, b.get("docs"), b.get("from_month"))}, eid))
 
 
 @app.get("/api/setup/checklist")
@@ -4659,6 +4664,12 @@ def setup_checklist_save():
         if it:  # an item deleted: its Undo puts it back (restore.put_back), as Show deleted does
             undo.offer(c, "setup.deleted", [{"tbl": "checklist_items", "key": it["id"], "entity_id": it["entity_id"], "name": f"Checklist item {it['name']}"}],
                        it["entity_id"])
+        elif b.get("action") != "delete":  # added, changed, stopped, used again, copied or started (batch 7 C1)
+            eid = b.get("entity_id")
+            now = c.execute("SELECT name FROM checklist_items WHERE id = ?", (out["item_id"],)).fetchone() if out.get("item_id") else None
+            code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone()
+            undo.offer(c, "checklist.saved", [{"tbl": "checklist_items", "key": out.get("item_id") or 0, "entity_id": eid,
+                                               "name": f"Checklist item {now[0]}" if now else f"The checklist of {code[0] if code else 'the company'}"}], eid)
         return out
     return _setup_call(run, preview=b.get("preview") is True)
 
@@ -4679,6 +4690,10 @@ def setup_reminders_save():
         out = monthly.reminders_save(c, b)
         if p:  # a reminder deleted: its Undo puts it back (restore.put_back)
             undo.offer(c, "setup.deleted", [{"tbl": "people_tasks", "key": p["id"], "entity_id": None, "name": f"Reminder {p['key']}"}])
+        elif b.get("action") != "delete" and out.get("id"):  # added, changed, stopped or used again (batch 7 C1)
+            now = c.execute("SELECT key FROM people_tasks WHERE id = ?", (out["id"],)).fetchone()
+            undo.offer(c, "reminders.saved", [{"tbl": "people_tasks", "key": out["id"], "entity_id": None,
+                                               "name": f"Reminder {now[0]}" if now else "The reminder"}])
         return out
     return _setup_call(run, preview=b.get("preview") is True)
 
@@ -4700,7 +4715,7 @@ def undo_change():
         n = c.execute("SELECT t.id FROM audit_row r JOIN audit_tx t ON t.token = r.token WHERE r.tbl = 'undo' AND r.op = 'event' "
                       "AND r.row_key = (SELECT token FROM undo_offers WHERE id = ?)", (ids[0],)).fetchone()
         entry = n[0] if n else None
-        return {"ok": True, "entry": entry, "words": undo.words(out, entry), "gone": out["kind"] in undo.TAKEN_OFF,
+        return {"ok": True, "entry": entry, "words": undo.words(out, entry), "gone": out["kind"] in undo.TAKEN_OFF or bool(out.get("taken_off")),
                 **({"removed": out["removed"]} if out.get("removed") else {})}
     try:
         return _setup_call(lambda c: undo.apply(c, ids), books=books, after=after)
@@ -4749,7 +4764,15 @@ def setup_order(kind):
 @app.post("/api/setup/<kind>/paste")
 def setup_paste(kind):
     b = _body()
-    return _setup_call(lambda c: partybook.paste(c, kind, b), preview=b.get("preview") is True)
+
+    def run(c):
+        out = partybook.paste(c, kind, b)
+        if kind in partybook.HEADINGS:  # one Undo for the whole list (batch 7 C1): what it added deleted, what it changed saved back
+            s = masters.spec(kind)
+            eid = None if kind == "parties" and b.get("scope") == "all" else b.get("entity_id")
+            undo.offer(c, "setup.pasted", [{"tbl": s["table"], "key": 0, "entity_id": eid, "name": f"The pasted {s['plural']}"}], eid)
+        return out
+    return _setup_call(run, preview=b.get("preview") is True)
 
 
 @app.get("/api/setup/types")
@@ -5046,11 +5069,19 @@ def setup_image(rid, which):
     e = entity(c, rid)
     try:
         invoicepdf.store_image(c, e, which, f.filename, f.read())
+        _offer_image(c, e, which)
     except invoicepdf.InvoiceError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), x.status)
     c.commit()
-    return jsonify(_print_settings(c, entity(c, rid)))
+    return jsonify({**_print_settings(c, entity(c, rid)), **_undo_key(c)})
+
+
+def _offer_image(c, e, which):
+    """The Undo of a logo or signature uploaded or taken off (batch 7 C1): the company's image as it was (the files stay)."""
+    undo.offer(c, "image.saved", [{"tbl": "entities", "key": e["id"], "entity_id": e["id"],
+                                   "name": f"The {which} on {e['code']}'s invoices"}], e["id"])
 
 
 @app.delete("/api/setup/entities/<int:rid>/image/<which>")
@@ -5060,11 +5091,13 @@ def setup_image_remove(rid, which):
     e = entity(c, rid)
     try:
         invoicepdf.clear_image(c, e, which)
+        _offer_image(c, e, which)
     except invoicepdf.InvoiceError as x:
         c.rollback()
+        undo.forget(c)
         return err(str(x), x.status)
     c.commit()
-    return jsonify(_print_settings(c, entity(c, rid)))
+    return jsonify({**_print_settings(c, entity(c, rid)), **_undo_key(c)})
 
 
 @app.get("/api/setup/entities/<int:rid>/sql-names")
@@ -5084,11 +5117,13 @@ def setup_sql_name_remove(rid, nid):
     entity(c, rid)
     try:
         name = sqlfetch.forget(c, rid, nid)
+        undo.offer(c, "names.removed", [{"tbl": "sql_company_names", "key": nid, "entity_id": rid, "name": f"The printed company name \"{name}\""}], rid)
     except sqlfetch.FetchError as ex:
         c.rollback()
+        undo.forget(c)
         return err(str(ex))
     c.commit()
-    return jsonify({"removed": name, "ready": sqlfetch.names_ready(c), "names": sqlfetch.names_of(c, rid)})
+    return jsonify({"removed": name, "ready": sqlfetch.names_ready(c), "names": sqlfetch.names_of(c, rid), **_undo_key(c)})
 
 
 @app.get("/api/audit/status")

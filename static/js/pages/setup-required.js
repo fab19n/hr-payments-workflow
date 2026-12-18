@@ -481,13 +481,13 @@ async function rqSave() {
   S.reqSaving = false;
   const mine = S.reqDraft === draft, said = reqAffected(r.affected);
   if (mine) S.reqDraft = null;  // before the reading back, so the grid read back shows nothing as not saved
-  if (!rqOnPage()) return toast(`Required documents saved from ${monthName(month)}. ${said.replace(/^Saved\. /, "")}`);
+  if (!rqOnPage()) return toast(`Required documents saved from ${monthName(month)}. ${said.replace(/^Saved\. /, "")}`, false, undoOffer(r));
   if (mine) {
     S.reqMsg = [];
     const box = $("#rq-reason"); if (box) box.value = "";
   }
   S.reqResult = said;  // said on the grid too, also when it was left and opened again meanwhile
-  toast(`Saved from ${monthName(month)}`);
+  toast(`Saved from ${monthName(month)}`, false, undoOffer(r));
   return afterSaved(o => rqKeepFocus(from, () => render(o)));
 }
 async function rqRefused(e, draft, from) {

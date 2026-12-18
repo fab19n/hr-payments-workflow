@@ -672,7 +672,8 @@ async function removeSqlName(btn) {
   let r;
   try { r = await api(`/api/setup/entities/${+id}/sql-names/${+btn.dataset.sqlNameRemove}`, { method: "DELETE", json: {} }); }
   catch (e) { btn.dataset.confirm = ""; btn.textContent = "Remove"; if (note) note.hidden = true; throw e; }
-  toast(`"${r.removed}" removed. Files printing it are held again on the next Fetch, until Take it for is clicked again.`);
+  toast(`"${r.removed}" removed. Files printing it are held again on the next Fetch, until Take it for is clicked again.`, false,
+    undoOffer(r, () => async () => { if (String(state.setup.drawer?.id) === String(id)) await drawSqlNames(id); }));
   return drawSqlNames(id, { ready: true, ...r });
 }
 
@@ -706,7 +707,8 @@ async function printImage(which, remove) {
     const form = new FormData(); form.append("file", f); form.append("entity_id", id);
     r = await api(`/api/setup/entities/${+id}/image/${which}`, { form });
   }
-  toast(remove ? `${name} taken off the invoices` : `${name} uploaded`);
+  toast(remove ? `${name} taken off the invoices` : `${name} uploaded`, false,
+    undoOffer(r, () => async () => { if (String(state.setup.id) === String(id)) await drawPrintSettings(id); }));
   return drawPrintSettings(id, r);
 }
 
@@ -848,7 +850,7 @@ async function tidyMonths(eid, btn) {
     const r = await api("/api/months/tidy", { json: { entity_id: +eid, reason } });
     const own = still();
     used();
-    toast(`Removed ${r.payments} payments and ${r.tasks} checklist items from ${e?.code || "the company"}`);
+    toast(`Removed ${r.payments} payments and ${r.tasks} checklist items from ${e?.code || "the company"}`, false, undoOffer(r, () => o => render(o)));
     return afterSaved(o => render(o), () => openSetup("entities", eid, { force: true, keep: drawerEdits }), { here: () => own });
   });
 }

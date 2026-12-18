@@ -27,9 +27,13 @@ A book opening removed (review R35) is put back as it was, refused as the remova
 changed (review R14) is put back as it was (a heading set for the first time goes back to its default), and the month's
 workbook the change checked again is checked again with it.
 
+The Setup saves that write dated wordings (a checklist item or reminder added, changed, stopped or used again, a checklist
+copied or started, required documents), a pasted list, Tidy up, a printed company name removed and a company's logo or
+signature (batch 7 C1, owner: "add undo") are put back row by row from the entry (a pasted list through Setup's own delete and
+save); a save of dated wordings is refused once the month it runs from is filed (_check_dated).
+
 Not offered (see the build plan's slice 10 note): removals other than Setup deletes and Remove statement, filing, set-up,
-sign-off, imports other than a bank statement's, backups, Recurring and Budget, and the Setup saves whose functions write dated wordings (checklist, reminders, required
-documents, paste, Tidy up, printed name, logo). SQL Linked, Created and Ignored keep their own undo routes (/unlink,
+sign-off, imports other than a bank statement's, backups, Recurring and Budget. SQL Linked, Created and Ignored keep their own undo routes (/unlink,
 /unignore). The server answers pages side by side (app.THREADED), but every request that can change the records runs one
 at a time behind app.WRITES (review R16): the undo route's check and its mark of the offer as used are not one statement, and
 reply's "exactly one more entry" counts the entries sealed since this request began, so both rely on that one-at-a-time.
@@ -411,6 +415,75 @@ def _rev_allowance(c, off, rows):
             break
 
 
+# ---------- Setup saves of dated wordings and the like (batch 7 C1) ----------
+# A checklist item or reminder saved (added, changed, stopped, used again, a checklist copied or started), required documents,
+# a list pasted, Tidy up, a printed company name removed, and a company's logo or signature: each save is put back row by row
+# from its entry's before images (stmtremove.put_back), or for a pasted list through Setup's own delete and save of each record.
+
+DATED = ("checklist_terms", "people_task_terms", "required_sets")
+
+
+def _rev_rows(c, off, rows):
+    """Every row the entry wrote put back as it was before it, newest first. A voucher number the change cancelled stays
+    cancelled (a cancelled number is never given again): a payment put back is given a new one, as any payment added is."""
+    from . import checklistbook, rulebook, stmtremove
+    stmtremove.put_back(c, [r for r in rows if r["tbl"] not in VOUCHER_TABLES], _not_exact)
+    checklistbook.forget(c)
+    rulebook.forget(c)
+    named = {(x["tbl"], str(x["key"])) for x in off["refs"]}
+    if any(r["op"] == "insert" and (r["tbl"], r["row_key"]) in named for r in rows):  # the record was added: it is taken off again
+        return {"taken_off": True}
+
+
+def _rev_pasted(c, off, rows):
+    """A pasted list put back through Setup's own edits: each record it added deleted again (refused when in use since), each
+    one it changed saved back to its values before, newest first."""
+    tbl = off["refs"][0]["tbl"]
+    kind = _kind_of(tbl)
+    keys = list(dict.fromkeys(r["row_key"] for r in rows if r["tbl"] == tbl and r["op"] in ("insert", "update")))
+    for key in reversed(keys):
+        before, after = _first_before(rows, tbl, key), _last_after(rows, tbl, key)
+        if before is None:
+            masters.delete(c, kind, int(key))
+        elif after is not None:
+            changed = {k for k in before if before.get(k) != after.get(k)}
+            if changed:
+                masters.update(c, kind, int(key), fields_from_row(kind, before, only=changed))
+
+
+def _check_dated(c, off, rows):
+    """A save of dated wordings (checklist, reminders, required documents) changed them from a month on: it is undone only
+    while that month is still after the last month filed (for the company, or any company for a wording every company
+    shares), as the save itself was."""
+    seen = []
+    for r in rows:
+        if r["tbl"] not in DATED or r["op"] not in ("insert", "update", "delete"):
+            continue
+        b, a = _img(r["before"]) or {}, _img(r["after"]) or {}
+        img = a if r["op"] == "insert" else b
+        if r["op"] != "update" or any(b.get(k) != a.get(k) for k in set(a) | set(b) if k not in ("to_month", "set_at")):
+            m = img.get("from_month")
+        else:  # only its end moved: from the earlier of the two
+            m = min((x for x in (b.get("to_month"), a.get("to_month")) if x), default=None)
+        if m:
+            seen.append((img.get("entity_id") if "entity_id" in img else off.get("entity_id"), m))
+    for eid, m in sorted(set(seen), key=lambda x: x[1]):
+        last = masters._last_filed(c, eid)
+        if last and m <= last:
+            code = c.execute("SELECT code FROM entities WHERE id = ?", (eid,)).fetchone() if eid is not None else None
+            raise Refused(f"{db.month_label(last)} is filed" + (f" for {code[0]}" if code else "") + f", and this change runs from "
+                          f"{db.month_label(m)}, so it can't be undone. Reopen it on the Monthly checklist first. {NOTHING}")
+
+
+def _check_name_free(c, off, rows):
+    """A printed company name removed is put back only while no company has taken it since."""
+    for r in rows:
+        img = _img(r["before"]) if r["tbl"] == "sql_company_names" and r["op"] == "delete" else None
+        if img and c.execute("SELECT 1 FROM sql_company_names WHERE name_key = ?", (img.get("name_key"),)).fetchone():
+            raise Refused(f"The printed company name \"{img.get('name')}\" was taken for a company again since, so it can't be put "
+                          f"back here. {NOTHING}")
+
+
 def _norm_pair(img):
     """A No money moved pair not confirmed is no pair; a confirmed one counts by its reason, not its time."""
     if not img or not img.get("confirmed_at"):
@@ -427,6 +500,9 @@ SETUP_TABLES = set(MASTERS_TABLES) | {"checklist_items", "people_tasks"}
 VOUCHER_TABLES = ("voucher_numbers", "voucher_series")
 LINE_TABLES = ("payment_lines",)
 ALL = ("*",)  # a kind that may have written any table: every row it wrote is put back or watched
+CHECKLIST_TABLES = ("checklist_items", "checklist_terms", "tasks")
+REMINDER_TABLES = ("people_tasks", "people_task_terms", "tasks")
+TIDY_TABLES = ("payments", "tasks", "budget_lines", "payment_lines")
 
 
 def _has(tables, tbl):
@@ -468,6 +544,17 @@ KINDS = {
     # is put back and watched; the newer check stays listed (a check is never removed) and the workbook is checked again.
     "payroll.allowance": _k("payroll allowance setting changed", ("payroll_allowances", "payroll_checks"), ("payroll_allowances",),
                             _rev_allowance, own=True),
+    # Batch 7 C1: Setup saves of dated wordings, with the months' checklist items they brought into line, put back row by row
+    # (a month filed since, or a month whose wording the save changed from filed since, refuses it).
+    "checklist.saved": _k("checklist saved", CHECKLIST_TABLES, CHECKLIST_TABLES, _rev_rows, check=_check_dated, setup=True),
+    "reminders.saved": _k("reminders saved", REMINDER_TABLES, REMINDER_TABLES, _rev_rows, check=_check_dated, setup=True),
+    "required.saved": _k("required documents saved", ("required_sets",), ("required_sets",), _rev_rows, check=_check_dated, setup=True),
+    "setup.pasted": _k("list pasted", ("parties", "gl_accounts"), ("parties", "gl_accounts"), _rev_pasted, setup=True),
+    # Tidy up: the payments and checklist items it removed put back (their voucher numbers stay cancelled: see _rev_rows).
+    "months.tidied": _k("months tidied up", TIDY_TABLES + VOUCHER_TABLES, TIDY_TABLES, _rev_rows),
+    "names.removed": _k("printed company name removed", ("sql_company_names",), ("sql_company_names",), _rev_rows, own=True,
+                        check=_check_name_free),
+    "image.saved": _k("printed invoice image changed", ("entities",), ("entities",), _rev_rows, own=True),
 }
 
 
@@ -605,8 +692,10 @@ def touches_filed(c):
     return False
 
 
+LIST_WORDS = {"checklist_items": "checklist", "people_tasks": "reminders", "required_sets": "required documents"}
 OTHER_WORDS = {"payments": "The payment it was explained with", "budget_lines": "The budget line linked with it",
-               "statement_line_payments": "The bank line", "payment_lines": "Its account lines"}
+               "statement_line_payments": "The bank line", "payment_lines": "Its account lines",
+               "tasks": "A month's checklist item", "checklist_terms": "Its wording", "people_task_terms": "Its wording"}
 
 
 def _since(c, K, off, rows, top):
@@ -633,7 +722,7 @@ def _since(c, K, off, rows, top):
                           (r["tbl"], top) + ((r["entity_id"],) if per else ())).fetchone()
         if later:
             n = _entry_of(c, later[0], later[1])
-            label = masters.KINDS[kind]["plural"] if kind else ("checklist" if r["tbl"] == "checklist_items" else "reminders")
+            label = masters.KINDS[kind]["plural"] if kind else LIST_WORDS.get(r["tbl"], "reminders")
             raise Refused(f"The {label} list was changed since" + (f", in entry {n}," if n else " outside this app,")
                           + f" so Undo could undo more than this change. Change it back by hand. {NOTHING}", entry=n)
 
@@ -740,6 +829,12 @@ def words(out, entry):
         what = f"The {out['name'] or 'bank'} statement is taken off again"
     elif out["kind"] == "statement.removed":
         what = f"The {out['name'] or 'bank'} statement is back, with its lines and links"
+    elif out["kind"] == "setup.pasted":
+        what = "The list is back as it was before the paste"
+    elif out["kind"] == "months.tidied":
+        what = "The payments and checklist items Tidy up removed are back"
+    elif out.get("taken_off"):
+        what = f"{out['name'] or 'It'} is taken off again"
     elif out["kind"] == "setup.deleted":
         what = f"{out['name'] or 'The record'} is back"
     elif out["kind"] == "statutory.added" and out["n"] > 1:
