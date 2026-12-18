@@ -1330,13 +1330,16 @@ def delete_payment(pid):
 
 def _delete_payment(c, pid, why="Removed: Remove this payment"):
     """Removes payment pid as Remove this payment does (the caller commits): refused (masters.Refused) when it is gone or
-    has documents on it, and (recon.ReconError) when a signed-off month's lock holds it. Returns {unlinked, before_tracking,
+    has documents on it, and (recon.ReconError) when a signed-off month's lock holds it or its month is marked as filed,
+    for every company, paid or not (batch 7 A6, review R17). Returns {unlinked, before_tracking,
     lines, cancelled: the voucher number of ours it had, now cancelled for good, or None}. Used by the route and by the
     Undo of a payment added (undo.py). why: what its cancelled voucher number says."""
     p = c.execute("SELECT * FROM payments WHERE id = ?", (pid,)).fetchone()
     if not p:
         raise masters.Refused("This payment has already been removed.", 404)
     refuse_filed_payment(c, p, "removed")
+    if db.closed_at(c, p["entity_id"], p["month"]):  # a company kept here too: the filed month's budget and pack stay as filed
+        raise recon.Locked(f"{db.month_label(p['month'])} is filed: reopen it on the Monthly checklist first.")
     if c.execute("SELECT 1 FROM documents WHERE payment_id = ? AND replaced_by IS NULL AND removed_at IS NULL", (pid,)).fetchone():
         raise masters.Refused("This payment has documents attached, so it can't be removed. If it was added by mistake, remove its "
                               "documents first; the files are kept on this PC.")
